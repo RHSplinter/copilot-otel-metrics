@@ -7,7 +7,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { analyzeJsonl } = require('../src/parser/otelParser');
+const { analyzeJsonl } = require('../public/otelParser');
 const { resolveDataFile } = require('./dataFile');
 
 const args = process.argv.slice(2);

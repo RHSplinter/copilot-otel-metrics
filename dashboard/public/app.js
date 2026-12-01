@@ -1,11 +1,11 @@
-/* Dashboard controller: loads JSONL (server, file picker or drag & drop), runs the shared parser and renders all sections. */
+/* Static dashboard: reads local JSONL files, runs the shared parser and renders all sections. */
 (function () {
   'use strict';
 
   const { hbar, countBars, donut, columns, lines, table, statList, fmt, esc } = window.Charts;
   const $ = id => document.getElementById(id);
 
-  const state = { records: [], parsed: null, sourceLabel: '', fromServer: false, fileHandle: null, loadId: 0, loadController: null, knownNames: [], sessionInfo: {}, sessions: [] };
+  const state = { records: [], parsed: null, sourceLabel: '', fileHandle: null, loadId: 0, loadController: null, sessions: [] };
 
   // ---------------------------------------------------------------------------
   // Loading
@@ -17,6 +17,7 @@
     if (state.loadController) state.loadController.abort();
     state.loadController = new AbortController();
     $('loadError').hidden = true;
+    $('fileAccessNotice').hidden = true;
     $('empty').hidden = true;
     $('loadingTitle').textContent = name ? `Loading ${name}…` : 'Loading data…';
     $('loadingDetail').textContent = detail || '';
@@ -47,72 +48,56 @@
     });
   }
 
-  async function loadFromServer() {
-    const id = startLoading();
-    const signal = state.loadController.signal;
+  function fileAccessNotice(message) {
+    $('fileAccessNotice').textContent = message;
+    $('fileAccessNotice').hidden = false;
+  }
+
+  async function restoreFile() {
+    showEmpty();
+    const id = state.loadId;
     try {
-      const meta = await fetch('/api/source', { cache: 'no-store', signal });
-      if (!meta.ok) throw new Error(await meta.text());
-      const info = await meta.json();
-      if (id !== state.loadId) return;
-      $('loadingTitle').textContent = `Loading ${info.name || info.path}…`;
-      $('loadingDetail').textContent = `${info.path} · ${fmtBytes(info.size)}`;
-      const data = await fetch('/api/data', { cache: 'no-store', signal });
-      if (!data.ok) throw new Error(await data.text());
-      if (id !== state.loadId) {
-        await data.body.cancel();
-        return;
-      }
-      const [parsed, knownNames, sessionInfo] = await Promise.all([
-        readData(data.body, id, info.size), fetchKnownNames(), fetchSessionInfo(),
-      ]);
-      if (id !== state.loadId) return;
-      $('loadingDetail').textContent = `Analyzing ${fmt(parsed.lines)} lines…`;
-      await nextPaint();
-      if (id !== state.loadId) return;
-      state.knownNames = knownNames;
-      state.sessionInfo = sessionInfo;
-      state.fromServer = true;
-      state.fileHandle = null;
-      ingest(parsed, `${info.path} · ${fmtBytes(info.size)} · modified ${new Date(info.modified).toLocaleString()}`);
-      stopLoading(id);
+      if (!window.indexedDB) return;
+      const handle = await window.FileAccess.restore();
+      if (id !== state.loadId || !handle) return;
+      state.fileHandle = handle;
+      await loadFile(null, handle, false);
     } catch (error) {
-      if (stopLoading(id)) showLoadError(error);
+      if (id === state.loadId) fileAccessNotice(`Unable to restore the previous file: ${error.message}. Use Open JSONL to select it.`);
     }
   }
 
-  // MCP server names from local configs (server mode only) to resolve hashed names; optional.
-  async function fetchKnownNames() {
+  async function loadFile(file, handle = null, interactive = true) {
+    const id = startLoading(handle ? handle.name : file.name);
     try {
-      const res = await fetch('/api/names', { cache: 'no-store' });
-      return res.ok ? (await res.json()).mcpServers || [] : [];
-    } catch (_) {
-      return [];
-    }
-  }
-
-  // Copilot CLI session titles/repos from the local session store (server mode only); optional.
-  async function fetchSessionInfo() {
-    try {
-      const res = await fetch('/api/sessions', { cache: 'no-store' });
-      return res.ok ? (await res.json()).sessions || {} : {};
-    } catch (_) {
-      return {};
-    }
-  }
-
-  async function loadFile(file, handle = null) {
-    const id = startLoading(file.name, `${fmtBytes(file.size)} (local file)`);
-    try {
+      if (handle) {
+        let permission = await handle.queryPermission({ mode: 'read' });
+        if (id !== state.loadId) return;
+        // Permission prompts require a user gesture, so startup only checks existing access.
+        if (permission !== 'granted' && interactive) permission = await handle.requestPermission({ mode: 'read' });
+        if (id !== state.loadId) return;
+        if (permission !== 'granted') throw new Error('File access requires permission. Click Reload to reconnect, or use Open JSONL to select a file.');
+        file = await handle.getFile();
+        if (id !== state.loadId) return;
+      }
+      $('loadingDetail').textContent = `${fmtBytes(file.size)} (local file)`;
       const parsed = await readData(file.stream(), id, file.size);
       if (id !== state.loadId) return;
       $('loadingDetail').textContent = `Analyzing ${fmt(parsed.lines)} lines…`;
       await nextPaint();
       if (id !== state.loadId) return;
-      state.fromServer = false;
       state.fileHandle = handle;
       ingest(parsed, `${file.name} · ${fmtBytes(file.size)} (local file)`);
       stopLoading(id);
+      if (window.indexedDB) {
+        try {
+          await window.FileAccess.remember(handle);
+        } catch (error) {
+          if (id === state.loadId) fileAccessNotice(`File loaded, but the startup file preference could not be saved: ${error.message}`);
+        }
+      } else if (handle) {
+        fileAccessNotice('File loaded. Browser storage is unavailable; select the file again next time.');
+      }
     } catch (error) {
       if (stopLoading(id)) showLoadError(error);
     }
@@ -120,25 +105,22 @@
 
   async function openFile() {
     try {
-      const [handle] = await window.showOpenFilePicker({ multiple: false });
-      await loadFile(await handle.getFile(), handle);
+      const [handle] = await window.showOpenFilePicker({ id: 'copilot-otel', multiple: false });
+      await loadFile(null, handle);
     } catch (error) {
       if (error.name !== 'AbortError') showLoadError(error);
     }
   }
 
   async function reload() {
-    if (state.fromServer) return loadFromServer();
     if (state.fileHandle) {
-      try {
-        await loadFile(await state.fileHandle.getFile(), state.fileHandle);
-      } catch (error) {
-        showLoadError(error);
-      }
-    } else if (!state.parsed && location.protocol.startsWith('http')) {
-      return loadFromServer();
+      return loadFile(null, state.fileHandle);
+    } else if (window.showOpenFilePicker) {
+      return openFile();
     } else {
-      $('loadError').textContent = 'This browser requires you to select the loaded file again to read its current contents.';
+      $('loadError').textContent = state.parsed
+        ? 'This browser requires you to select the loaded file again to read its current contents.'
+        : 'Select an OTel export to load data.';
       $('loadError').hidden = false;
       $('fileInput').click();
     }
@@ -185,7 +167,7 @@
   function populateSessions() {
     const sel = $('sessionFilter');
     const current = sel.value;
-    const sessions = window.CopilotOtel.listSessions(state.records, { sessionInfo: state.sessionInfo });
+    const sessions = window.CopilotOtel.listSessions(state.records);
     state.sessions = sessions;
     sel.innerHTML = '<option value="">All sessions (' + sessions.length + ')</option>' + sessions.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
@@ -204,7 +186,7 @@
   }
 
   function render() {
-    const a = window.CopilotOtel.analyze(state.records, { sessionId: $('sessionFilter').value || undefined, knownNames: state.knownNames });
+    const a = window.CopilotOtel.analyze(state.records, { sessionId: $('sessionFilter').value || undefined });
     a.summary.lines = state.parsed.lines;
     a.summary.parseErrors = state.parsed.errors.length;
     window.__analysis = a; // handy for debugging in devtools
@@ -492,8 +474,9 @@
   $('kindFilter').addEventListener('change', renderExplorer);
   let debounce;
   $('textFilter').addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(renderExplorer, 200); });
-  $('openFile').addEventListener('click', e => {
-    if (window.showOpenFilePicker) { e.preventDefault(); openFile(); }
+  $('openFile').addEventListener('click', () => {
+    if (window.showOpenFilePicker) return openFile();
+    $('fileInput').click();
   });
   $('fileInput').addEventListener('change', e => {
     if (e.target.files[0]) loadFile(e.target.files[0]);
@@ -510,12 +493,12 @@
     if (file) {
       try {
         const handle = item && item.getAsFileSystemHandle ? await item.getAsFileSystemHandle() : null;
-        await loadFile(handle ? await handle.getFile() : file, handle);
+        await loadFile(handle ? null : file, handle);
       } catch (error) {
         showLoadError(error);
       }
     }
   });
 
-  if (location.protocol.startsWith('http')) loadFromServer(); else showEmpty();
+  restoreFile();
 })();

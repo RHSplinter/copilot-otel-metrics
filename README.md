@@ -1,7 +1,7 @@
 # copilot-otel-metrics
 
 Explore and visualize the OpenTelemetry data that GitHub Copilot Chat emits in VS Code. This is step one toward a
-VS Code extension. The `dashboard/` directory holds a dependency-free parser plus a standalone local dashboard.
+VS Code extension. The `dashboard/` directory holds a dependency-free parser plus a fully static dashboard.
 
 ## 1. Export Copilot OTel data to a file
 
@@ -18,30 +18,53 @@ file contains.
 
 > ⚠️ With `captureContent` enabled the file can contain prompts and code. Don't commit it.
 
-## 2. Run the dashboard
+## 2. Open the dashboard
 
-Requires Node.js 18+. No `npm install` needed. Run these from the `dashboard/` directory.
+Open `dashboard/public/index.html` directly in your browser, or visit the deployed GitHub Pages site.
+No local server, build, or installation is required. Use **Open JSONL…** or drag & drop an OTel export onto the page.
+
+Websites cannot search your user profile or open local files without permission. On first use, select
+`%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows or
+`~/.copilot/otel/copilot-otel.jsonl` on macOS/Linux (you may need to show hidden files in the picker).
+In browsers supporting File System Access and IndexedDB (such as Chrome and Edge on HTTPS), the dashboard remembers
+the selected file handle and loads that file on startup if read permission is still granted. If permission needs
+renewing, click **Reload** to reconnect. Other browsers support manual selection and drag & drop.
+
+The dashboard loads once without polling or watching the file. **Reload** reads fresh contents from the selected
+handle; browsers without handles require selecting the file again. Missing files and denied permissions are shown
+on the page, with any already-loaded data preserved. Clearing browser site data removes the saved handle.
+Access and storage support may be limited when opening via `file://`; manual selection still works.
+
+All telemetry is processed locally in your browser, never uploaded or persisted by the dashboard.
+Only the selected file handle is stored in browser storage, scoped to the site's origin.
+
+### Deploy to GitHub Pages
+
+In the repository's **Settings → Pages**, choose **GitHub Actions** as the source. The included
+`.github/workflows/deploy-to-pages.yml` workflow runs the tests and deploys `dashboard/public/` on pushes to `main`
+that change `dashboard/` or the workflow itself,
+or through **Actions → Deploy dashboard to GitHub Pages → Run workflow**.
+All asset paths are relative, so repository Pages subpaths work. Only public app assets are deployed;
+OTel exports, fixtures, and CLI scripts are not included. Other static hosts can serve the same directory.
+
+### Optional terminal inspector
+
+Requires Node.js 18+. No `npm install` needed.
 
 ```sh
 cd dashboard
-npm start                       # http://127.0.0.1:4747
-node scripts/serve.js --port 5000 path/to/file.jsonl
 npm run inspect                 # text summary in the terminal (add --json for raw output)
 ```
 
-The data file is resolved in this order: CLI argument → `COPILOT_OTEL_FILE` →
+The terminal inspector resolves its data file in this order: CLI argument → `COPILOT_OTEL_FILE` →
 `.copilot/otel/copilot-otel.jsonl` in your user profile → `dashboard/data/copilot-otel.jsonl` →
 `dashboard/data/sample-copilot-otel.jsonl`. The profile path is resolved with Node's `os.homedir()`:
 `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows and
 `~/.copilot/otel/copilot-otel.jsonl` on macOS/Linux.
 
-The dashboard loads the selected file once on opening, without polling or watching it.
-**Reload** reads that same file again to show its current contents. You can also drag & drop any `.jsonl`
-onto the page or use **Open JSONL…** to switch sources. Browsers supporting file-system handles can
-reload these local files directly; other browsers ask you to select the file again on Reload.
-Read failures are displayed on the page; an already-loaded dashboard is preserved.
+## Dashboard features
 
-Server responses and local files are streamed and decoded incrementally, avoiding whole-file buffers,
+Local files are streamed and decoded incrementally, avoiding whole-file buffers,
 giant JavaScript strings and arrays of raw lines for large (including 1 GB+) JSONL exports. The loading
 indicator shows bytes read and line counts; selecting another file cancels the previous read.
 All normalized records are still kept in memory for analysis, session filtering and the record explorer.
@@ -51,12 +74,14 @@ histogram buckets are dropped (a real 1 GB export needs ~650–800 MB of JS heap
 The dashboard shows KPIs, activity over time, tokens/latency per model, finish reasons and errors, tool usage,
 agent turns, agents/subagents/custom agents, skills, MCP servers and tool calls, permission requests, edits by
 language and acceptance, edit survival, feedback, a data inventory (every event, metric, attribute and resource
-attribute found) and a raw record explorer. Filter by VS Code window (`session.id`) or Copilot CLI session (`gen_ai.conversation.id`, titled from the local
-CLI session store); sessions that used HydraFusion or HydraFusion Max are tagged.
+attribute found) and a raw record explorer. Filter by VS Code window (`session.id`) or Copilot CLI session
+(`gen_ai.conversation.id`, labeled using telemetry rather than the local CLI session store); sessions that used
+HydraFusion or HydraFusion Max are tagged.
 
 Agents, skills and MCP data come from Copilot CLI / VS Code agent host spans. MCP server names are SHA-256 hashed
-in telemetry; the server resolves them by reading MCP server *names only* (never commands, URLs or env values) from
-your local Copilot CLI and VS Code MCP configs and installed VS Code extensions (`GET /api/names`). See [docs](docs/otel-data-schema.md#copilot-cli-and-vs-code-agent-host).
+in telemetry; known names and names found in the export are resolved by the parser, with unknown names shown as
+short hashes. The static app cannot read local MCP configs, installed extensions, or CLI session metadata.
+See [docs](docs/otel-data-schema.md#copilot-cli-and-vs-code-agent-host).
 
 ## Sample data
 
@@ -70,9 +95,9 @@ with agents, skills, (hashed) MCP tool calls and permissions.
 
 | Path | Purpose |
 |---|---|
-| `dashboard/src/parser/otelParser.js` | UMD parser + analyzer (Node and browser / future webview) |
+| `dashboard/public/otelParser.js` | UMD parser + analyzer (Node and browser / future webview) |
 | `dashboard/public/` | Static dashboard page (no inline scripts, CSP-friendly, uses VS Code theme variables when available) |
-| `dashboard/scripts/` | Local server, inspector CLI and sample generator |
+| `dashboard/scripts/` | Inspector CLI, sample generator and local metadata utilities |
 | `dashboard/test/` | `npm test` (node:test) |
 | `dashboard/data/` | Sample data; put a local export here as `copilot-otel.jsonl` |
 | `docs/` | OTel data schema notes |

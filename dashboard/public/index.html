@@ -17,7 +17,7 @@
         <select id="sessionFilter"><option value="">All sessions</option></select>
         <span id="sessionTags" class="tags"></span>
       </label>
-      <label id="openFile" class="button" for="fileInput">Open JSONL…</label>
+      <button id="openFile" type="button">Open JSONL…</button>
       <input type="file" id="fileInput" accept=".jsonl,.json,.ndjson,.log,.txt" hidden />
       <button id="reload" type="button">Reload</button>
     </div>
@@ -25,9 +25,10 @@
 
   <main id="main">
     <div id="loadError" class="notice" role="alert" hidden></div>
+    <div id="fileAccessNotice" class="notice info" role="status" hidden></div>
     <div id="notices"></div>
 
-    <section id="loading" class="card loading" role="status" aria-live="polite">
+    <section id="loading" class="card loading" role="status" aria-live="polite" hidden>
       <div class="spinner" aria-hidden="true"></div>
       <div>
         <h2 id="loadingTitle">Loading data…</h2>
@@ -35,9 +36,11 @@
       </div>
     </section>
 
-    <section id="empty" class="card empty" hidden>
+    <section id="empty" class="card empty">
       <h2>Drop a <code>copilot-otel.jsonl</code> file here</h2>
-      <p>Or start the local server with <code>npm start</code> to load <code>.copilot/otel/copilot-otel.jsonl</code> from your user profile automatically when present.</p>
+      <p>Or use <b>Open JSONL…</b> to select <code>.copilot/otel/copilot-otel.jsonl</code> from your user profile, or any other OTel export.</p>
+      <p>Your browser must grant access first; websites cannot automatically search your profile. Supported browsers remember the selected file and reopen it on startup when permission is still granted. Otherwise, click <b>Reload</b> to reconnect or select the file again.</p>
+      <p>All telemetry is processed in your browser and never uploaded. No local server is needed.</p>
     </section>
 
     <div id="content" hidden>
@@ -198,6 +201,7 @@
 
   <script src="otelParser.js"></script>
   <script src="charts.js"></script>
+  <script src="fileAccess.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

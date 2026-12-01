@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const P = require('../src/parser/otelParser.js');
+const P = require('../public/otelParser.js');
 const { readMcpServerNames } = require('../scripts/mcpNames.js');
 
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');

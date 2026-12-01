@@ -3,60 +3,356 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const { spawn } = require('node:child_process');
-const { once } = require('node:events');
-const parser = require('../src/parser/otelParser');
+const parser = require('../public/otelParser');
 
 const root = path.join(__dirname, '..');
-
-test('server selects the profile export once and serves fresh contents on reload', async t => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-otel-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const profileFile = path.join(home, '.copilot', 'otel', 'copilot-otel.jsonl');
-  fs.mkdirSync(path.dirname(profileFile), { recursive: true });
-  fs.writeFileSync(profileFile, '{}\n');
-  const child = spawn(process.execPath, [path.join(root, 'scripts', 'serve.js'), '--port', '0'], {
-    env: { ...process.env, USERPROFILE: home, HOME: home, COPILOT_OTEL_FILE: '' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  t.after(async () => {
-    if (child.exitCode === null) {
-      const exit = once(child, 'exit');
-      child.kill();
-      await exit;
-    }
-  });
-  const port = await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Server did not start')), 10000);
-    child.once('error', error => { clearTimeout(timeout); reject(error); });
-    child.once('exit', code => { clearTimeout(timeout); reject(new Error(`Server exited: ${code}`)); });
-    child.stdout.on('data', chunk => {
-      const match = chunk.toString().match(/localhost:(\d+)/);
-      if (match) { clearTimeout(timeout); resolve(match[1]); }
-    });
-  });
-  const base = `http://127.0.0.1:${port}`;
-  assert.equal((await (await fetch(`${base}/api/source`)).json()).path, profileFile);
-  assert.equal(await (await fetch(`${base}/api/data`)).text(), '{}\n');
-  fs.appendFileSync(profileFile, '{}\n');
-  assert.equal(await (await fetch(`${base}/api/data`)).text(), '{}\n{}\n');
-  fs.unlinkSync(profileFile);
-  assert.equal((await fetch(`${base}/api/data`)).status, 404);
-  assert.equal((await fetch(`${base}/api/source`)).status, 404);
-  fs.writeFileSync(profileFile, '{}\n');
-  assert.equal((await fetch(`${base}/api/data`)).status, 200);
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+const localFile = (name, text) => {
+  const blob = new Blob([text]);
+  return { name, size: blob.size, stream: () => blob.stream() };
+};
+const fileHandle = (name, getFile) => ({
+  name, getFile,
+  queryPermission: async () => 'granted',
+  requestPermission: async () => 'granted',
 });
 
-test('resolution prioritizes explicit and environment paths, with absent-profile fallbacks', () => {
+function dashboard({ storage, picker } = {}) {
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, {
+      value: '', hidden: false, textContent: '', innerHTML: '', clicks: 0,
+      addEventListener(name, handler) { this[name === 'click' ? 'onclick' : name] = handler; },
+      click(...args) { this.clicks++; return this.onclick && this.onclick(...args); },
+    });
+    return elements.get(id);
+  };
+  const document = {
+    getElementById: get,
+    addEventListener(name, handler) { this[name] = handler; },
+    body: { classList: { add() {}, remove() {} } },
+  };
+  const window = {
+    CopilotOtel: parser,
+    Charts: new Proxy({ fmt: String, esc: String }, { get: (target, key) => target[key] || (() => '') }),
+    ...(storage && { indexedDB: {}, FileAccess: storage }),
+    ...(picker && { showOpenFilePicker: picker }),
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8'), {
+    window, document, setTimeout, clearTimeout, AbortController,
+    fetch() { assert.fail('A static dashboard must not fetch telemetry or local metadata'); },
+  });
+  return { window, document, get };
+}
+
+function storageFor(handle) {
+  return {
+    restore: async () => handle,
+    remember: async value => { handle = value; },
+  };
+}
+
+async function select(ui, file) {
+  await ui.get('fileInput').change({ target: { files: [file] } });
+  await settle();
+}
+
+test('static page starts empty without a saved file and provides a keyboard-accessible picker', async () => {
+  const ui = dashboard();
+  await settle();
+  assert.equal(ui.get('empty').hidden, false);
+  assert.equal(ui.get('loading').hidden, true);
+  assert.equal(ui.get('content').hidden, true);
+  await ui.get('openFile').click();
+  assert.equal(ui.get('fileInput').clicks, 1);
+  await select(ui, localFile('manual.jsonl', '{}\n'));
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+  await ui.get('reload').click();
+  assert.equal(ui.get('fileInput').clicks, 2);
+  assert.match(ui.get('loadError').textContent, /select the loaded file again/);
+});
+
+test('startup reopens a saved handle once, and Reload reads its current contents', async () => {
+  let contents = '{}\n', reads = 0;
+  const handle = fileHandle('copilot-otel.jsonl', async () => {
+    reads++;
+    return localFile(handle.name, contents);
+  });
+  const storage = storageFor(handle);
+  const ui = dashboard({ storage });
+  await settle();
+  assert.equal(reads, 1);
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+  contents += '{}\n';
+  await ui.get('reload').click();
+  assert.equal(reads, 2);
+  assert.equal(ui.window.__analysis.summary.lines, 2);
+  assert.equal(await storage.restore(), handle);
+});
+
+test('startup does not prompt for permission; Reload reconnects using a user gesture', async () => {
+  let prompts = 0;
+  const handle = fileHandle('profile.jsonl', async () => localFile('profile.jsonl', '{}\n'));
+  handle.queryPermission = async () => 'prompt';
+  handle.requestPermission = async () => { prompts++; return 'granted'; };
+  const ui = dashboard({ storage: storageFor(handle) });
+  await settle();
+  assert.equal(prompts, 0);
+  assert.equal(ui.get('empty').hidden, false);
+  assert.match(ui.get('loadError').textContent, /Click Reload to reconnect/);
+  await ui.get('reload').click();
+  assert.equal(prompts, 1);
+  assert.equal(ui.get('loadError').hidden, true);
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+});
+
+test('picker remembers a handle, cancellation preserves data, and manual selection clears the saved handle', async () => {
+  let pickerCalls = 0;
+  const storage = storageFor(null);
+  const handle = fileHandle('picked.jsonl', async () => localFile('picked.jsonl', '{}\n{}\n'));
+  const ui = dashboard({ storage, picker: async () => { pickerCalls++; return [handle]; } });
+  await ui.get('openFile').click();
+  assert.equal(pickerCalls, 1);
+  assert.equal(await storage.restore(), handle);
+  assert.equal(ui.window.__analysis.summary.lines, 2);
+  ui.window.showOpenFilePicker = async () => { throw Object.assign(new Error('Cancelled'), { name: 'AbortError' }); };
+  await ui.get('openFile').click();
+  assert.equal(ui.get('loadError').hidden, true);
+  assert.equal(ui.window.__analysis.summary.lines, 2);
+  await select(ui, localFile('manual.jsonl', '{}\n'));
+  assert.equal(await storage.restore(), null);
+});
+
+test('missing files and denied permission are visible, preserve data, and permit retry or replacement', async () => {
+  let missing = false, permission = 'granted';
+  const handle = fileHandle('export.jsonl', async () => {
+    if (missing) throw new Error('File not found');
+    return localFile('export.jsonl', '{}\n');
+  });
+  handle.queryPermission = async () => permission;
+  handle.requestPermission = async () => permission;
+  const ui = dashboard({ storage: storageFor(handle) });
+  await settle();
+  missing = true;
+  await ui.get('reload').click();
+  assert.match(ui.get('loadError').textContent, /File not found/);
+  assert.equal(ui.get('content').hidden, false);
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+  missing = false;
+  permission = 'denied';
+  await ui.get('reload').click();
+  assert.match(ui.get('loadError').textContent, /requires permission/);
+  permission = 'granted';
+  await ui.get('reload').click();
+  assert.equal(ui.get('loadError').hidden, true);
+  await select(ui, localFile('replacement.jsonl', '{}\n{}\n'));
+  assert.equal(ui.window.__analysis.summary.lines, 2);
+});
+
+test('unavailable browser storage does not prevent loading and reports persistence failures', async () => {
+  const handle = fileHandle('picked.jsonl', async () => localFile('picked.jsonl', '{}\n'));
+  const storage = {
+    restore: async () => { throw new Error('Storage disabled'); },
+    remember: async () => { throw new Error('Quota exceeded'); },
+  };
+  const ui = dashboard({ storage, picker: async () => [handle] });
+  await settle();
+  assert.match(ui.get('fileAccessNotice').textContent, /Unable to restore.*Storage disabled/);
+  await ui.get('openFile').click();
+  assert.match(ui.get('fileAccessNotice').textContent, /could not be saved.*Quota exceeded/);
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+  assert.equal(ui.get('loadError').hidden, true);
+});
+
+test('a late startup restore or file read cannot replace a newer selection', async () => {
+  let restore;
+  const stale = fileHandle('stale.jsonl', async () => localFile('stale.jsonl', '{}\n'));
+  const ui = dashboard({ storage: {
+    restore: () => new Promise(resolve => { restore = resolve; }),
+    remember: async () => {},
+  } });
+  await select(ui, localFile('new.jsonl', '{}\n{}\n'));
+  restore(stale);
+  await settle();
+  assert.match(ui.get('source').textContent, /new.jsonl/);
+
+  let getFile;
+  const slowHandle = fileHandle('slow.jsonl', () => new Promise(resolve => { getFile = resolve; }));
+  ui.window.showOpenFilePicker = async () => [slowHandle];
+  const pending = ui.get('openFile').click();
+  await settle();
+  await select(ui, localFile('latest.jsonl', '{}\n{}\n{}\n'));
+  getFile(localFile('slow.jsonl', '{}\n'));
+  await pending;
+  assert.equal(ui.window.__analysis.summary.lines, 3);
+  assert.match(ui.get('source').textContent, /latest.jsonl/);
+});
+
+test('streamed loads show progress, preserve data on a mid-stream failure, and retry', async () => {
+  let controller, streaming = false;
+  const handle = fileHandle('large.jsonl', async () => streaming ? {
+    name: 'large.jsonl', size: 1024 ** 3,
+    stream: () => new ReadableStream({
+      start(value) { controller = value; value.enqueue(new TextEncoder().encode('{}\n')); },
+    }),
+  } : localFile('large.jsonl', '{}\n'));
+  const ui = dashboard({ storage: storageFor(handle) });
+  await settle();
+  streaming = true;
+  const reload = ui.get('reload').click();
+  await settle();
+  assert.equal(ui.get('loading').hidden, false);
+  assert.equal(ui.get('loadingTitle').textContent, 'Loading large.jsonl…');
+  assert.equal(ui.get('reload').disabled, true);
+  assert.match(ui.get('loadingDetail').textContent, /Read 3 B \/ 1.1 GB.*1 lines/);
+  controller.error(new Error('Read interrupted'));
+  await reload;
+  assert.match(ui.get('loadError').textContent, /Read interrupted/);
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+  assert.equal(ui.get('content').hidden, false);
+  streaming = false;
+  await ui.get('reload').click();
+  assert.equal(ui.get('loadError').hidden, true);
+  assert.equal(ui.get('reload').disabled, false);
+});
+
+test('selecting another file cancels the previous stream', async () => {
+  let cancelled = false;
+  const handle = fileHandle('slow.jsonl', async () => ({
+    name: 'slow.jsonl', size: 1024 ** 3,
+    stream: () => new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('{}\n')); },
+      cancel() { cancelled = true; },
+    }),
+  }));
+  const ui = dashboard({ storage: storageFor(handle) });
+  await settle();
+  await select(ui, localFile('new.jsonl', '{}\n{}\n'));
+  assert.equal(cancelled, true);
+  assert.equal(ui.window.__analysis.summary.lines, 2);
+  assert.equal(ui.get('loadError').hidden, true);
+});
+
+test('drag and drop supports reloadable handles and ordinary files', async () => {
+  let contents = '{}\n';
+  const handle = fileHandle('dropped.jsonl', async () => localFile('dropped.jsonl', contents));
+  const storage = storageFor(null);
+  const ui = dashboard({ storage });
+  await ui.document.drop({
+    preventDefault() {},
+    dataTransfer: { files: [{}], items: [{ getAsFileSystemHandle: async () => handle }] },
+  });
+  assert.equal(await storage.restore(), handle);
+  contents += '{}\n';
+  await ui.get('reload').click();
+  assert.equal(ui.window.__analysis.summary.lines, 2);
+  await ui.document.drop({
+    preventDefault() {},
+    dataTransfer: { files: [localFile('fallback.jsonl', '{}\n')], items: [] },
+  });
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+  assert.equal(await storage.restore(), null);
+});
+
+test('session filtering and model tags still work with telemetry-only labels', async () => {
+  const data = ['hydrafusion', 'hydrafusion-max', 'gpt-4o'].map((model, i) => JSON.stringify({
+    hrTime: [1750000000, 0], _body: 'gen_ai.client.inference.operation.details',
+    resource: { attributes: { 'session.id': `window-${i}` } },
+    attributes: { 'event.name': 'gen_ai.client.inference.operation.details', 'gen_ai.request.model': model },
+  })).join('\n');
+  const ui = dashboard();
+  await select(ui, localFile('models.jsonl', data));
+  const selectElement = ui.get('sessionFilter');
+  assert.match(selectElement.innerHTML, /value="window-0"[^>]*>\[HydraFusion\] window-0/);
+  assert.match(selectElement.innerHTML, /value="window-1"[^>]*>\[HydraFusion Max\] window-1/);
+  selectElement.value = 'window-1';
+  selectElement.change();
+  assert.equal(ui.get('sessionTags').innerHTML, '<span class="tag">HydraFusion Max</span>');
+  assert.equal(ui.window.__analysis.summary.sessions, 1);
+});
+
+test('static entry point contains all scripts and styles within the deployable directory', () => {
+  const publicDir = path.join(root, 'public');
+  const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+  for (const [, asset] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
+    assert.ok(!asset.startsWith('/') && !asset.includes('..'), asset);
+    assert.ok(fs.existsSync(path.join(publicDir, asset)), `Missing static asset: ${asset}`);
+  }
+  assert.match(html, /<button id="openFile"/);
+  assert.doesNotMatch(fs.readFileSync(path.join(publicDir, 'app.js'), 'utf8'), /\/api\/|fetch\(/);
+});
+
+function browserStorage() {
+  const entries = new Map();
+  let closed = 0, failure = null;
+  const window = {
+    indexedDB: {
+      open() {
+        const request = {};
+        queueMicrotask(() => {
+          request.result = {
+            close() { closed++; },
+            transaction() {
+              const transaction = {};
+              const operation = fn => {
+                const result = {};
+                queueMicrotask(() => {
+                  if (failure) {
+                    transaction.error = failure;
+                    transaction.onabort();
+                  } else {
+                    result.result = fn();
+                    transaction.oncomplete();
+                  }
+                });
+                return result;
+              };
+              transaction.objectStore = () => ({
+                get: key => operation(() => entries.get(key)),
+                put: (value, key) => operation(() => { entries.set(key, value); }),
+                delete: key => operation(() => { entries.delete(key); }),
+              });
+              return transaction;
+            },
+          };
+          request.onsuccess();
+        });
+        return request;
+      },
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'fileAccess.js'), 'utf8'), { window });
+  return { access: window.FileAccess, entries, closed: () => closed, fail(error) { failure = error; } };
+}
+
+test('file storage remembers only the handle, restores it, and clears it for manual selections', async () => {
+  const storage = browserStorage();
+  const handle = fileHandle('profile.jsonl', async () => localFile('profile.jsonl', '{}\n'));
+  assert.equal(await storage.access.restore(), undefined);
+  await storage.access.remember(handle);
+  assert.equal(await storage.access.restore(), handle);
+  assert.deepEqual([...storage.entries.values()], [handle]);
+  await storage.access.remember(null);
+  assert.equal(await storage.access.restore(), undefined);
+  assert.equal(storage.closed(), 5);
+});
+
+test('file storage rejects aborted transactions and closes the database', async () => {
+  const storage = browserStorage();
+  storage.fail(new Error('Storage quota exceeded'));
+  await assert.rejects(storage.access.remember({ name: 'file.jsonl' }), /Storage quota exceeded/);
+  assert.equal(storage.entries.size, 0);
+  assert.equal(storage.closed(), 1);
+});
+
+test('terminal inspector retains explicit, environment, profile and sample path resolution', () => {
   const code = fs.readFileSync(path.join(root, 'scripts', 'dataFile.js'), 'utf8');
   const sample = path.join(root, 'data', 'sample-copilot-otel.jsonl');
   const local = path.join(root, 'data', 'copilot-otel.jsonl');
   const profile = path.join('profile', '.copilot', 'otel', 'copilot-otel.jsonl');
-  const existing = new Set([sample]);
-  const env = {};
+  const existing = new Set([sample]), env = {};
   const context = {
     __dirname: path.join(root, 'scripts'), module: { exports: {} }, process: { env },
     require: name => name === 'node:fs' ? { existsSync: p => existing.has(p) }
@@ -73,259 +369,4 @@ test('resolution prioritizes explicit and environment paths, with absent-profile
   assert.equal(resolve(), sample);
   assert.equal(resolve(local), local);
   assert.throws(() => resolve('missing.jsonl'), /File not found/);
-});
-
-function dashboard(fetch) {
-  const elements = new Map();
-  const get = id => {
-    if (!elements.has(id)) elements.set(id, {
-      value: '', hidden: false, textContent: '', innerHTML: '', clicks: 0,
-      addEventListener(name, handler) { this[name] = handler; },
-      click() { this.clicks++; },
-    });
-    return elements.get(id);
-  };
-  const window = {
-    CopilotOtel: parser,
-    Charts: new Proxy({ fmt: String, esc: String }, { get: (target, key) => target[key] || (() => '') }),
-  };
-  const document = {
-    getElementById: get, addEventListener(name, handler) { this[name] = handler; },
-    body: { classList: { add() {}, remove() {} } },
-  };
-  vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8'),
-    { window, document, fetch, location: { protocol: 'http:' }, setTimeout, clearTimeout, AbortController });
-  return { window, document, get };
-}
-
-const settle = () => new Promise(resolve => setTimeout(resolve, 20));
-const dataResponse = text => new Response(text);
-const localFile = (name, text) => {
-  const blob = new Blob([text]);
-  return { name, size: blob.size, stream: () => blob.stream() };
-};
-
-test('session dropdown prefixes model tags and retains session IDs as filter values', async () => {
-  const data = ['hydrafusion', 'hydrafusion-max', 'gpt-4o'].map((model, i) => JSON.stringify({
-    hrTime: [1750000000, 0], _body: 'gen_ai.client.inference.operation.details',
-    resource: { attributes: { 'session.id': `window-${i}` } },
-    attributes: { 'event.name': 'gen_ai.client.inference.operation.details', 'gen_ai.request.model': model },
-  })).concat(JSON.stringify({
-    type: 'span', traceId: 't1', spanId: 's1', name: 'chat hydrafusion', startTime: [1750000001, 0], endTime: [1750000001, 0],
-    attributes: { 'gen_ai.conversation.id': 'cli-1', 'gen_ai.request.model': 'hydrafusion' },
-    resource: { attributes: { 'service.name': 'github-copilot' } },
-  })).join('\n');
-  const ui = dashboard(async url => {
-    if (url === '/api/source') return { ok: true, json: async () => ({ path: 'models.jsonl', size: data.length, modified: 1 }) };
-    if (url === '/api/names') return { ok: true, json: async () => ({ mcpServers: [] }) };
-    if (url === '/api/sessions') return { ok: true, json: async () => ({ sessions: { 'cli-1': { name: 'Fix login bug' } } }) };
-    return dataResponse(data);
-  });
-  await settle();
-  const select = ui.get('sessionFilter');
-  assert.match(select.innerHTML, /value="window-0"[^>]*>\[HydraFusion\] window-0/);
-  assert.match(select.innerHTML, /value="window-1"[^>]*>\[HydraFusion Max\] window-1/);
-  assert.match(select.innerHTML, /value="window-2"[^>]*>window-2/);
-  assert.match(select.innerHTML, /value="cli-1"[^>]*>\[HydraFusion\] Fix login bug/);
-  select.value = 'cli-1';
-  select.change();
-  assert.equal(ui.get('sessionTags').innerHTML, '<span class="tag">HydraFusion</span>');
-  assert.equal(ui.window.__analysis.summary.spans, 1);
-  select.value = 'window-1';
-  select.change();
-  assert.equal(ui.get('sessionTags').innerHTML, '<span class="tag">HydraFusion Max</span>');
-  assert.equal(ui.window.__analysis.summary.sessions, 1);
-  await ui.get('reload').click();
-  await settle();
-  assert.equal(select.value, 'window-1');
-});
-
-test('shows a loading indicator with the file name until the data is parsed', async () => {
-  let releaseData;
-  const dataReady = new Promise(resolve => { releaseData = resolve; });
-  const ui = dashboard(async url => url === '/api/source'
-    ? { ok: true, json: async () => ({ path: '/home/me/.copilot/otel/copilot-otel.jsonl', name: 'copilot-otel.jsonl', size: 3, modified: 1 }) }
-    : url === '/api/data' ? {
-      ok: true,
-      body: new ReadableStream({
-        async start(controller) {
-          controller.enqueue(new TextEncoder().encode(await dataReady));
-          controller.close();
-        },
-      }),
-    } : { ok: true, json: async () => ({}) });
-  await settle();
-  assert.equal(ui.get('loading').hidden, false);
-  assert.equal(ui.get('loadingTitle').textContent, 'Loading copilot-otel.jsonl…');
-  assert.match(ui.get('loadingDetail').textContent, /\.copilot\/otel\/copilot-otel\.jsonl/);
-  assert.equal(ui.get('reload').disabled, true);
-  releaseData('{}\n');
-  await settle();
-  assert.equal(ui.get('loading').hidden, true);
-  assert.equal(ui.get('reload').disabled, false);
-  assert.equal(ui.window.__analysis.summary.lines, 1);
-});
-
-test('dashboard loads once, reloads the server, and reloads a newly selected file handle', async () => {
-  const calls = [];
-  let data = '{}\n';
-  const ui = dashboard(async (url, options) => {
-    if (url === '/api/names') return { ok: true, json: async () => ({ mcpServers: [] }) };
-    if (url === '/api/sessions') return { ok: true, json: async () => ({ sessions: {} }) };
-    calls.push({ url, options });
-    if (url === '/api/data') return dataResponse(data);
-    return {
-      ok: true,
-      json: async () => ({ path: 'profile-export.jsonl', size: data.length, modified: 1 }),
-      text: async () => data,
-    };
-  });
-  await settle();
-  assert.equal(calls.length, 2);
-  assert.equal(ui.window.__analysis.summary.lines, 1);
-  data += '{}\n';
-  await ui.get('reload').click();
-  assert.equal(calls.length, 4);
-  assert.equal(ui.window.__analysis.summary.lines, 2);
-  assert.ok(calls.every(call => call.options.cache === 'no-store'));
-
-  let localData = '{}\n';
-  ui.window.showOpenFilePicker = async () => [{
-    getFile: async () => localFile('picked.jsonl', localData),
-  }];
-  ui.get('openFile').click({ preventDefault() {} });
-  await settle();
-  assert.equal(ui.window.__analysis.summary.lines, 1);
-  localData += '{}\n{}\n';
-  await ui.get('reload').click();
-  assert.equal(ui.window.__analysis.summary.lines, 3);
-  assert.equal(calls.length, 4);
-  assert.match(ui.get('source').textContent, /picked.jsonl/);
-
-  ui.window.showOpenFilePicker = async () => { throw Object.assign(new Error('Cancelled'), { name: 'AbortError' }); };
-  ui.get('openFile').click({ preventDefault() {} });
-  await settle();
-  assert.equal(ui.get('loadError').hidden, true);
-
-  await ui.get('fileInput').change({ target: { files: [localFile('fallback.jsonl', '{}\n')] } });
-  await settle();
-  await ui.get('reload').click();
-  assert.equal(ui.get('fileInput').clicks, 1);
-  assert.match(ui.get('loadError').textContent, /select the loaded file again/);
-  assert.equal(calls.length, 4);
-});
-
-test('read failures are visible, preserve loaded data, and allow retry', async () => {
-  let failing = false;
-  const ui = dashboard(async url => {
-    if (failing) throw new Error('File unavailable');
-    return url === '/api/data' ? dataResponse('{}\n')
-      : { ok: true, json: async () => ({ path: 'export.jsonl', size: 3, modified: 1 }) };
-  });
-  await settle();
-  failing = true;
-  await ui.get('reload').click();
-  assert.match(ui.get('loadError').textContent, /File unavailable/);
-  assert.equal(ui.get('content').hidden, false);
-  assert.equal(ui.window.__analysis.summary.lines, 1);
-  failing = false;
-  await ui.get('reload').click();
-  assert.equal(ui.get('loadError').hidden, true);
-});
-
-test('dropped file handles reload fresh data without switching back to the server', async () => {
-  let serverCalls = 0;
-  const ui = dashboard(async url => {
-    if (url !== '/api/names' && url !== '/api/sessions') serverCalls++;
-    return url === '/api/data' ? dataResponse('{}\n')
-      : { ok: true, json: async () => ({ path: 'server.jsonl', size: 3, modified: 1 }) };
-  });
-  await settle();
-  let contents = '{}\n{}\n';
-  let unavailable = false;
-  const handle = {
-    getFile: async () => {
-      if (unavailable) throw new Error('Dropped file removed');
-      return localFile('dropped.jsonl', contents);
-    },
-  };
-  await ui.document.drop({
-    preventDefault() {},
-    dataTransfer: { files: [{}], items: [{ getAsFileSystemHandle: async () => handle }] },
-  });
-  assert.equal(ui.window.__analysis.summary.lines, 2);
-  contents += '{}\n';
-  await ui.get('reload').click();
-  assert.equal(ui.window.__analysis.summary.lines, 3);
-  unavailable = true;
-  await ui.get('reload').click();
-  assert.match(ui.get('loadError').textContent, /Dropped file removed/);
-  assert.equal(ui.window.__analysis.summary.lines, 3);
-  assert.equal(serverCalls, 2);
-});
-
-test('an initial server error can be retried with Reload', async () => {
-  let missing = true;
-  const ui = dashboard(async url => url === '/api/data' && !missing ? dataResponse('{}\n') : ({
-    ok: !missing,
-    json: async () => ({ path: 'export.jsonl', size: 3, modified: 1 }),
-    text: async () => missing ? 'File not found' : '{}\n',
-  }));
-  await settle();
-  assert.equal(ui.get('content').hidden, true);
-  assert.match(ui.get('loadError').textContent, /File not found/);
-  missing = false;
-  await ui.get('reload').click();
-  assert.equal(ui.get('loadError').hidden, true);
-  assert.equal(ui.window.__analysis.summary.lines, 1);
-});
-
-test('streamed loads show progress, preserve data on a mid-stream failure, and retry', async () => {
-  let streamController;
-  let streaming = false;
-  const ui = dashboard(async url => {
-    if (url === '/api/source') return { ok: true, json: async () => ({ path: 'large.jsonl', size: 1024 ** 3, modified: 1 }) };
-    if (url !== '/api/data') return { ok: true, json: async () => ({}) };
-    return streaming ? new Response(new ReadableStream({
-      start(controller) {
-        streamController = controller;
-        controller.enqueue(new TextEncoder().encode('{}\n'));
-      },
-    })) : dataResponse('{}\n');
-  });
-  await settle();
-  streaming = true;
-  const reload = ui.get('reload').click();
-  await settle();
-  assert.match(ui.get('loadingDetail').textContent, /Read 3 B \/ 1.1 GB.*1 lines/);
-  assert.equal(ui.get('loading').hidden, false);
-  streamController.error(new Error('Connection interrupted'));
-  await reload;
-  assert.match(ui.get('loadError').textContent, /Connection interrupted/);
-  assert.equal(ui.window.__analysis.summary.lines, 1);
-  assert.equal(ui.get('content').hidden, false);
-  streaming = false;
-  await ui.get('reload').click();
-  assert.equal(ui.get('loadError').hidden, true);
-});
-
-test('selecting a file cancels a superseded stream without overwriting the new data', async () => {
-  let cancelled = false;
-  const ui = dashboard(async url => {
-    if (url === '/api/source') return { ok: true, json: async () => ({ path: 'slow.jsonl', size: 1024 ** 3, modified: 1 }) };
-    if (url !== '/api/data') return { ok: true, json: async () => ({}) };
-    return new Response(new ReadableStream({
-      start(controller) { controller.enqueue(new TextEncoder().encode('{}\n')); },
-      cancel() { cancelled = true; },
-    }));
-  });
-  await settle();
-  await ui.document.drop({
-    preventDefault() {},
-    dataTransfer: { files: [localFile('new.jsonl', '{}\n{}\n')], items: [] },
-  });
-  assert.equal(cancelled, true);
-  assert.equal(ui.window.__analysis.summary.lines, 2);
-  assert.match(ui.get('source').textContent, /new.jsonl/);
-  assert.equal(ui.get('loadError').hidden, true);
 });

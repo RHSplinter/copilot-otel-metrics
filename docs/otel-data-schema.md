@@ -30,8 +30,8 @@ anything from `OTEL_RESOURCE_ATTRIBUTES`.
 
 Copilot CLI / VS Code agent host records (`service.name` `github-copilot`) have no resource `session.id`. Their spans
 carry `gen_ai.conversation.id` (the CLI session id, also the `~/.copilot/session-state/<id>` folder name); child spans
-without it inherit it through their `traceId`. The dashboard lists each conversation as its own session, titled from
-`name` / `repository` / `branch` in that folder's `workspace.yaml` (`GET /api/sessions`, server mode only).
+without it inherit it through their `traceId`. The dashboard lists each conversation as its own session, labeled
+using telemetry attributes or the session ID. The static app cannot read that folder's `workspace.yaml`.
 Metrics are aggregated across sessions and stay under `(no session.id)`.
 
 Sessions are ordered by their latest recorded activity, newest first; sessions without timestamps appear last.
@@ -108,10 +108,8 @@ the file export these spans are `{}`; VS Code MCP tools appear in tool events as
 
 **Resolving hashed names.** MCP server, tool and external tool names are SHA-256 hashes. The parser hashes candidate
 names and matches them: well-known names (GitHub MCP server and its tools, bundled plugins), plain tool names and
-tool definitions found in the file, and — when served by `dashboard/scripts/serve.js` — MCP server *names* (keys only) from local
-configs: `~/.copilot/mcp-config.json`, Copilot CLI plugin `mcp.json` files, VS Code user/profile `mcp.json`, agent
-plugins, and the `mcpServerDefinitionProviders` labels of installed VS Code extensions (localized via `package.nls.json`).
-Unresolved names are shown as a short hash.
+tool definitions found in the file. The static dashboard does not read local MCP configs or installed VS Code
+extensions. Unresolved names are shown as a short hash.
 
 When a file contains both VS Code events and spans for the same service, only events are counted for LLM calls and
 tools (to avoid double counting); services that emit only spans (the CLI) are counted from spans.

@@ -10,7 +10,7 @@
  *  - OTLP/JSON lines (resourceSpans / resourceLogs / resourceMetrics), e.g. from an
  *    OpenTelemetry Collector file exporter.
  *
- * Zero dependencies; works in Node (require) and browsers / VS Code webviews (window.CopilotOtel).
+ * Zero dependencies; works in Node (require) and static browser pages / VS Code webviews (window.CopilotOtel).
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
