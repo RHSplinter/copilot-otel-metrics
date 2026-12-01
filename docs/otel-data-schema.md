@@ -36,9 +36,9 @@ Metrics are aggregated across sessions and stay under `(no session.id)`.
 
 Sessions are ordered by their latest recorded activity, newest first; sessions without timestamps appear last.
 
-The session dropdown adds `[HydraFusion]` / `[HydraFusion Max]` tags (and pill badges for the selected session) when
-the session's spans or logs have `gen_ai.request.model` or `gen_ai.response.model` equal to `hydrafusion` /
-`hydrafusion-max`. Both tags appear if both models were used.
+The session dropdown adds a `[Fusion]` tag (and pill badges for the selected session) for sessions that match the
+Copilot Fusion OTel signature, and `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]` for retired model names; see
+[Copilot Fusion](#copilot-fusion).
 
 The parser also accepts plain span snapshots (`traceId`, `spanId`, `name`, `startTime`, `endTime`, `attributes`, …)
 and OTLP/JSON (`resourceSpans` / `resourceLogs` / `resourceMetrics`) in case the exporter is fixed or another
@@ -113,6 +113,50 @@ extensions. Unresolved names are shown as a short hash.
 
 When a file contains both VS Code events and spans for the same service, only events are counted for LLM calls and
 tools (to avoid double counting); services that emit only spans (the CLI) are counted from spans.
+
+## Copilot Fusion
+
+OTel has no explicit Fusion flag. The dashboard classifies sessions from the imported JSONL only; it never reads local
+session-state or chat-session files.
+
+| Evidence | Harness | Result |
+|---|---|---|
+| `chat auto` span: `gen_ai.request.model=auto`, zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]`, status *Fusion detected by OTel signature* |
+| `gen_ai.request.model` / `gen_ai.response.model` = `hydrafusion` / `hydrafusion-max` (retired) | any | `[Fusion]` plus `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]`, historical exports only |
+| Other `auto` requests (e.g. non-zero duration) | any | not tagged; panel status *Auto observed* |
+| Model handoffs within an invocation, several models in a session, `model_resolution` timing, prompt text, metrics | any | not evidence; never tag |
+| No marker | other harnesses, e.g. `copilot-chat` (VS Code) | unclassified; selection mode unknown |
+
+In a labelled validation set (112 sessions), the `chat auto` signature or a legacy name identified 49 of 53 sessions
+with real Fusion turns, with no false positives among plain Auto, fixed-model and VS Code sessions. It is a
+high-precision signal for the tested harness, not proof of every Fusion run. Sessions where Fusion only selected a
+single model look like plain Auto in OTel and are not tagged. Detection checks `service.name` before applying the rule.
+
+**Relationships.** Model calls (`chat` spans, or inference events where a service emits them) are grouped under their
+nearest `invoke_agent` ancestor using trace ID + span ID, regardless of file order (parents are usually written after
+their children). Re-exported spans with the same trace/span ID are counted once. Calls whose parent chain cannot be
+resolved are listed as *not linked*. `github.copilot.turn_id` repeats across calls (for example, dozens of calls share
+turn `0`), so turn attribution is shown only when every call in an invocation has a distinct turn ID; otherwise it is
+*Unavailable*. `github.copilot.interaction_id` is shown where present. Auto placeholder records are listed separately
+and are never matched to concrete calls. Tools are shown as invocation context because no explicit tool-to-call
+correlation is exported. The invocation's own `gen_ai.usage.*` and `github.copilot.turn_count` are shown as recorded.
+
+**Not exported today:** Fusion pattern name, participant role/stage (judge, critic, repair, …), verdict or winner,
+final source model and routing scores. The panel shows *Not exported* for these. Attributes whose key contains
+`fusion` are displayed verbatim if a future export adds them.
+
+**Proposed upstream telemetry contract** (requirements, not fields known to exist):
+
+- a session-linked Fusion run ID on `invoke_agent` and each participating `chat` span;
+- explicit pattern and variant/tier;
+- interaction and turn ID that are unique within the run;
+- participant model and role/stage per call;
+- request/span correlation between the Auto selection record and the calls it produced;
+- outcome: selected/winning output, cancellation and selection reason;
+- optional usage and duration per participant, with documented units (including `github.copilot.nano_aiu`).
+
+These identifiers should not require prompt/response content capture. A trace labelled with the actual UI mode would
+help validate which signals are specific to Fusion.
 
 ## What is (and isn't) available
 

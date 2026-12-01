@@ -75,8 +75,31 @@ The dashboard shows KPIs, activity over time, tokens/latency per model, finish r
 agent turns, agents/subagents/custom agents, skills, MCP servers and tool calls, permission requests, edits by
 language and acceptance, edit survival, feedback, a data inventory (every event, metric, attribute and resource
 attribute found) and a raw record explorer. Filter by VS Code window (`session.id`) or Copilot CLI session
-(`gen_ai.conversation.id`, labeled using telemetry rather than the local CLI session store); sessions that used
-HydraFusion or HydraFusion Max are tagged.
+(`gen_ai.conversation.id`, labeled using telemetry rather than the local CLI session store). Sessions that match the
+Copilot Fusion OTel signature are tagged `[Fusion]`; retired HydraFusion model names are tagged as legacy.
+
+### Copilot Fusion (OTel signature)
+
+Selecting a single session tagged `[Fusion]` shows a **Copilot Fusion (OTel signature)** section directly below the
+KPIs. It is hidden for *All sessions* and for untagged sessions, and is cleared when the selection or file changes.
+
+- **Classification.** For the Copilot CLI/app harness (`service.name=github-copilot`), a session is tagged when it
+  contains a `chat auto` span (`gen_ai.request.model=auto`, zero duration, no token usage, no response model). Against
+  a labelled validation set this signature had no false positives, but it is not an explicit Fusion flag and does not
+  identify a pattern or tier. Model handoffs, model diversity, Auto timing (`model_resolution`), prompt text and
+  sessionless metrics never tag a session. Other harnesses such as VS Code (`copilot-chat`) do not emit this marker,
+  so their sessions stay unclassified and their Auto selection mode is shown as unknown. Retired `hydrafusion` /
+  `hydrafusion-max` names are recognized only for historical exports and labelled `(legacy)`.
+- **Contents.** Evidence status and source lines, observed request/response models, concrete call counts, recorded
+  tokens, `github.copilot.nano_aiu`, latency, errors and finish reasons, the observed execution shape (handoffs within
+  an invocation vs. switches between invocations), and expandable invocation groups with chronological call rows.
+  Zero-duration Auto records are listed separately and excluded from the panel's call totals; the global LLM-call
+  KPI is unchanged. Missing values are shown as *Unavailable*, not zero. Prompts and tool arguments are not shown.
+- **Limitations.** The export does not contain a Fusion pattern, participant roles, verdict/winner or routing scores,
+  so these are shown as *Not exported*. Recorded turn IDs repeat across calls, so when they are missing or repeated
+  within an invocation, turn attribution is *Unavailable* and calls are shown in chronological order only. Tools are
+  shown as invocation context, not as actions of a particular model.
+  See [docs](docs/otel-data-schema.md#copilot-fusion) for the rules and the telemetry needed for full support.
 
 Agents, skills and MCP data come from Copilot CLI / VS Code agent host spans. MCP server names are SHA-256 hashed
 in telemetry; known names and names found in the export are resolved by the parser, with unknown names shown as

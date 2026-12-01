@@ -171,7 +171,7 @@
     state.sessions = sessions;
     sel.innerHTML = '<option value="">All sessions (' + sessions.length + ')</option>' + sessions.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
-      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : ''].filter(Boolean).join('\n');
+      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? TAG_TIP.Fusion : ''].filter(Boolean).join('\n');
       const tags = s.tags.map(tag => `[${tag}] `).join('');
       const label = s.label.length > 80 ? s.label.slice(0, 79) + '…' : s.label;
       return `<option value="${esc(s.id)}" title="${esc(tip)}">${esc(tags)}${esc(label)}${s.first ? ' · ' + esc(dateTime(s.first)) : ''}</option>`;
@@ -180,9 +180,18 @@
     renderSessionTags();
   }
 
+  const TAG_TIP = {
+    Fusion: 'Matched the validated OTel Fusion signature (a zero-duration chat auto span from the Copilot CLI/app) or a retired HydraFusion model name. Not an explicit Fusion flag; does not identify a pattern or tier.',
+    legacy: 'Retired HydraFusion model name, recognized for historical exports only.',
+  };
+  const tagHtml = tag => {
+    const legacy = / \(legacy\)$/.test(tag);
+    return `<span class="tag ${legacy ? 'legacy' : 'fusion'}" title="${esc(legacy ? TAG_TIP.legacy : TAG_TIP[tag] || '')}">${esc(tag)}</span>`;
+  };
+
   function renderSessionTags() {
     const s = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
-    $('sessionTags').innerHTML = s ? s.tags.map(tag => `<span class="tag">${esc(tag)}</span>`).join('') : '';
+    $('sessionTags').innerHTML = s ? s.tags.map(tagHtml).join('') : '';
   }
 
   function render() {
@@ -198,6 +207,7 @@
 
     renderNotices(a);
     renderKpis(a);
+    renderFusion(a);
     renderTimeline(a);
     renderLlm(a);
     renderTools(a);
@@ -239,6 +249,176 @@
       kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
     ].join('');
   }
+
+  // ---------------------------------------------------------------------------
+  // Copilot Fusion (OTel signature)
+  // ---------------------------------------------------------------------------
+
+  const FUSION_STATUS = {
+    signature: 'Fusion detected by OTel signature',
+    legacy: 'Fusion detected by legacy model name (historical export)',
+    auto: 'Auto observed',
+    insufficient: 'Insufficient evidence',
+  };
+  const FUSION_PAGE = { invocations: 20, calls: 50 };
+  const NOT_EXPORTED = 'Not exported';
+  const fusionView = { data: null, invocations: FUSION_PAGE.invocations, calls: {} };
+
+  const opt = (v, f) => (v === undefined || v === null ? 'Unavailable' : f ? f(v) : fmt(v));
+  const modelPair = (req, res) => (req && res && req !== res ? `${req} → ${res}` : req || res || 'unknown');
+  const source = r => `${r.source === 'event' ? 'event' : 'span'}${r.line ? ' · line ' + r.line : ''}${r.spanId ? ' · ' + r.spanId : ''}`;
+
+  function tableHtml(cols, rows, cls) {
+    const head = '<tr>' + cols.map(c => `<th class="${c.num ? 'num' : ''}">${esc(c.label)}</th>`).join('') + '</tr>';
+    const body = rows.map((r, n) => '<tr>' + cols.map(c => `<td class="${c.num ? 'num' : ''}">${esc(c.value(r, n))}</td>`).join('') + '</tr>').join('');
+    return `<table class="${cls || ''}"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  }
+
+  function clearFusion() {
+    fusionView.data = null;
+    fusionView.open = null;
+    $('fusionPanel').hidden = true;
+    for (const id of ['fusionStatus', 'fusionNotes', 'fusionSummary', 'fusionModels', 'fusionExported', 'fusionInvocations']) $(id).innerHTML = '';
+  }
+
+  function renderFusion(a) {
+    const f = a.fusion;
+    clearFusion();
+    if (!f || !f.detected) return;
+    fusionView.data = f;
+    fusionView.invocations = FUSION_PAGE.invocations;
+    fusionView.calls = {};
+    $('fusionPanel').hidden = false;
+    $('fusionStatus').innerHTML = esc(FUSION_STATUS[f.status] || f.status);
+
+    const ev = f.evidence.map(e => `${e.kind === 'signature' ? 'chat auto span' : `${e.variant} model name`} (line ${e.line}${e.spanId ? ', span ' + e.spanId : ''})`);
+    const intro = f.status === 'signature'
+      ? 'This session contains a zero-duration <code>chat auto</code> span without usage or response model from the Copilot CLI/app harness. That signature was validated as a high-precision Fusion indicator; it is not an explicit Fusion flag and does not identify a pattern or tier.'
+      : 'This session uses a retired HydraFusion model name. This compatibility match applies to historical exports only and is not evidence of a current Fusion run.';
+    const notes = [`<div class="notice info">${intro} Model order, handoffs and Auto timing are shown as observed activity, not as roles or a named pattern.</div>`];
+    if (ev.length) notes.push(`<div class="muted">Evidence: ${esc(ev.join('; '))}${f.signatureRecords + f.legacyVariants.length > ev.length ? ' …' : ''}</div>`);
+    if (f.warnings.length) notes.push('<ul class="fusion-warnings">' + f.warnings.map(w => `<li>${esc(w)}</li>`).join('') + '</ul>');
+    $('fusionNotes').innerHTML = notes.join('');
+
+    const t = f.totals, sh = f.shape;
+    const fr = Object.entries(f.finishReasons).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ×${n}`).join(', ');
+    statList($('fusionSummary'), [
+      ['Evidence status', FUSION_STATUS[f.status] || f.status],
+      ['Signature records', fmt(f.signatureRecords)],
+      ['Legacy variants (historical)', f.legacyVariants.join(', ') || 'None'],
+      ['Selection mode', f.selectionMode === 'auto' ? 'Auto (chat auto span recorded)' : 'Unknown'],
+      ['Named pattern', f.pattern ? f.pattern.join(', ') : NOT_EXPORTED],
+      ['Participant roles', f.roles ? f.roles.join(', ') : NOT_EXPORTED],
+      ['Winner / selection rationale', NOT_EXPORTED],
+      ['Concrete model calls', fmt(t.concreteCalls)],
+      ['Auto placeholder records', `${fmt(t.autoRecords)} (excluded from call totals)`],
+      ['Input tokens', opt(t.inputTokens)],
+      ['Output tokens', opt(t.outputTokens)],
+      ['nano AIU (github.copilot.nano_aiu)', opt(t.nanoAiu)],
+      ['Summed call latency', opt(t.durationMs, ms)],
+      ['Errors', fmt(t.errors)],
+      ['Calls without recorded usage', fmt(t.callsMissingUsage)],
+      ['Finish reasons', fr || 'Unavailable'],
+      ['Invocations', fmt(sh.invocations)],
+      ['Model handoffs within an invocation', `${fmt(sh.handoffInvocations)} invocation(s)`],
+      ['Model switches between invocations', fmt(sh.switchesBetweenInvocations)],
+      ['Interactions (explicit IDs)', fmt(sh.interactions)],
+    ]);
+
+    $('fusionModels').innerHTML = '<h3>Observed models</h3>' + (f.models.length ? tableHtml([
+      { label: 'Requested', value: m => m.requestModel || 'Unavailable' },
+      { label: 'Responded', value: m => m.responseModel || 'Unavailable' },
+      { label: 'Calls', num: true, value: m => fmt(m.calls) },
+      { label: 'Input', num: true, value: m => opt(m.inputTokens) },
+      { label: 'Output', num: true, value: m => opt(m.outputTokens) },
+      { label: 'nano AIU', num: true, value: m => opt(m.nanoAiu) },
+      { label: 'Latency', num: true, value: m => opt(m.durationMs, ms) },
+      { label: 'Errors', num: true, value: m => fmt(m.errors) },
+    ], f.models) : window.Charts.none('No concrete model calls recorded'));
+
+    $('fusionExported').innerHTML = '<h3>Explicitly exported Fusion metadata</h3>' + (f.exported.length
+      ? tableHtml([{ label: 'Attribute', value: e => e.key }, { label: 'Values', value: e => e.values.join(', ') }], f.exported)
+      : window.Charts.none('Not exported (no pattern, variant, role or winner attributes in this session)'));
+
+    renderFusionInvocations();
+  }
+
+  function invocationHtml(g, i) {
+    const limit = fusionView.calls[i] || FUSION_PAGE.calls;
+    const runs = g.modelRuns.map(r => `${r.model} ×${r.count}`).join(' → ') || 'no concrete calls';
+    const title = g.linked
+      ? `${g.agentName} · ${g.start ? dateTime(g.start) : 'start unavailable'} · span ${g.spanId}`
+      : 'Not linked to an invoke_agent span';
+    const badges = [
+      g.handoff ? '<span class="tag">model handoff within invocation</span>' : '',
+      g.auto.length ? `<span class="tag auto">${fmt(g.auto.length)} Auto placeholder(s)</span>` : '',
+    ].join('');
+    const meta = [
+      ['Calls', `${fmt(g.calls.length)} concrete`],
+      ['Observed sequence', runs],
+      ['Turn attribution', g.turnAttribution === 'recorded' ? 'Recorded (distinct turn IDs)' : 'Unavailable: turn IDs missing or repeated; chronological order only'],
+      ['Interaction IDs', g.interactionIds.join(', ') || 'Unavailable'],
+      ['Invocation tokens (in / out)', `${opt(g.inputTokens)} / ${opt(g.outputTokens)}`],
+      ['Recorded turn count', opt(g.turnCount)],
+      ['Tools in this invocation (context only, not attributed to a model call)', g.tools.map(x => `${x.name} ×${x.calls}`).join(', ') || 'None recorded'],
+      ['Source', g.linked ? `span · line ${g.line} · ${g.spanId}` : 'Unavailable'],
+    ];
+    const calls = g.calls.slice(0, limit);
+    const callTable = g.calls.length ? tableHtml([
+      { label: '#', num: true, value: (c, n) => n + 1 },
+      { label: 'Start', value: c => (c.start ? new Date(c.start).toLocaleTimeString() : 'Unavailable') },
+      { label: 'Duration', num: true, value: c => opt(c.durationMs, ms) },
+      { label: 'Operation', value: c => c.operation },
+      { label: 'Requested', value: c => c.requestModel || 'Unavailable' },
+      { label: 'Responded', value: c => c.responseModel || 'Unavailable' },
+      { label: 'Finish reason', value: c => c.finishReasons.join(', ') || 'Unavailable' },
+      { label: 'Input', num: true, value: c => opt(c.inputTokens) },
+      { label: 'Output', num: true, value: c => opt(c.outputTokens) },
+      { label: 'Cache read', num: true, value: c => opt(c.cacheReadTokens) },
+      { label: 'nano AIU', num: true, value: c => opt(c.nanoAiu) },
+      { label: 'Error', value: c => c.error || '' },
+      { label: 'Recorded turn ID', value: c => c.turnId ?? 'Unavailable' },
+      { label: 'Source', value: source },
+    ], calls, 'fusion-calls') : window.Charts.none('No concrete model calls');
+    const more = g.calls.length > limit
+      ? `<button type="button" class="more" data-more="calls:${i}">Show more calls (${fmt(g.calls.length - limit)} remaining)</button>` : '';
+    const autoTable = g.auto.length ? '<h4>Auto selection/placeholder records <span class="muted">zero duration, no usage or response model; not model calls and not matched to concrete calls</span></h4>' + tableHtml([
+      { label: 'Start', value: c => (c.start ? new Date(c.start).toLocaleTimeString() : 'Unavailable') },
+      { label: 'Requested', value: c => c.requestModel },
+      { label: 'Recorded turn ID', value: c => c.turnId ?? 'Unavailable' },
+      { label: 'Interaction ID', value: c => c.interactionId || 'Unavailable' },
+      { label: 'Source', value: source },
+    ], g.auto, 'fusion-auto') : '';
+    return `<details class="fusion-invocation" data-inv="${i}"${fusionView.open && fusionView.open.has(i) ? ' open' : ''}>` +
+      `<summary>${esc(title)} · ${esc(runs)} ${badges}</summary>` +
+      '<div class="stat-list">' + meta.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(v)}</div>`).join('') + '</div>' +
+      callTable + more + autoTable + '</details>';
+  }
+
+  function renderFusionInvocations() {
+    const f = fusionView.data;
+    if (!f) return;
+    const shown = f.invocations.slice(0, fusionView.invocations);
+    const more = f.invocations.length > shown.length
+      ? `<button type="button" class="more" data-more="invocations">Show more invocations (${fmt(f.invocations.length - shown.length)} remaining)</button>` : '';
+    $('fusionInvocations').innerHTML = (shown.map(invocationHtml).join('') || window.Charts.none('No model calls recorded')) + more;
+  }
+
+  // "Show more" buttons re-render the list, keeping expanded invocations open.
+  $('fusionInvocations').addEventListener('click', e => {
+    const btn = e.target && (e.target.closest ? e.target.closest('button[data-more]') : e.target);
+    const more = btn && btn.getAttribute && btn.getAttribute('data-more');
+    if (!more || !fusionView.data) return;
+    const container = $('fusionInvocations');
+    fusionView.open = new Set(container.querySelectorAll ? [...container.querySelectorAll('details[open]')].map(d => Number(d.getAttribute('data-inv'))) : []);
+    if (more === 'invocations') fusionView.invocations += FUSION_PAGE.invocations;
+    else {
+      const i = Number(more.split(':')[1]);
+      fusionView.open.add(i);
+      fusionView.calls[i] = (fusionView.calls[i] || FUSION_PAGE.calls) + FUSION_PAGE.calls * 4;
+    }
+    renderFusionInvocations();
+  });
 
   function renderTimeline(a) {
     const bucketMs = a.timeline.bucketMs;

@@ -46,6 +46,20 @@
     <div id="content" hidden>
       <section class="kpis" id="kpis"></section>
 
+      <section class="card fusion" id="fusionPanel" hidden>
+        <h2>Copilot Fusion (OTel signature) <span class="badge" id="fusionStatus"></span></h2>
+        <div id="fusionNotes"></div>
+        <div class="grid two inner">
+          <div id="fusionSummary"></div>
+          <div>
+            <div id="fusionModels"></div>
+            <div id="fusionExported"></div>
+          </div>
+        </div>
+        <h3>Invocations <span class="muted">observed execution shape, chronological; not a named Fusion pattern</span></h3>
+        <div id="fusionInvocations"></div>
+      </section>
+
       <section class="card">
         <h2>Activity over time <span class="muted" id="bucketLabel"></span></h2>
         <div id="timeline" class="chart"></div>

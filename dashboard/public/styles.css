@@ -115,4 +115,15 @@ details.rec summary .k { color: var(--accent); min-width: 60px; }
 details.rec summary .t { color: var(--muted); min-width: 150px; }
 details.rec pre { font-family: var(--mono); font-size: 11px; background: var(--bg); padding: 10px; border-radius: 6px; overflow: auto; max-height: 400px; }
 
-.table-wrap, #metricCatalog, #eventCatalog, #spanCatalog, #resourceAttrs, #sessions, #toolTable, #latency { overflow-x: auto; }
+.table-wrap, #metricCatalog, #eventCatalog, #spanCatalog, #resourceAttrs, #sessions, #toolTable, #latency, #fusionModels, #fusionExported, .fusion-invocation { overflow-x: auto; }
+#sessionTags .tag.legacy { background: transparent; color: var(--muted); border: 1px dashed var(--border); }
+.fusion h3 { font-size: 13px; margin: 16px 0 8px; }
+.fusion h4 { font-size: 12px; margin: 12px 0 6px; }
+.fusion-warnings { margin: 8px 0; padding-left: 20px; color: var(--muted); font-size: 12px; }
+details.fusion-invocation { border-bottom: 1px solid var(--border); padding: 6px 0; }
+details.fusion-invocation summary { cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }
+details.fusion-invocation .stat-list { margin: 8px 0; font-size: 12px; }
+.fusion table { font-size: 12px; }
+table.fusion-auto { opacity: 0.75; border-left: 3px dashed var(--border); }
+.tag.auto { border-style: dashed; }
+button.more { margin: 8px 0; }

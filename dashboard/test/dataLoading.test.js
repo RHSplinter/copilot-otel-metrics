@@ -19,7 +19,7 @@ const fileHandle = (name, getFile) => ({
   requestPermission: async () => 'granted',
 });
 
-function dashboard({ storage, picker } = {}) {
+function dashboard({ storage, picker, charts } = {}) {
   const elements = new Map();
   const get = id => {
     if (!elements.has(id)) elements.set(id, {
@@ -36,7 +36,7 @@ function dashboard({ storage, picker } = {}) {
   };
   const window = {
     CopilotOtel: parser,
-    Charts: new Proxy({ fmt: String, esc: String }, { get: (target, key) => target[key] || (() => '') }),
+    Charts: charts || new Proxy({ fmt: String, esc: String }, { get: (target, key) => target[key] || (() => '') }),
     ...(storage && { indexedDB: {}, FileAccess: storage }),
     ...(picker && { showOpenFilePicker: picker }),
   };
@@ -265,11 +265,11 @@ test('session filtering and model tags still work with telemetry-only labels', a
   const ui = dashboard();
   await select(ui, localFile('models.jsonl', data));
   const selectElement = ui.get('sessionFilter');
-  assert.match(selectElement.innerHTML, /value="window-0"[^>]*>\[HydraFusion\] window-0/);
-  assert.match(selectElement.innerHTML, /value="window-1"[^>]*>\[HydraFusion Max\] window-1/);
+  assert.match(selectElement.innerHTML, /value="window-0"[^>]*>\[Fusion\] \[HydraFusion \(legacy\)\] window-0/);
+  assert.match(selectElement.innerHTML, /value="window-1"[^>]*>\[Fusion\] \[HydraFusion Max \(legacy\)\] window-1/);
   selectElement.value = 'window-1';
   selectElement.change();
-  assert.equal(ui.get('sessionTags').innerHTML, '<span class="tag">HydraFusion Max</span>');
+  assert.match(ui.get('sessionTags').innerHTML, /^<span class="tag fusion" title="[^"]*not an explicit Fusion flag[^"]*">Fusion<\/span><span class="tag legacy"[^>]*>HydraFusion Max \(legacy\)<\/span>$/i);
   assert.equal(ui.window.__analysis.summary.sessions, 1);
 });
 
@@ -369,4 +369,62 @@ test('terminal inspector retains explicit, environment, profile and sample path 
   assert.equal(resolve(), sample);
   assert.equal(resolve(local), local);
   assert.throws(() => resolve('missing.jsonl'), /File not found/);
+});
+
+function realCharts() {
+  const self = {};
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'charts.js'), 'utf8'), { self });
+  return self.Charts;
+}
+
+test('Fusion panel sits below the KPIs, shows escaped OTel evidence and clears on session switch', async () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const at = id => html.indexOf(`id="${id}"`);
+  assert.ok(at('kpis') < at('fusionPanel') && at('fusionPanel') < at('timeline'), 'panel is between the KPI row and Activity over time');
+  assert.match(html, /Copilot Fusion \(OTel signature\)/);
+
+  const res = { attributes: { 'service.name': 'github-copilot' } };
+  const span = (id, parent, sec, attrs, ms = 1000, trace = 't1') => JSON.stringify({ type: 'span', traceId: trace, spanId: id, parentSpanId: parent,
+    name: `chat ${attrs['gen_ai.request.model']}`, startTime: [1791969000 + sec, 0], endTime: [1791969000 + sec + ms / 1000, 0], attributes: attrs, resource: res });
+  const lines = [span('auto1', 'inv', 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto', 'github.copilot.turn_id': '0' }, 0)];
+  for (let i = 0; i < 60; i++) lines.push(span('c' + i, 'inv', 1 + i, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': i < 30 ? '<img src=x onerror=alert(1)>' : 'claude-opus-5.5', 'gen_ai.usage.input_tokens': 10, 'github.copilot.turn_id': '0' }));
+  lines.push(JSON.stringify({ type: 'span', traceId: 't1', spanId: 'inv', name: 'invoke_agent', startTime: [1791969000, 0], endTime: [1791969100, 0], attributes: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv-fusion' }, resource: res }));
+  lines.push(span('p1', undefined, 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.conversation.id': 'conv-plain' }, 1000, 't2'));
+
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('fusion.jsonl', lines.join('\n')));
+  const panel = ui.get('fusionPanel'), sel = ui.get('sessionFilter');
+  assert.equal(panel.hidden, true, 'hidden for All sessions');
+  assert.match(sel.innerHTML, /value="conv-fusion"[^>]*>\[Fusion\] /);
+  assert.doesNotMatch(sel.innerHTML, /\[Fusion\] conv-plain|value="conv-plain"[^>]*>\[/);
+
+  sel.value = 'conv-fusion';
+  sel.change();
+  assert.equal(panel.hidden, false);
+  assert.equal(ui.get('fusionStatus').innerHTML, 'Fusion detected by OTel signature');
+  assert.match(ui.get('fusionNotes').innerHTML, /not an explicit Fusion flag/);
+  assert.match(ui.get('fusionSummary').innerHTML, /Named pattern<\/div><div>Not exported/);
+  assert.match(ui.get('fusionSummary').innerHTML, /Participant roles<\/div><div>Not exported/);
+  const inv = ui.get('fusionInvocations');
+  assert.match(inv.innerHTML, /&lt;img src=x onerror=alert\(1\)&gt; ×30 → claude-opus-5\.5 ×30/);
+  assert.doesNotMatch(inv.innerHTML + ui.get('fusionModels').innerHTML, /<img/, 'metadata is escaped');
+  assert.match(inv.innerHTML, /Turn attribution<\/div><div>Unavailable/);
+  assert.match(inv.innerHTML, /<table class="fusion-auto">/);
+  assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 51, '50 call rows plus header');
+  inv.click({ target: { getAttribute: () => 'calls:0' } });
+  assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 61);
+  assert.doesNotMatch(inv.innerHTML, /Show more calls/);
+
+  sel.value = 'conv-plain';
+  sel.change();
+  assert.equal(panel.hidden, true, 'hidden for sessions without the signature');
+  assert.equal(inv.innerHTML, '', 'stale contents are cleared');
+  assert.equal(ui.get('fusionSummary').innerHTML, '');
+
+  sel.value = 'conv-fusion';
+  sel.change();
+  assert.equal(panel.hidden, false);
+  await select(ui, localFile('other.jsonl', lines[lines.length - 1]));
+  assert.equal(panel.hidden, true, 'loading a different file clears the panel');
+  assert.equal(inv.innerHTML, '');
 });

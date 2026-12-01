@@ -632,7 +632,39 @@
 
   const NO_SESSION_ID = '(no session.id)';
 
-  const SESSION_TAGS = { hydrafusion: 'HydraFusion', 'hydrafusion-max': 'HydraFusion Max' };
+  // ---------------------------------------------------------------------------
+  // Copilot Fusion evidence
+  // ---------------------------------------------------------------------------
+  //
+  // OTel has no explicit Fusion flag. For the Copilot CLI / app harness (`service.name=github-copilot`), a zero-duration
+  // `chat auto` span without usage or response model was validated against labelled sessions as a high-precision
+  // signature. Other harnesses (e.g. VS Code `copilot-chat`) never emit it, so their sessions stay unclassified.
+  // Retired `hydrafusion*` model names are recognized only for historical exports.
+
+  const FUSION_SIGNATURE_HARNESSES = new Set(['github-copilot']);
+  const LEGACY_FUSION_MODELS = { hydrafusion: 'HydraFusion', 'hydrafusion-max': 'HydraFusion Max' };
+  const FUSION_TAG = 'Fusion';
+  const legacyTag = variant => `${variant} (legacy)`;
+
+  const hasValue = v => v !== undefined && v !== null && v !== '';
+
+  /** True for an Auto selection/placeholder span: request model `auto`, zero duration, no usage, no response model. */
+  function isAutoPlaceholder(r) {
+    if (r.kind !== 'span' || !r.attributes || r.attributes['gen_ai.request.model'] !== 'auto') return false;
+    if (r.attributes['gen_ai.operation.name'] !== 'chat' && !/^chat\b/.test(r.name || '')) return false;
+    const a = r.attributes;
+    return num(r.durationMs) === 0 && !hasValue(a['gen_ai.usage.input_tokens']) && !hasValue(a['gen_ai.usage.output_tokens']) &&
+      !hasValue(a['gen_ai.response.model']);
+  }
+
+  /** Fusion evidence carried by one record: `{ signature: true }`, `{ legacy: 'HydraFusion' }` or undefined. */
+  function fusionEvidence(r) {
+    if ((r.kind !== 'span' && r.kind !== 'log') || !r.attributes) return undefined;
+    const harness = r.resource && r.resource['service.name'];
+    if (FUSION_SIGNATURE_HARNESSES.has(harness) && isAutoPlaceholder(r)) return { signature: true };
+    const legacy = LEGACY_FUSION_MODELS[r.attributes['gen_ai.request.model']] || LEGACY_FUSION_MODELS[r.attributes['gen_ai.response.model']];
+    return legacy ? { legacy } : undefined;
+  }
 
   /**
    * Returns record -> session key. VS Code windows are keyed by resource `session.id`. Copilot CLI / agent host
@@ -675,7 +707,8 @@
    * OTel has no session title; `label` is the CLI session name from `options.sessionInfo` (local session store),
    * else the workspace repo/branch that Copilot attaches to edit events (`copilot_chat.repo.remote_url`,
    * `copilot_chat.repo.head_branch_name`), falling back to the (shortened) session id.
-   * `tags` lists HydraFusion models used by the session's spans/logs.
+   * `tags` is `['Fusion', ...legacy variants]` when the session matches the OTel Fusion signature (see fusionEvidence) or
+   * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
    * @param {{ sessionInfo?: Object<string, { name?: string, repository?: string, branch?: string }> }} [options]
    */
   function listSessions(records, options) {
@@ -687,7 +720,7 @@
       const id = sessionOf(r);
       let s = sessions.get(id);
       if (!s) {
-        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined, records: 0, repos: {}, branches: {}, tags: [] };
+        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined, records: 0, repos: {}, branches: {}, tags: [], fusion: { signature: 0, legacy: [] } };
         sessions.set(id, s);
       }
       s.records++;
@@ -695,10 +728,9 @@
       if (t) { s.first = s.first === undefined ? t : Math.min(s.first, t); s.last = s.last === undefined ? t : Math.max(s.last, t); }
       const a = r.attributes;
       if ((r.kind === 'log' || r.kind === 'span') && a) {
-        for (const key of ['gen_ai.request.model', 'gen_ai.response.model']) {
-          const tag = SESSION_TAGS[a[key]];
-          if (tag && !s.tags.includes(tag)) s.tags.push(tag);
-        }
+        const ev = id !== NO_SESSION_ID && fusionEvidence(r);
+        if (ev && ev.signature) s.fusion.signature++;
+        if (ev && ev.legacy && !s.fusion.legacy.includes(ev.legacy)) s.fusion.legacy.push(ev.legacy);
         const repo = repoNameFromUrl(a['copilot_chat.repo.remote_url']);
         if (repo) {
           s.repos[repo] = (s.repos[repo] || 0) + 1;
@@ -709,7 +741,9 @@
     }
     const list = [...sessions.values()].sort((a, b) => (b.last ?? -Infinity) - (a.last ?? -Infinity));
     for (const s of list) {
-      s.tags.sort();
+      s.fusion.legacy.sort();
+      s.fusion.detected = s.fusion.signature > 0 || s.fusion.legacy.length > 0;
+      s.tags = s.fusion.detected ? [FUSION_TAG, ...s.fusion.legacy.map(legacyTag)] : [];
       const repos = Object.keys(s.repos).sort((x, y) => s.repos[y] - s.repos[x]);
       s.repo = repos[0];
       const branchKey = s.repo && topKey(Object.fromEntries(Object.entries(s.branches).filter(([k]) => k.startsWith(s.repo + '\n'))));
@@ -968,6 +1002,228 @@
       permissions: Object.values(permissions).sort((x, y) => (y.approved + y.denied + y.other) - (x.approved + x.denied + x.other)),
       permissionResults,
       startupTimings,
+    };
+  }
+
+  // Attribute keys that explicitly mention Fusion (none are known to exist today; shown verbatim if a future export adds them).
+  const FUSION_ATTR_RE = /(^|[._])(fusion|hydrafusion)([._]|$)/i;
+  const parseFinishReasons = fr => {
+    if (typeof fr === 'string') { try { fr = JSON.parse(fr); } catch (_) { fr = [fr]; } }
+    return Array.isArray(fr) ? fr.map(String) : [];
+  };
+  const optNum = v => (hasValue(v) && isFinite(Number(v)) ? Number(v) : undefined);
+  const addOpt = (a, b) => (b === undefined ? a : (a || 0) + b);
+
+  /**
+   * Fusion evidence and observed model orchestration for one session's records. Only relationships present in the export
+   * are reconstructed: calls are grouped under their nearest `invoke_agent` ancestor (resolved by trace + span id,
+   * independent of file order). Pattern, roles and winner are reported only if explicitly exported.
+   */
+  function analyzeFusion(records, logs, spans, resolveName) {
+    const harnesses = {};
+    for (const r of records) if (r.resource && r.resource['service.name']) inc(harnesses, r.resource['service.name']);
+
+    let signature = 0, autoObserved = 0;
+    const legacy = new Set();
+    const evidence = [];
+    for (const r of logs.concat(spans)) {
+      if (r.attributes && r.attributes[MODEL_REQ] === 'auto') autoObserved++;
+      const ev = fusionEvidence(r);
+      if (!ev) continue;
+      if (ev.signature) signature++; else legacy.add(ev.legacy);
+      if (evidence.length < 10) evidence.push({ kind: ev.signature ? 'signature' : 'legacy', variant: ev.legacy, line: r.line, spanId: r.spanId, name: r.name });
+    }
+    const status = signature ? 'signature' : legacy.size ? 'legacy' : autoObserved ? 'auto' : 'insufficient';
+
+    // Explicitly exported Fusion metadata (spans, span events, logs)
+    const exportedMap = new Map();
+    const scanAttrs = attrs => {
+      if (!isObject(attrs)) return;
+      for (const k in attrs) {
+        if (!FUSION_ATTR_RE.test(k)) continue;
+        if (!exportedMap.has(k)) exportedMap.set(k, new Set());
+        const vals = exportedMap.get(k);
+        if (vals.size < 5) vals.add(sampleValue(attrs[k]));
+      }
+    };
+    for (const l of logs) scanAttrs(l.attributes);
+    for (const s of spans) {
+      scanAttrs(s.attributes);
+      for (const e of s.events) if (isObject(e)) scanAttrs(e.attributes);
+    }
+    const exported = [...exportedMap.entries()].map(([key, v]) => ({ key, values: [...v] }));
+    const exportedValues = re => exported.filter(e => re.test(e.key)).flatMap(e => e.values);
+    const pattern = exportedValues(/pattern/i);
+    const roles = exportedValues(/role|stage|phase/i);
+
+    // Span index (trace + span id); the first copy of a re-exported span wins
+    const keyOf = (traceId, spanId) => (traceId || '') + '/' + spanId;
+    const spanByKey = new Map();
+    for (const s of spans) if (s.spanId && !spanByKey.has(keyOf(s.traceId, s.spanId))) spanByKey.set(keyOf(s.traceId, s.spanId), s);
+    const isInvoke = s => s.attributes[OP] === 'invoke_agent' || /^invoke_agent\b/.test(s.name || '');
+    let missingParents = 0;
+    const missingSeen = new Set();
+    const invocationOf = s => {
+      let cur = s;
+      for (let i = 0; i < 100 && cur.parentSpanId; i++) {
+        const parent = spanByKey.get(keyOf(cur.traceId, cur.parentSpanId));
+        if (!parent) {
+          const k = keyOf(cur.traceId, cur.parentSpanId);
+          if (!missingSeen.has(k)) { missingSeen.add(k); missingParents++; }
+          return undefined;
+        }
+        if (isInvoke(parent)) return parent;
+        cur = parent;
+      }
+      return undefined;
+    };
+
+    // Concrete calls: same events-over-spans rule per service as the global LLM usage
+    const serviceOf = r => r.resource && r.resource['service.name'];
+    const inferenceEvents = logs.filter(l => l.name === 'gen_ai.client.inference.operation.details');
+    const eventServices = new Set(inferenceEvents.map(serviceOf));
+    const seen = new Set();
+    const chatSpans = spans.filter(s => {
+      if (s.attributes[OP] !== 'chat' || eventServices.has(serviceOf(s))) return false;
+      if (!s.spanId) return true;
+      const k = keyOf(s.traceId, s.spanId);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+
+    const groups = new Map();
+    const groupFor = inv => {
+      const k = inv ? keyOf(inv.traceId, inv.spanId) : '';
+      let g = groups.get(k);
+      if (!g) {
+        const a = inv ? inv.attributes : {};
+        g = {
+          linked: !!inv, spanId: inv && inv.spanId, line: inv && inv.line, agentName: inv && (a['gen_ai.agent.name'] || 'invoke_agent'),
+          start: inv && inv.start, durationMs: inv && inv.durationMs,
+          inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]), nanoAiu: optNum(a['github.copilot.nano_aiu']),
+          turnCount: optNum(a['github.copilot.turn_count']), finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
+          interactionIds: new Set(), calls: [], auto: [], tools: {},
+        };
+        groups.set(k, g);
+      }
+      return g;
+    };
+
+    const callRow = (r, source) => {
+      const a = r.attributes;
+      const failed = a['error.type'] || (r.status && r.status.code === 2 && (r.status.message || 'error'));
+      return {
+        source, line: r.line, spanId: r.spanId, start: source === 'span' ? r.start : r.time, durationMs: source === 'span' ? r.durationMs : undefined,
+        operation: a[OP] || r.name, requestModel: a[MODEL_REQ], responseModel: a[MODEL_RES],
+        finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
+        inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]), cacheReadTokens: optNum(a['gen_ai.usage.cache_read.input_tokens']),
+        nanoAiu: optNum(a['github.copilot.nano_aiu']), error: failed || undefined,
+        turnId: hasValue(a['github.copilot.turn_id']) ? String(a['github.copilot.turn_id']) : undefined,
+        interactionId: a['github.copilot.interaction_id'],
+      };
+    };
+
+    let autoRecords = 0;
+    for (const s of chatSpans) {
+      const g = groupFor(invocationOf(s));
+      if (isAutoPlaceholder(s)) { autoRecords++; g.auto.push(callRow(s, 'span')); } else g.calls.push(callRow(s, 'span'));
+    }
+    for (const e of inferenceEvents) groupFor(undefined).calls.push(callRow(e, 'event'));
+    for (const s of spans) {
+      const iid = s.attributes['github.copilot.interaction_id'];
+      const isTool = s.attributes[OP] === 'execute_tool';
+      if (!iid && !isTool) continue;
+      const inv = isInvoke(s) ? s : invocationOf(s);
+      if (!inv) continue;
+      const g = groups.get(keyOf(inv.traceId, inv.spanId));
+      if (!g) continue;
+      if (iid) g.interactionIds.add(iid);
+      if (isTool) inc(g.tools, toolDisplayName(s.attributes[TOOL] || s.name, resolveName));
+    }
+
+    const modelOf = c => c.requestModel || c.responseModel || 'unknown';
+    const models = new Map();
+    const totals = { concreteCalls: 0, autoRecords, inputTokens: undefined, outputTokens: undefined, nanoAiu: undefined, durationMs: undefined, errors: 0, callsMissingUsage: 0 };
+    const finishReasons = {};
+    let unassignableTurns = 0;
+    const invocations = [...groups.values()].map(g => {
+      const byStart = (x, y) => (x.start ?? Infinity) - (y.start ?? Infinity);
+      g.calls.sort(byStart);
+      g.auto.sort(byStart);
+      const runs = [];
+      for (const c of g.calls) {
+        const m = modelOf(c);
+        if (runs.length && runs[runs.length - 1].model === m) runs[runs.length - 1].count++;
+        else runs.push({ model: m, count: 1 });
+        const key = (c.requestModel || '') + '\u0000' + (c.responseModel || '');
+        let me = models.get(key);
+        if (!me) { me = { requestModel: c.requestModel, responseModel: c.responseModel, calls: 0, inputTokens: undefined, outputTokens: undefined, nanoAiu: undefined, durationMs: undefined, errors: 0, missingUsage: 0 }; models.set(key, me); }
+        me.calls++; totals.concreteCalls++;
+        me.inputTokens = addOpt(me.inputTokens, c.inputTokens); totals.inputTokens = addOpt(totals.inputTokens, c.inputTokens);
+        me.outputTokens = addOpt(me.outputTokens, c.outputTokens); totals.outputTokens = addOpt(totals.outputTokens, c.outputTokens);
+        me.nanoAiu = addOpt(me.nanoAiu, c.nanoAiu); totals.nanoAiu = addOpt(totals.nanoAiu, c.nanoAiu);
+        me.durationMs = addOpt(me.durationMs, c.durationMs); totals.durationMs = addOpt(totals.durationMs, c.durationMs);
+        if (c.error) { me.errors++; totals.errors++; }
+        if (c.inputTokens === undefined && c.outputTokens === undefined) { me.missingUsage++; totals.callsMissingUsage++; }
+        for (const fr of c.finishReasons) inc(finishReasons, fr);
+      }
+      // Recorded turn ids are only trustworthy as an attribution when every call in the invocation has a distinct one.
+      const ids = g.calls.map(c => c.turnId);
+      const turnAttribution = g.calls.length && ids.every(hasValue) && new Set(ids).size === ids.length ? 'recorded' : 'unavailable';
+      if (turnAttribution === 'unavailable' && g.calls.length) unassignableTurns++;
+      return Object.assign(g, {
+        interactionIds: [...g.interactionIds],
+        modelRuns: runs,
+        handoff: runs.length > 1,
+        models: [...new Set(g.calls.map(modelOf))],
+        turnAttribution,
+        tools: Object.entries(g.tools).map(([name, calls]) => ({ name, calls })).sort((x, y) => y.calls - x.calls),
+      });
+    }).filter(g => g.calls.length || g.auto.length)
+      .sort((x, y) => (x.linked === y.linked ? 0 : x.linked ? -1 : 1) || (x.start ?? Infinity) - (y.start ?? Infinity));
+
+    const linked = invocations.filter(g => g.linked && g.calls.length);
+    let switchesBetweenInvocations = 0;
+    for (let i = 1; i < linked.length; i++) {
+      const prev = linked[i - 1].modelRuns, next = linked[i].modelRuns;
+      if (prev[prev.length - 1].model !== next[0].model) switchesBetweenInvocations++;
+    }
+    const unlinked = invocations.find(g => !g.linked);
+
+    const scopedHarnesses = Object.keys(harnesses).filter(h => FUSION_SIGNATURE_HARNESSES.has(h));
+    const otherHarnesses = Object.keys(harnesses).filter(h => !FUSION_SIGNATURE_HARNESSES.has(h));
+    const warnings = [];
+    if (autoRecords) warnings.push(`${autoRecords} zero-duration Auto selection/placeholder record(s) are listed separately and excluded from concrete-call totals (the global LLM-call KPI still counts every chat span).`);
+    if (unassignableTurns) warnings.push(`Turn attribution is unavailable in ${unassignableTurns} invocation(s): recorded turn IDs are missing or repeated, so calls are shown in chronological order only.`);
+    if (unlinked && unlinked.calls.length) warnings.push(`${unlinked.calls.length} call(s) are not linked to an invoke_agent span in this export.`);
+    if (missingParents) warnings.push(`${missingParents} parent span(s) referenced by this session are not present in the export.`);
+    if (totals.callsMissingUsage) warnings.push(`${totals.callsMissingUsage} concrete call(s) have no recorded token usage; totals cover recorded values only.`);
+    if (otherHarnesses.length) warnings.push(`Auto selection mode is unknown for ${otherHarnesses.join(', ')}: this harness does not export an Auto or Fusion marker.`);
+
+    return {
+      status,
+      detected: status === 'signature' || status === 'legacy',
+      signatureRecords: signature,
+      legacyVariants: [...legacy].sort(),
+      evidence,
+      autoObserved,
+      harnesses: { scoped: scopedHarnesses, other: otherHarnesses },
+      selectionMode: signature ? 'auto' : 'unknown',
+      exported,
+      pattern: pattern.length ? pattern : undefined,
+      roles: roles.length ? roles : undefined,
+      models: [...models.values()].sort((x, y) => y.calls - x.calls),
+      totals,
+      finishReasons,
+      shape: {
+        invocations: linked.length,
+        handoffInvocations: linked.filter(g => g.handoff).length,
+        switchesBetweenInvocations,
+        interactions: new Set(invocations.flatMap(g => g.interactionIds)).size,
+      },
+      invocations,
+      warnings,
     };
   }
 
@@ -1288,6 +1544,8 @@
       tools: { list: toolList, errors: toolErrors },
       agent,
       capabilities: analyzeCapabilities(spans, toolItems, aggregated, resolveName),
+      // Fusion details describe a single session; the dashboard hides them for "All sessions".
+      fusion: opts.sessionId ? analyzeFusion(records, logs, spans, resolveName) : null,
       chatSessions: { byModel: chatSessionsByModel, byAgent: chatSessionsByAgent },
       edits,
       errors,
@@ -1304,5 +1562,5 @@
     return result;
   }
 
-  return { parseJsonl, parseJsonlStream, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, sessionResolver, toMs, resourceAttributes, sha256Hex };
+  return { parseJsonl, parseJsonlStream, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex };
 });
