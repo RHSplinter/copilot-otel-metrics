@@ -37,7 +37,7 @@
     // independent: one bar per series, each scaled to that series' own maximum (for values of very different magnitude)
     const seriesMax = series.map((_, i) => Math.max(...rows.map(r => r.values[i] || 0)) || 1);
     let html = series.length > 1 ? legend(series) : '';
-    if (o.independent) html += `<div class="muted scale-note">Separate scales · full bar = ${series.map((s, i) => `${esc(fmt(seriesMax[i]))} ${esc(s.label.split(' ')[0].toLowerCase())}`).join(' / ')}</div>`;
+    if (o.independent) html += `<div class="muted scale-note">Separate scales · full bar = ${series.map((s, i) => `${esc(fmt(seriesMax[i]))} ${esc((w => (w === w.toUpperCase() ? w : w.toLowerCase()))(s.label.split(' ')[0]))}`).join(' / ')}</div>`;
     html += '<div class="hbar">';
     for (const r of rows) {
       const total = r.values.reduce((s, v) => s + (v || 0), 0);

@@ -19,7 +19,7 @@ const fileHandle = (name, getFile) => ({
   requestPermission: async () => 'granted',
 });
 
-function dashboard({ storage, picker } = {}) {
+function dashboard({ storage, picker, charts } = {}) {
   const elements = new Map();
   const get = id => {
     if (!elements.has(id)) elements.set(id, {
@@ -36,7 +36,7 @@ function dashboard({ storage, picker } = {}) {
   };
   const window = {
     CopilotOtel: parser,
-    Charts: new Proxy({ fmt: String, esc: String }, { get: (target, key) => target[key] || (() => '') }),
+    Charts: charts || new Proxy({ fmt: String, esc: String }, { get: (target, key) => target[key] || (() => '') }),
     ...(storage && { indexedDB: {}, FileAccess: storage }),
     ...(picker && { showOpenFilePicker: picker }),
   };
@@ -265,11 +265,11 @@ test('session filtering and model tags still work with telemetry-only labels', a
   const ui = dashboard();
   await select(ui, localFile('models.jsonl', data));
   const selectElement = ui.get('sessionFilter');
-  assert.match(selectElement.innerHTML, /value="window-0"[^>]*>\[HydraFusion\] window-0/);
-  assert.match(selectElement.innerHTML, /value="window-1"[^>]*>\[HydraFusion Max\] window-1/);
+  assert.match(selectElement.innerHTML, /value="window-0"[^>]*>\[Fusion\] \[HydraFusion \(legacy\)\] window-0/);
+  assert.match(selectElement.innerHTML, /value="window-1"[^>]*>\[Fusion\] \[HydraFusion Max \(legacy\)\] window-1/);
   selectElement.value = 'window-1';
   selectElement.change();
-  assert.equal(ui.get('sessionTags').innerHTML, '<span class="tag">HydraFusion Max</span>');
+  assert.match(ui.get('sessionTags').innerHTML, /^<span class="tag fusion" title="Copilot Fusion session">Fusion<\/span><span class="tag legacy"[^>]*>HydraFusion Max \(legacy\)<\/span>$/i);
   assert.equal(ui.window.__analysis.summary.sessions, 1);
 });
 
@@ -369,4 +369,155 @@ test('terminal inspector retains explicit, environment, profile and sample path 
   assert.equal(resolve(), sample);
   assert.equal(resolve(local), local);
   assert.throws(() => resolve('missing.jsonl'), /File not found/);
+});
+
+function realCharts() {
+  const self = {};
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'charts.js'), 'utf8'), { self });
+  return self.Charts;
+}
+
+test('Fusion panel sits below the KPIs, visualizes escaped model activity and clears on session switch', async () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const at = id => html.indexOf(`id="${id}"`);
+  assert.ok(at('kpis') < at('fusionPanel') && at('fusionPanel') < at('timeline'), 'panel is between the KPI row and Activity over time');
+  assert.ok(at('fusionRequestOverview') < at('fusionInvocations'), 'timeline precedes request details');
+  assert.match(html, /<h2>Copilot Fusion<\/h2>/);
+  assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /signature|detected by|evidence/i);
+
+  const res = { attributes: { 'service.name': 'github-copilot' } };
+  const span = (id, parent, sec, attrs, ms = 1000, trace = 't1') => JSON.stringify({ type: 'span', traceId: trace, spanId: id, parentSpanId: parent,
+    name: `chat ${attrs['gen_ai.request.model']}`, startTime: [1791969000 + sec, 0], endTime: [1791969000 + sec + ms / 1000, 0], attributes: attrs, resource: res });
+  const lines = [span('auto1', 'inv', 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto', 'github.copilot.turn_id': '0' }, 0)];
+  for (let i = 59; i >= 0; i--) lines.push(span('c' + i, 'inv', 1 + i, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': i < 29 || i === 59 ? '<img src=x onerror=alert(1)>' : 'claude-opus-5.5', 'gen_ai.usage.input_tokens': 10, 'github.copilot.nano_aiu': 2000000000, 'github.copilot.turn_id': '0', 'gen_ai.response.finish_reasons': ['tool_calls'] }, i === 0 ? 40000 : 1000));
+  const invoke = (id, sec, attrs) => span(id, undefined, sec, { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv-fusion', ...attrs }, 100000);
+  lines.push(invoke('partial', 120, {}));
+  lines.push(invoke('cancelled', 110, { 'error.type': 'Cancelled', 'gen_ai.response.finish_reasons': ['error'] }));
+  lines.push(invoke('inv', 0, { 'github.copilot.nano_aiu': 10000000000, 'gen_ai.response.finish_reasons': ['stop'] }));
+  lines.push(span('partial-2', 'partial', 122, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o' }));
+  lines.push(span('partial-1', 'partial', 121, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.usage.input_tokens': 0, 'github.copilot.nano_aiu': 500000000, 'gen_ai.response.finish_reasons': ['error'] }));
+  lines.push(span('p1', undefined, 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.conversation.id': 'conv-plain' }, 1000, 't2'));
+
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('fusion.jsonl', lines.join('\n')));
+  const panel = ui.get('fusionPanel'), sel = ui.get('sessionFilter');
+  assert.equal(panel.hidden, true, 'hidden for All sessions');
+  assert.match(sel.innerHTML, /value="conv-fusion"[^>]*>\[Fusion\] /);
+  assert.doesNotMatch(sel.innerHTML, /\[Fusion\] conv-plain|value="conv-plain"[^>]*>\[/);
+
+  sel.value = 'conv-fusion';
+  sel.change();
+  assert.equal(panel.hidden, false);
+  const inv = ui.get('fusionInvocations');
+  const overview = ui.get('fusionRequestOverview');
+  const text = s => s.replace(/<[^>]+>/g, '');
+  const summaries = [...inv.innerHTML.matchAll(/<summary>(.*?)<\/summary>/g)].map(([, summary]) => text(summary));
+  assert.deepEqual(summaries.map(summary => summary.match(/^Chat turn \d+/)?.[0]), ['Chat turn 1', 'Chat turn 2', 'Chat turn 3']);
+  assert.match(summaries[0], /60 model calls.*Result: Stopped.*Estimated cost: \$0\.10 · 10 AI credits.*Calls 1–29 &lt;img.*Calls 30–59 claude-opus-5\.5.*Call 60 &lt;img/);
+  assert.match(summaries[1], /0 model calls.*Result: Cancelled.*Estimated cost: Not recorded/);
+  assert.match(summaries[2], /2 model calls.*Result: Not recorded.*Estimated cost: &lt;\$0\.01 · 0\.5 AI credits \(partial: 1 of 2 calls\)/, 'call failure is not promoted to a request result');
+  const rows = [...overview.innerHTML.matchAll(/<button[^>]*aria-controls="([^"]*)"[^>]*>(.*?)<\/button>/g)];
+  assert.deepEqual(rows.map(([, id]) => id), ['fusion-request-1', 'fusion-request-2', 'fusion-request-3']);
+  assert.match(overview.innerHTML, /Local time/);
+  const firstLanes = [...rows[0][2].matchAll(/<span class="fusion-time-lane">(.*?)<\/span>/g)].map(([, lane]) => lane);
+  assert.equal(firstLanes.length, 3, 'an overlap uses a second model-call lane');
+  assert.match(firstLanes[0], /Chat turn 1[^"]*1m 40s" style="left:0%;width:45\.45/);
+  assert.match(firstLanes[1], /Call 1: &lt;img[^"]*40\.00 s" style="left:0\.45[^;]*%;width:18\.18/);
+  assert.match(firstLanes[2], /Call 30: claude-opus-5\.5/);
+  assert.match(rows[0][2], /50 of 60 model calls charted/);
+  assert.match(rows[1][2], /Chat turn 2[^"]*" style="left:50%/);
+  assert.doesNotMatch(rows[1][2], /Call \d:/, 'no call bar for a call-free request');
+  assert.match(text(rows[1][2]), /Not recorded/);
+  assert.doesNotMatch(overview.innerHTML, /\bResult\b|Cancelled|Stopped/, 'results are only shown in the details');
+  assert.match(text(rows[2][2]), /&lt;\$0\.01 \(partial\)/);
+
+  const all = ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionRequestOverview', 'fusionInvocations'].map(id => ui.get(id).innerHTML).join('');
+  assert.doesNotMatch(all, /<img/, 'metadata is escaped');
+  assert.doesNotMatch(text(all), /signature|evidence|line \d|span id|turn id|Not exported|Unavailable/i, 'no internal provenance details');
+  assert.doesNotMatch(text(overview.innerHTML + inv.innerHTML), /\brequest(?:s)?\b/i, 'chat turn labels replace requests');
+  assert.match(rows[0][2], /class="fusion-turn-duration">1m 40s<\/span><span>\$0\.10<\/span>/);
+  assert.equal(ui.get('fusionPattern').innerHTML, '', 'pattern only shown when exported');
+  assert.match(ui.get('fusionModelShare').innerHTML, /<svg[\s\S]*claude-opus-5\.5/);
+  assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
+  assert.match(ui.get('fusionModelUsage').innerHTML, /title="gpt-4o"[\s\S]*?<span class="sub-val">0 in<\/span><span class="sub-val">– out<\/span>/, 'recorded zero differs from missing token usage');
+  assert.match(html, /Tokens and AI credits per model/);
+  assert.match(html, /Copilot's billing units for model use/);
+  assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /separate from tokens|Fusion decisions|Cost is estimated at|Bars show start time|Expand a chat turn/);
+  assert.match(ui.get('fusionModelUsage').innerHTML, /60 credits/);
+  assert.doesNotMatch(text(all + ui.get('fusionModelUsage').innerHTML), /\bAIU\b/);
+  assert.match(inv.innerHTML, /<th class="num">Estimated cost \(USD\)<\/th>[\s\S]*Requested tools[\s\S]*<td class="num">\$0\.02<\/td>/);
+  assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 51, '50 call rows plus header');
+  inv.click({ target: { getAttribute: () => 'calls:0' } });
+  assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 61);
+  assert.doesNotMatch(inv.innerHTML, /Show more calls/);
+  assert.match(overview.innerHTML, /Call 60: &lt;img/, 'showing more calls adds them to the timeline');
+  assert.doesNotMatch(overview.innerHTML, /50 of 60 model calls charted/);
+
+  sel.value = 'conv-plain';
+  sel.change();
+  assert.equal(panel.hidden, true, 'hidden for sessions without the signature');
+  assert.equal(inv.innerHTML, '', 'stale contents are cleared');
+  assert.equal(overview.innerHTML, '');
+  assert.equal(ui.get('fusionModelShare').innerHTML, '');
+
+  sel.value = 'conv-fusion';
+  sel.change();
+  assert.equal(panel.hidden, false);
+  await select(ui, localFile('other.jsonl', lines[lines.length - 1]));
+  assert.equal(panel.hidden, true, 'loading a different file clears the panel');
+  assert.equal(inv.innerHTML, '');
+  assert.equal(overview.innerHTML, '');
+});
+
+test('Fusion request timeline follows pagination without charting untimed or unlinked calls', async () => {
+  const resource = { attributes: { 'service.name': 'github-copilot' } };
+  const span = (spanId, name, attributes, time, parentSpanId) => ({
+    type: 'span', traceId: 't', spanId, name, attributes: { 'gen_ai.conversation.id': 'conv', ...attributes },
+    resource, parentSpanId, startTime: time, endTime: time,
+  });
+  const invoke = (n, time) => span(`inv-${n}`, 'invoke_agent', { 'gen_ai.operation.name': 'invoke_agent', 'github.copilot.nano_aiu': 0 }, time);
+  const time = i => [1791969000 + i, 0];
+  const lines = [
+    invoke('untimed', null),
+    span('unlinked', 'chat gpt-4o', { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o' }, time(0)),
+    ...Array.from({ length: 22 }, (_, i) => invoke(i, time(i))),
+    span('auto', 'chat auto', { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto' }, time(0), 'inv-0'),
+  ];
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('requests.jsonl', lines.map(o => JSON.stringify(o)).join('\n')));
+  const sel = ui.get('sessionFilter');
+  sel.value = 'conv';
+  sel.change();
+
+  const overview = ui.get('fusionRequestOverview'), inv = ui.get('fusionInvocations');
+  const chartedIds = () => [...overview.innerHTML.matchAll(/aria-controls="fusion-request-(\d+)"/g)].map(([, n]) => Number(n));
+  assert.equal(chartedIds().at(-1), 20);
+  assert.match(overview.innerHTML, /Estimated cost \(USD\): \$0\.00/);
+  assert.match(overview.innerHTML, /class="fusion-time-bar point" title="Chat turn 1[^"]*0s"/);
+  inv.click({ target: { getAttribute: () => 'invocations' } });
+  assert.equal(chartedIds().at(-1), 22);
+  assert.match(inv.innerHTML, /Chat turn 23<\/strong> <span class="muted">· Time not recorded/);
+  assert.match(inv.innerHTML, /<strong>Unlinked calls<\/strong>/);
+});
+
+test('the shared timeline shows compact chat-turn durations at unit boundaries', async () => {
+  const resource = { attributes: { 'service.name': 'github-copilot' } };
+  const span = (id, parent, start, duration, attributes) => ({
+    type: 'span', traceId: 'fit', spanId: id, parentSpanId: parent, name: attributes['gen_ai.operation.name'],
+    startTime: [1791969000 + start, 0],
+    ...(duration === undefined ? {} : { endTime: [1791969000 + start + duration, 0] }),
+    attributes: { 'gen_ai.conversation.id': 'conv-fit', ...attributes }, resource,
+  });
+  const invoke = (id, start, duration) => span(id, undefined, start, duration, { 'gen_ai.operation.name': 'invoke_agent' });
+  const durations = [0, 0.5, 1, 59.5, 60, 3599, 3600, 3661, undefined];
+  const lines = durations.map((duration, i) => invoke(`turn-${i}`, i * 4000, duration));
+  lines.push(span('auto', 'turn-0', 0, 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto' }));
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('fit.jsonl', lines.map(o => JSON.stringify(o)).join('\n')));
+  const sel = ui.get('sessionFilter');
+  sel.value = 'conv-fit'; sel.change();
+  const timeline = ui.get('fusionRequestOverview').innerHTML;
+  assert.match(timeline, /Local time/);
+  const labels = [...timeline.matchAll(/class="fusion-turn-duration">([^<]+)<\/span>/g)].map(([, value]) => value);
+  assert.deepEqual(labels, ['0s', '&lt;1s', '1s', '59s', '1m 0s', '59m 59s', '1h 0m', '1h 1m', '–']);
 });

@@ -46,6 +46,18 @@
     <div id="content" hidden>
       <section class="kpis" id="kpis"></section>
 
+      <section class="card fusion" id="fusionPanel" hidden>
+        <h2>Copilot Fusion</h2>
+        <div id="fusionPattern"></div>
+        <div class="grid two inner">
+          <div><h3>Model calls</h3><div id="fusionModelShare"></div></div>
+          <div><h3>Tokens and AI credits per model</h3><p class="muted">AI credits are Copilot's billing units for model use.</p><div id="fusionModelUsage"></div></div>
+        </div>
+        <h3>Chat turns in order</h3>
+        <div id="fusionRequestOverview" role="group" aria-label="Chat turn timeline"></div>
+        <div id="fusionInvocations"></div>
+      </section>
+
       <section class="card">
         <h2>Activity over time <span class="muted" id="bucketLabel"></span></h2>
         <div id="timeline" class="chart"></div>

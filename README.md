@@ -75,8 +75,38 @@ The dashboard shows KPIs, activity over time, tokens/latency per model, finish r
 agent turns, agents/subagents/custom agents, skills, MCP servers and tool calls, permission requests, edits by
 language and acceptance, edit survival, feedback, a data inventory (every event, metric, attribute and resource
 attribute found) and a raw record explorer. Filter by VS Code window (`session.id`) or Copilot CLI session
-(`gen_ai.conversation.id`, labeled using telemetry rather than the local CLI session store); sessions that used
-HydraFusion or HydraFusion Max are tagged.
+(`gen_ai.conversation.id`, labeled using telemetry rather than the local CLI session store). Copilot Fusion
+sessions are tagged `[Fusion]`; retired HydraFusion model names are tagged as legacy.
+
+### Copilot Fusion
+
+Selecting a single session tagged `[Fusion]` shows a **Copilot Fusion** section directly below the KPIs. It is hidden
+for *All sessions* and for untagged sessions, and is cleared when the selection or file changes.
+
+- **Classification.** For the Copilot CLI/app harness (`service.name=github-copilot`), a session is tagged when it
+  contains a `chat auto` span (`gen_ai.request.model=auto`, zero duration, no token usage, no response model). Against
+  a labelled validation set this had no false positives, but it does not identify a pattern or tier. Model handoffs,
+  model diversity, Auto timing (`model_resolution`), prompt text and sessionless metrics never tag a session. Other
+  harnesses such as VS Code (`copilot-chat`) do not emit this marker, so their sessions stay untagged. Retired
+  `hydrafusion` / `hydrafusion-max` names are recognized only for historical exports and labelled `(legacy)`.
+- **Charts.** Model call share, plus input tokens, output tokens and AI credits (Copilot's billing units) per model.
+- **Chat turn timeline.** Compare when chat turns and model calls started on a shared local-time axis, with duration
+  and estimated cost beside each row. Durations use seconds, minutes and seconds, or hours and minutes. Model colors
+  and separate lanes show overlapping calls. Select a row to see its recorded result and details.
+- **Chat turns.** Numbered in start order, with labelled model call ranges, the reported execution result (such as
+  stopped, requested tools, failed, or cancelled), AI credits and estimated USD cost. Expand to see duration, tools,
+  and each model call's type, result, tokens and cost. Cost uses $0.01 USD per AI credit, not the amount billed.
+  When only call-level credits are available, the cost is based on those calls and marked partial if any are missing.
+  Auto placeholders are excluded; prompts and tool arguments are not shown.
+- **Limitations.** OTel does not record whether Fusion accepted, rejected, or escalated an answer; a model change
+  is not a verdict. The export also lacks the pattern, participant roles, winner and routing scores (the panel shows a
+  pattern only if exported). Tools are shown per request,
+  not as actions of a particular model. Tools such as
+  [rajbos/ai-engineering-fluency](https://github.com/rajbos/ai-engineering-fluency) get patterns (`single`,
+  `cascade`, `critique`), phases and the winning model from the CLI's local `session-state/<id>/events.jsonl`
+  (`session.fusion_resolved`, `assistant.fusion_phase_completed`, `session.fusion_completed`), not from OTel; this
+  dashboard deliberately uses the OTel export only.
+  See [docs](docs/otel-data-schema.md#copilot-fusion) for the rules and the telemetry needed for full support.
 
 Agents, skills and MCP data come from Copilot CLI / VS Code agent host spans. MCP server names are SHA-256 hashed
 in telemetry; known names and names found in the export are resolved by the parser, with unknown names shown as

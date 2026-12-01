@@ -116,3 +116,40 @@ details.rec summary .t { color: var(--muted); min-width: 150px; }
 details.rec pre { font-family: var(--mono); font-size: 11px; background: var(--bg); padding: 10px; border-radius: 6px; overflow: auto; max-height: 400px; }
 
 .table-wrap, #metricCatalog, #eventCatalog, #spanCatalog, #resourceAttrs, #sessions, #toolTable, #latency { overflow-x: auto; }
+#sessionTags .tag.legacy { background: transparent; color: var(--muted); border: 1px dashed var(--border); }
+.fusion h3 { font-size: 13px; margin: 16px 0 8px; }
+#fusionRequestOverview:not(:empty) { margin-bottom: 14px; }
+.fusion-overview-header, button.fusion-overview-row {
+  display: grid; grid-template-columns: 90px minmax(0, 1fr) 80px 120px;
+  gap: 6px 12px; align-items: center; padding: 5px 8px; text-align: left;
+}
+.fusion-overview-header { border: 1px solid transparent; }
+button.fusion-overview-row { width: 100%; margin-bottom: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.fusion-overview-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fusion-time-axis-label, .fusion-time-ticks, .fusion-time-plot, .fusion-time-lane { display: block; }
+.fusion-time-axis-label { text-align: center; }
+.fusion-time-ticks { position: relative; height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fusion-time-ticks > span { position: absolute; transform: translateX(-50%); }
+.fusion-time-ticks > span:first-child { transform: none; }
+.fusion-time-ticks > span:last-child { transform: translateX(-100%); }
+.fusion-time-plot { padding: 2px 0; background: linear-gradient(to right, var(--border) 1px, transparent 1px) 0 0 / 50% 100%; }
+.fusion-time-lane { position: relative; height: 12px; }
+.fusion-time-bar { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; min-width: 1px; }
+.fusion-time-bar.point { min-width: 3px; transform: translateX(-1px); }
+@media (max-width: 640px) {
+  .fusion-overview-header { grid-template-columns: minmax(0, 1fr); }
+  .fusion-overview-header > :not(.fusion-time-axis) { display: none; }
+  .fusion-time-ticks > span:nth-child(2) { display: none; }
+  button.fusion-overview-row { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); }
+  .fusion-time-cell { grid-row: 2; grid-column: 1 / -1; }
+}
+details.fusion-invocation { border-bottom: 1px solid var(--border); padding: 10px 0; }
+details.fusion-invocation summary { cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }
+.fusion table { font-size: 12px; }
+table.fusion-calls td { white-space: nowrap; }
+.swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin: 0 5px 0 2px; vertical-align: 0; }
+.fusion-facts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 8px 0; font-size: 12px; }
+.fusion-request-summary, .fseq { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 6px 0 0 1em; }
+.fseq { gap: 4px 8px; align-items: center; }
+.fseq-step { padding: 2px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); }
+button.more { margin: 8px 0; }

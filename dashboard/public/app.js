@@ -171,7 +171,7 @@
     state.sessions = sessions;
     sel.innerHTML = '<option value="">All sessions (' + sessions.length + ')</option>' + sessions.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
-      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : ''].filter(Boolean).join('\n');
+      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? TAG_TIP.Fusion : ''].filter(Boolean).join('\n');
       const tags = s.tags.map(tag => `[${tag}] `).join('');
       const label = s.label.length > 80 ? s.label.slice(0, 79) + '…' : s.label;
       return `<option value="${esc(s.id)}" title="${esc(tip)}">${esc(tags)}${esc(label)}${s.first ? ' · ' + esc(dateTime(s.first)) : ''}</option>`;
@@ -180,9 +180,18 @@
     renderSessionTags();
   }
 
+  const TAG_TIP = {
+    Fusion: 'Copilot Fusion session',
+    legacy: 'Uses the retired HydraFusion model name',
+  };
+  const tagHtml = tag => {
+    const legacy = / \(legacy\)$/.test(tag);
+    return `<span class="tag ${legacy ? 'legacy' : 'fusion'}" title="${esc(legacy ? TAG_TIP.legacy : TAG_TIP[tag] || '')}">${esc(tag)}</span>`;
+  };
+
   function renderSessionTags() {
     const s = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
-    $('sessionTags').innerHTML = s ? s.tags.map(tag => `<span class="tag">${esc(tag)}</span>`).join('') : '';
+    $('sessionTags').innerHTML = s ? s.tags.map(tagHtml).join('') : '';
   }
 
   function render() {
@@ -198,6 +207,7 @@
 
     renderNotices(a);
     renderKpis(a);
+    renderFusion(a);
     renderTimeline(a);
     renderLlm(a);
     renderTools(a);
@@ -239,6 +249,259 @@
       kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
     ].join('');
   }
+
+  // ---------------------------------------------------------------------------
+  // Copilot Fusion
+  // ---------------------------------------------------------------------------
+
+  const FUSION_PAGE = { invocations: 20, calls: 50, modelRuns: 12 };
+  const fusionView = { data: null, invocations: FUSION_PAGE.invocations, calls: {}, colors: new Map() };
+
+  const dash = (v, f) => (v === undefined || v === null ? '–' : f ? f(v) : fmt(v));
+  const asCredits = v => v === undefined ? undefined : v / 1e9;
+  const credits = v => fmt(asCredits(v));
+  const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+  const estimatedCost = v => {
+    const amount = asCredits(v) * 0.01;
+    return amount > 0 && amount < 0.01 ? '<$0.01' : usd.format(amount);
+  };
+  const clock = t => t === undefined ? '–' : new Date(t).toLocaleTimeString();
+  const requestTime = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const callModel = c => c.requestModel || c.responseModel || 'unknown';
+  const colorOf = m => fusionView.colors.get(m) || 'var(--muted)';
+  const swatch = m => `<i class="swatch" style="background:${colorOf(m)}"></i>`;
+
+  const FINISH_LABELS = new Map([
+    ['stop', 'Stopped'], ['tool_calls', 'Requested tools'], ['length', 'Token limit reached'], ['content_filter', 'Content filtered'],
+  ]);
+  const isCancellation = v => /^(?:canceled|cancelled)(?:error)?$/i.test(v || '');
+  function executionResult({ finishReasons, error, statusCode }) {
+    if (isCancellation(error) || finishReasons.some(isCancellation)) return 'Cancelled';
+    if (error || finishReasons.includes('error')) return 'Failed';
+    if (finishReasons.length) return [...new Set(finishReasons.map(r => FINISH_LABELS.get(r) || r))].join(', ');
+    return statusCode === 1 ? 'Completed' : 'Not recorded';
+  }
+
+  function tableHtml(cols, rows, cls) {
+    const head = '<tr>' + cols.map(c => `<th class="${c.num ? 'num' : ''}">${esc(c.label)}</th>`).join('') + '</tr>';
+    const body = rows.map((r, n) => '<tr>' + cols.map(c => `<td class="${c.num ? 'num' : ''}">${c.html ? c.html(r, n) : esc(c.value(r, n))}</td>`).join('') + '</tr>').join('');
+    return `<table class="${cls || ''}"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  }
+
+  function clearFusion() {
+    fusionView.data = null;
+    fusionView.open = null;
+    $('fusionPanel').hidden = true;
+    for (const id of ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionRequestOverview', 'fusionInvocations']) $(id).innerHTML = '';
+  }
+
+  function renderFusion(a) {
+    const f = a.fusion;
+    clearFusion();
+    if (!f || !f.detected) return;
+    fusionView.data = f;
+    fusionView.invocations = FUSION_PAGE.invocations;
+    fusionView.calls = {};
+    const palette = window.Charts.COLORS || [];
+    const byModel = new Map();
+    for (const m of f.models) {
+      const k = m.requestModel || m.responseModel || 'unknown';
+      const e = byModel.get(k) || { model: k, calls: 0 };
+      e.calls += m.calls;
+      for (const key of ['inputTokens', 'outputTokens', 'nanoAiu']) {
+        if (m[key] !== undefined) e[key] = (e[key] ?? 0) + m[key];
+      }
+      byModel.set(k, e);
+    }
+    const models = [...byModel.values()].sort((x, y) => y.calls - x.calls);
+    fusionView.colors = new Map(models.map((m, i) => [m.model, palette[i % palette.length]]));
+    $('fusionPanel').hidden = false;
+
+    // Only shown when the telemetry actually carries it
+    $('fusionPattern').innerHTML = f.pattern ? `<div class="muted">Pattern: ${esc(f.pattern.join(', '))}${f.roles ? ' · Roles: ' + esc(f.roles.join(', ')) : ''}</div>` : '';
+
+    donut($('fusionModelShare'), models.map(m => ({ label: m.model, value: m.calls, color: colorOf(m.model) })), { empty: 'No model calls recorded' });
+    hbar($('fusionModelUsage'), models.map(m => ({ label: m.model, values: [m.inputTokens, m.outputTokens, asCredits(m.nanoAiu)],
+      text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', m.nanoAiu === undefined ? 'Credits not recorded' : credits(m.nanoAiu) + ' credits'].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
+      [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c2)' }, { label: 'AI credits', color: 'var(--c4)' }],
+      { independent: true, empty: 'No token usage recorded' });
+    renderFusionInvocations();
+  }
+
+  const requestLabel = i => `Chat turn ${fmt(i + 1)}`;
+  const requestId = i => `fusion-request-${i + 1}`;
+
+  function chatTurnDuration(durationMs) {
+    const seconds = Math.floor(durationMs / 1000);
+    if (seconds >= 3600) return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`;
+    if (seconds >= 60) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    return seconds === 0 && durationMs > 0 ? '<1s' : `${seconds}s`;
+  }
+
+  function modelSequence(g) {
+    let end = 0;
+    const steps = g.modelRuns.slice(0, FUSION_PAGE.modelRuns).map(r => {
+      const first = end + 1;
+      end += r.count;
+      const range = r.count === 1 ? `Call ${fmt(first)}` : `Calls ${fmt(first)}–${fmt(end)}`;
+      return `<span class="fseq-step"><span class="muted">${range}</span> ${swatch(r.model)}${esc(r.model)}</span>`;
+    }).join('');
+    const more = g.calls.length - end;
+    return steps ? `<span class="fseq">${steps}${more ? `<span class="muted">+${fmt(more)} later calls</span>` : ''}</span>` : '';
+  }
+
+  function requestCost(g) {
+    const value = g.nanoAiu ?? g.callNanoAiu;
+    if (value === undefined) return { estimate: 'Not recorded', detail: 'Not recorded', partial: false };
+    const partial = g.nanoAiu === undefined && g.callsWithCredits < g.calls.length;
+    const coverage = g.nanoAiu !== undefined ? '' : partial
+      ? ` (partial: ${fmt(g.callsWithCredits)} of ${fmt(g.calls.length)} calls)` : ' (from model calls)';
+    const estimate = estimatedCost(value);
+    return { estimate, detail: `${estimate} · ${credits(value)} AI credits${coverage}`, partial };
+  }
+
+  const endOf = r => r.start + (Number.isFinite(r.durationMs) ? Math.max(r.durationMs, 0) : 0);
+
+  function timeBar(r, label, color, position, formatDuration = ms) {
+    const left = position(r.start), width = position(endOf(r)) - left;
+    const duration = Number.isFinite(r.durationMs) ? formatDuration(r.durationMs) : 'Duration not recorded';
+    const tip = `${label} · ${requestTime(r.start)} · ${duration}`;
+    return `<i class="fusion-time-bar${width ? '' : ' point'}" title="${esc(tip)}" style="left:${left}%;width:${width}%;background:${color}"></i>`;
+  }
+
+  function renderFusionRequestOverview(shown) {
+    const el = $('fusionRequestOverview');
+    const requests = shown.map((g, i) => ({ g, i })).filter(({ g }) => g.linked && Number.isFinite(g.start));
+    if (!requests.length) { el.innerHTML = ''; return; }
+
+    let first = Infinity, last = -Infinity;
+    const observe = r => { first = Math.min(first, r.start); last = Math.max(last, endOf(r)); };
+    for (const request of requests) {
+      observe(request.g);
+      request.calls = request.g.calls.slice(0, fusionView.calls[request.i] || FUSION_PAGE.calls)
+        .map((call, n) => ({ call, n })).filter(({ call }) => call.startFromSpan);
+      for (const { call } of request.calls) observe(call);
+    }
+    const range = Math.max(1000, last - first);
+    const position = time => (time - first) / range * 100;
+    const tickTime = new Intl.DateTimeFormat(undefined, {
+      ...(new Date(first).toDateString() !== new Date(first + range).toDateString() ? { month: 'short', day: 'numeric' } : {}),
+      hour: '2-digit', minute: '2-digit',
+      ...(range < 300e3 ? { second: '2-digit' } : {}),
+      ...(range < 5000 ? { fractionalSecondDigits: 3 } : {}),
+    });
+    const ticks = [0, 0.5, 1].map(f => `<span style="left:${f * 100}%">${esc(tickTime.format(first + f * range))}</span>`).join('');
+
+    const models = new Set();
+    const rows = requests.map(({ g, i, calls }) => {
+      const label = requestLabel(i);
+      const { estimate, partial } = requestCost(g);
+      const cost = `${estimate}${partial ? ' (partial)' : ''}`;
+      const duration = Number.isFinite(g.durationMs) ? chatTurnDuration(g.durationMs) : undefined;
+      const durationDescription = duration === undefined ? 'Duration not recorded.' : `Duration: ${duration}.`;
+      const description = `Open ${label}. Start: ${requestTime(g.start)}. ${durationDescription} Model calls: ${fmt(g.calls.length)}. Estimated cost (USD): ${cost}.`;
+      const lanes = [];
+      for (const { call, n } of calls) {
+        const model = callModel(call);
+        models.add(model);
+        // Keep overlapping and coincident calls visible on separate lanes within the request.
+        let lane = lanes.find(l => l.end <= call.start && l.start !== call.start);
+        if (!lane) { lane = { bars: [] }; lanes.push(lane); }
+        lane.start = call.start;
+        lane.end = endOf(call);
+        lane.bars.push(timeBar(call, `Call ${fmt(n + 1)}: ${model}`, colorOf(model), position));
+      }
+      const modelLanes = lanes.map(l => `<span class="fusion-time-lane">${l.bars.join('')}</span>`).join('');
+      const requestLane = `<span class="fusion-time-lane">${timeBar(g, label, 'var(--muted)', position, chatTurnDuration)}</span>`;
+      const coverage = calls.length < g.calls.length ? `<span class="muted">${fmt(calls.length)} of ${fmt(g.calls.length)} model calls charted</span>` : '';
+      return `<button type="button" class="fusion-overview-row" aria-controls="${requestId(i)}" aria-label="${esc(description)}">` +
+        `<strong>${esc(label)}</strong><span class="fusion-time-cell" aria-hidden="true"><span class="fusion-time-plot">${requestLane}${modelLanes}</span>${coverage}</span>` +
+        `<span class="fusion-turn-duration">${esc(duration ?? '–')}</span><span>${esc(cost)}</span></button>`;
+    }).join('');
+    const legend = '<span><i style="background:var(--muted)"></i>Chat turn</span>' +
+      [...models].map(model => `<span>${swatch(model)}${esc(model)}</span>`).join('');
+    el.innerHTML = `<div class="legend">${legend}</div>` +
+      `<div class="fusion-overview-header muted" aria-hidden="true"><span>Chat turn</span><span class="fusion-time-axis"><span class="fusion-time-axis-label">Local time</span><span class="fusion-time-ticks">${ticks}</span></span><span>Duration</span><span>Est. cost (USD)</span></div>` + rows;
+  }
+
+  function invocationHtml(g, i) {
+    const limit = fusionView.calls[i] || FUSION_PAGE.calls;
+    const title = g.linked ? requestLabel(i) : 'Unlinked calls';
+    const toolCalls = g.tools.reduce((sum, tool) => sum + tool.calls, 0);
+    const metadata = [
+      g.linked && (g.start === undefined ? 'Time not recorded' : requestTime(g.start)),
+      `${fmt(g.calls.length)} model call${g.calls.length === 1 ? '' : 's'}`,
+      toolCalls && `${fmt(toolCalls)} tool call${toolCalls === 1 ? '' : 's'}`,
+    ].filter(Boolean).join(' · ');
+    const facts = [
+      ['Duration', dash(g.durationMs, chatTurnDuration)],
+      ['Tokens in / out', `${dash(g.inputTokens)} / ${dash(g.outputTokens)}`],
+      ['Tools used', g.tools.map(x => `${x.name} ×${x.calls}`).join(', ') || '–'],
+    ].filter(([, v]) => v !== '–' && v !== '– / –');
+    const calls = g.calls.slice(0, limit);
+    const callTable = g.calls.length ? tableHtml([
+      { label: '#', num: true, value: (c, n) => n + 1 },
+      { label: 'Time', value: c => clock(c.start) },
+      { label: 'Duration', num: true, value: c => dash(c.durationMs, ms) },
+      { label: 'Model', html: c => swatch(callModel(c)) + esc(callModel(c)) },
+      { label: 'Served as', value: c => (c.responseModel && c.responseModel !== c.requestModel ? c.responseModel : '') },
+      { label: 'Type', value: c => c.requestType || '' },
+      { label: 'Result', value: executionResult },
+      { label: 'Input', num: true, value: c => dash(c.inputTokens) },
+      { label: 'Output', num: true, value: c => dash(c.outputTokens) },
+      { label: 'Cached', num: true, value: c => dash(c.cacheReadTokens) },
+      { label: 'AI credits', num: true, value: c => dash(c.nanoAiu, credits) },
+      { label: 'Estimated cost (USD)', num: true, value: c => dash(c.nanoAiu, estimatedCost) },
+      { label: 'Error', value: c => c.error || '' },
+    ], calls, 'fusion-calls') : window.Charts.none('No model calls');
+    const more = g.calls.length > limit
+      ? `<button type="button" class="more" data-more="calls:${i}">Show more calls (${fmt(g.calls.length - limit)} remaining)</button>` : '';
+    return `<details class="fusion-invocation" id="${requestId(i)}" data-inv="${i}"${fusionView.open && fusionView.open.has(i) ? ' open' : ''}>` +
+      `<summary><strong>${esc(title)}</strong> <span class="muted">· ${esc(metadata)}</span>` +
+      `<span class="fusion-request-summary">${g.linked ? `<span><b>Result:</b> ${esc(executionResult(g))}</span>` : ''}` +
+      `<span><b>${g.linked ? 'Estimated cost' : 'Estimated call cost'}:</b> ${esc(requestCost(g).detail)}</span></span>` +
+      modelSequence(g) + '</summary>' +
+      (facts.length ? '<div class="fusion-facts">' + facts.map(([k, v]) => `<span><span class="muted">${esc(k)}</span> ${esc(v)}</span>`).join('') + '</div>' : '') +
+      `<div class="table-wrap">${callTable}</div>` + more + '</details>';
+  }
+
+  function renderFusionInvocations() {
+    const f = fusionView.data;
+    if (!f) return;
+    const all = f.invocations;
+    const shown = all.slice(0, fusionView.invocations);
+    const more = all.length > shown.length
+      ? `<button type="button" class="more" data-more="invocations">Show more chat turns (${fmt(all.length - shown.length)} remaining)</button>` : '';
+    $('fusionInvocations').innerHTML = (shown.map(invocationHtml).join('') || window.Charts.none('No chat turns recorded')) + more;
+    renderFusionRequestOverview(shown);
+  }
+
+  $('fusionRequestOverview').addEventListener('click', e => {
+    const button = e.target.closest('button[aria-controls]');
+    if (!button) return;
+    const request = $(button.getAttribute('aria-controls'));
+    if (!request) return;
+    request.open = true;
+    const summary = request.querySelector('summary');
+    summary.focus({ preventScroll: true });
+    summary.scrollIntoView({ block: 'center' });
+  });
+
+  // "Show more" buttons re-render the list, keeping expanded requests open.
+  $('fusionInvocations').addEventListener('click', e => {
+    const btn = e.target && (e.target.closest ? e.target.closest('button[data-more]') : e.target);
+    const more = btn && btn.getAttribute && btn.getAttribute('data-more');
+    if (!more || !fusionView.data) return;
+    const container = $('fusionInvocations');
+    fusionView.open = new Set(container.querySelectorAll ? [...container.querySelectorAll('details[open]')].map(d => Number(d.getAttribute('data-inv'))) : []);
+    if (more === 'invocations') fusionView.invocations += FUSION_PAGE.invocations;
+    else {
+      const i = Number(more.split(':')[1]);
+      fusionView.open.add(i);
+      fusionView.calls[i] = (fusionView.calls[i] || FUSION_PAGE.calls) + FUSION_PAGE.calls * 4;
+    }
+    renderFusionInvocations();
+  });
 
   function renderTimeline(a) {
     const bucketMs = a.timeline.bucketMs;
