@@ -258,7 +258,7 @@
   const fusionView = { data: null, invocations: FUSION_PAGE.invocations, calls: {}, colors: new Map() };
 
   const dash = (v, f) => (v === undefined || v === null ? '–' : f ? f(v) : fmt(v));
-  const aiu = v => fmt(v / 1e9); // github.copilot.nano_aiu → AI units
+  const credits = v => fmt(v / 1e9); // github.copilot.nano_aiu → Copilot AI credits
   const clock = t => (t ? new Date(t).toLocaleTimeString() : '–');
   const callModel = c => c.requestModel || c.responseModel || 'unknown';
   const colorOf = m => fusionView.colors.get(m) || 'var(--muted)';
@@ -302,8 +302,8 @@
 
     donut($('fusionModelShare'), models.map(m => ({ label: m.model, value: m.calls, color: colorOf(m.model) })), { empty: 'No model calls recorded' });
     hbar($('fusionModelUsage'), models.map(m => ({ label: m.model, values: [m.inputTokens, m.outputTokens, m.nanoAiu / 1e9],
-      text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', aiu(m.nanoAiu) + ' AIU'].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
-      [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c2)' }, { label: 'AIU', color: 'var(--c4)' }],
+      text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', credits(m.nanoAiu) + ' credits'].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
+      [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c2)' }, { label: 'AI credits', color: 'var(--c4)' }],
       { independent: true, empty: 'No token usage recorded' });
     renderFusionSequence();
     renderFusionInvocations();
@@ -323,7 +323,7 @@
       const segs = g.calls.map(c => {
         const left = Number.isFinite(c.start) ? (100 * (c.start - t0)) / span : 0;
         const width = Math.max(0.4, (100 * (c.durationMs || 0)) / span);
-        const tip = [callModel(c), clock(c.start), dash(c.durationMs, ms), c.requestType, c.inputTokens !== undefined ? `${fmt(c.inputTokens)} in / ${fmt(c.outputTokens)} out` : '', c.nanoAiu !== undefined ? aiu(c.nanoAiu) + ' AIU' : ''].filter(Boolean).join(' · ');
+        const tip = [callModel(c), clock(c.start), dash(c.durationMs, ms), c.requestType, c.inputTokens !== undefined ? `${fmt(c.inputTokens)} in / ${fmt(c.outputTokens)} out` : '', c.nanoAiu !== undefined ? credits(c.nanoAiu) + ' AI credits' : ''].filter(Boolean).join(' · ');
         return `<div class="fseg${c.requestType && c.requestType !== 'user' ? ' secondary' : ''}${c.error ? ' failed' : ''}" title="${esc(tip)}" style="left:${Math.min(left, 99.6)}%;width:${width}%;background:${colorOf(callModel(c))}"></div>`;
       }).join('');
       const label = g.linked ? `${dateTime(t0)}` : 'Unlinked calls';
@@ -338,7 +338,7 @@
     const facts = [
       ['Duration', dash(g.durationMs, ms)],
       ['Tokens in / out', `${dash(g.inputTokens)} / ${dash(g.outputTokens)}`],
-      ['AIU', dash(g.nanoAiu, aiu)],
+      ['AI credits', dash(g.nanoAiu, credits)],
       ['Tools used', g.tools.map(x => `${x.name} ×${x.calls}`).join(', ') || '–'],
     ].filter(([, v]) => v !== '–' && v !== '– / –');
     const calls = g.calls.slice(0, limit);
@@ -353,7 +353,7 @@
       { label: 'Input', num: true, value: c => dash(c.inputTokens) },
       { label: 'Output', num: true, value: c => dash(c.outputTokens) },
       { label: 'Cached', num: true, value: c => dash(c.cacheReadTokens) },
-      { label: 'AIU', num: true, value: c => dash(c.nanoAiu, aiu) },
+      { label: 'AI credits', num: true, value: c => dash(c.nanoAiu, credits) },
       { label: 'Error', value: c => c.error || '' },
     ], calls, 'fusion-calls') : window.Charts.none('No model calls');
     const more = g.calls.length > limit

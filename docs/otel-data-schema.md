@@ -141,10 +141,11 @@ invocation can show more calls than its direct `chat` children. Calls whose pare
 resolved are listed as *Unlinked*. `github.copilot.turn_id` repeats across calls (for example, dozens of calls share
 turn `0`), so the panel orders calls by start time within their request instead of by turn ID. Auto placeholder records are
 not counted as calls and are never matched to concrete calls. Tools are shown as invocation context because no explicit tool-to-call
-correlation is exported. The invocation's own `gen_ai.usage.*` and `github.copilot.nano_aiu` are shown as recorded; AIU is
-`github.copilot.nano_aiu` ÷ 10⁹.
+correlation is exported. The invocation's own `gen_ai.usage.*` and `github.copilot.nano_aiu` are shown as recorded.
+The panel shows this field as **AI credits** (`github.copilot.nano_aiu` ÷ 10⁹): Copilot's billing units for model use,
+separate from tokens and not converted to dollars.
 
-**Panel.** Model-call donut, tokens and AIU per model, a per-request model sequence strip (calls positioned by start
+**Panel.** Model-call donut, tokens and AI credits per model, a per-request model sequence strip (calls positioned by start
 time and duration, coloured by model, background requests such as compaction striped), and an expandable request list
 with a per-call table. Internal provenance (source lines, span and turn IDs) is kept in the analysis but not shown.
 

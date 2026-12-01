@@ -388,7 +388,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   const span = (id, parent, sec, attrs, ms = 1000, trace = 't1') => JSON.stringify({ type: 'span', traceId: trace, spanId: id, parentSpanId: parent,
     name: `chat ${attrs['gen_ai.request.model']}`, startTime: [1791969000 + sec, 0], endTime: [1791969000 + sec + ms / 1000, 0], attributes: attrs, resource: res });
   const lines = [span('auto1', 'inv', 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto', 'github.copilot.turn_id': '0' }, 0)];
-  for (let i = 0; i < 60; i++) lines.push(span('c' + i, 'inv', 1 + i, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': i < 30 ? '<img src=x onerror=alert(1)>' : 'claude-opus-5.5', 'gen_ai.usage.input_tokens': 10, 'github.copilot.turn_id': '0' }));
+  for (let i = 0; i < 60; i++) lines.push(span('c' + i, 'inv', 1 + i, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': i < 30 ? '<img src=x onerror=alert(1)>' : 'claude-opus-5.5', 'gen_ai.usage.input_tokens': 10, 'github.copilot.nano_aiu': 2000000000, 'github.copilot.turn_id': '0' }));
   lines.push(JSON.stringify({ type: 'span', traceId: 't1', spanId: 'inv', name: 'invoke_agent', startTime: [1791969000, 0], endTime: [1791969100, 0], attributes: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv-fusion' }, resource: res }));
   lines.push(span('p1', undefined, 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.conversation.id': 'conv-plain' }, 1000, 't2'));
 
@@ -411,6 +411,10 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.equal(ui.get('fusionPattern').innerHTML, '', 'pattern only shown when exported');
   assert.match(ui.get('fusionModelShare').innerHTML, /<svg[\s\S]*claude-opus-5\.5/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
+  assert.match(html, /Tokens and AI credits per model/);
+  assert.match(html, /Copilot's billing units for model use[\s\S]*separate from tokens[\s\S]*not shown in dollars/);
+  assert.match(ui.get('fusionModelUsage').innerHTML, /60 credits/);
+  assert.doesNotMatch(text(all + ui.get('fusionModelUsage').innerHTML), /\bAIU\b/);
   assert.equal((ui.get('fusionSequence').innerHTML.match(/class="fseg/g) || []).length, 60, 'one block per model call, Auto records excluded');
   assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 51, '50 call rows plus header');
   inv.click({ target: { getAttribute: () => 'calls:0' } });
