@@ -94,11 +94,16 @@ function dashboard(fetch) {
     body: { classList: { add() {}, remove() {} } },
   };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8'),
-    { window, document, fetch, location: { protocol: 'http:' }, setTimeout, clearTimeout });
+    { window, document, fetch, location: { protocol: 'http:' }, setTimeout, clearTimeout, AbortController });
   return { window, document, get };
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+const dataResponse = text => new Response(text);
+const localFile = (name, text) => {
+  const blob = new Blob([text]);
+  return { name, size: blob.size, stream: () => blob.stream() };
+};
 
 test('session dropdown prefixes model tags and retains session IDs as filter values', async () => {
   const data = ['hydrafusion', 'hydrafusion-max', 'gpt-4o'].map((model, i) => JSON.stringify({
@@ -114,7 +119,7 @@ test('session dropdown prefixes model tags and retains session IDs as filter val
     if (url === '/api/source') return { ok: true, json: async () => ({ path: 'models.jsonl', size: data.length, modified: 1 }) };
     if (url === '/api/names') return { ok: true, json: async () => ({ mcpServers: [] }) };
     if (url === '/api/sessions') return { ok: true, json: async () => ({ sessions: { 'cli-1': { name: 'Fix login bug' } } }) };
-    return { ok: true, text: async () => data };
+    return dataResponse(data);
   });
   await settle();
   const select = ui.get('sessionFilter');
@@ -140,7 +145,15 @@ test('shows a loading indicator with the file name until the data is parsed', as
   const dataReady = new Promise(resolve => { releaseData = resolve; });
   const ui = dashboard(async url => url === '/api/source'
     ? { ok: true, json: async () => ({ path: '/home/me/.copilot/otel/copilot-otel.jsonl', name: 'copilot-otel.jsonl', size: 3, modified: 1 }) }
-    : { ok: true, text: () => dataReady });
+    : url === '/api/data' ? {
+      ok: true,
+      body: new ReadableStream({
+        async start(controller) {
+          controller.enqueue(new TextEncoder().encode(await dataReady));
+          controller.close();
+        },
+      }),
+    } : { ok: true, json: async () => ({}) });
   await settle();
   assert.equal(ui.get('loading').hidden, false);
   assert.equal(ui.get('loadingTitle').textContent, 'Loading copilot-otel.jsonl…');
@@ -160,6 +173,7 @@ test('dashboard loads once, reloads the server, and reloads a newly selected fil
     if (url === '/api/names') return { ok: true, json: async () => ({ mcpServers: [] }) };
     if (url === '/api/sessions') return { ok: true, json: async () => ({ sessions: {} }) };
     calls.push({ url, options });
+    if (url === '/api/data') return dataResponse(data);
     return {
       ok: true,
       json: async () => ({ path: 'profile-export.jsonl', size: data.length, modified: 1 }),
@@ -177,7 +191,7 @@ test('dashboard loads once, reloads the server, and reloads a newly selected fil
 
   let localData = '{}\n';
   ui.window.showOpenFilePicker = async () => [{
-    getFile: async () => ({ name: 'picked.jsonl', size: localData.length, text: async () => localData }),
+    getFile: async () => localFile('picked.jsonl', localData),
   }];
   ui.get('openFile').click({ preventDefault() {} });
   await settle();
@@ -193,7 +207,7 @@ test('dashboard loads once, reloads the server, and reloads a newly selected fil
   await settle();
   assert.equal(ui.get('loadError').hidden, true);
 
-  await ui.get('fileInput').change({ target: { files: [{ name: 'fallback.jsonl', size: 3, text: async () => '{}\n' }] } });
+  await ui.get('fileInput').change({ target: { files: [localFile('fallback.jsonl', '{}\n')] } });
   await settle();
   await ui.get('reload').click();
   assert.equal(ui.get('fileInput').clicks, 1);
@@ -203,9 +217,10 @@ test('dashboard loads once, reloads the server, and reloads a newly selected fil
 
 test('read failures are visible, preserve loaded data, and allow retry', async () => {
   let failing = false;
-  const ui = dashboard(async () => {
+  const ui = dashboard(async url => {
     if (failing) throw new Error('File unavailable');
-    return { ok: true, json: async () => ({ path: 'export.jsonl', size: 3, modified: 1 }), text: async () => '{}\n' };
+    return url === '/api/data' ? dataResponse('{}\n')
+      : { ok: true, json: async () => ({ path: 'export.jsonl', size: 3, modified: 1 }) };
   });
   await settle();
   failing = true;
@@ -222,7 +237,8 @@ test('dropped file handles reload fresh data without switching back to the serve
   let serverCalls = 0;
   const ui = dashboard(async url => {
     if (url !== '/api/names' && url !== '/api/sessions') serverCalls++;
-    return { ok: true, json: async () => ({ path: 'server.jsonl', size: 3, modified: 1 }), text: async () => '{}\n' };
+    return url === '/api/data' ? dataResponse('{}\n')
+      : { ok: true, json: async () => ({ path: 'server.jsonl', size: 3, modified: 1 }) };
   });
   await settle();
   let contents = '{}\n{}\n';
@@ -230,7 +246,7 @@ test('dropped file handles reload fresh data without switching back to the serve
   const handle = {
     getFile: async () => {
       if (unavailable) throw new Error('Dropped file removed');
-      return { name: 'dropped.jsonl', size: contents.length, text: async () => contents };
+      return localFile('dropped.jsonl', contents);
     },
   };
   await ui.document.drop({
@@ -250,7 +266,7 @@ test('dropped file handles reload fresh data without switching back to the serve
 
 test('an initial server error can be retried with Reload', async () => {
   let missing = true;
-  const ui = dashboard(async () => ({
+  const ui = dashboard(async url => url === '/api/data' && !missing ? dataResponse('{}\n') : ({
     ok: !missing,
     json: async () => ({ path: 'export.jsonl', size: 3, modified: 1 }),
     text: async () => missing ? 'File not found' : '{}\n',
@@ -262,4 +278,54 @@ test('an initial server error can be retried with Reload', async () => {
   await ui.get('reload').click();
   assert.equal(ui.get('loadError').hidden, true);
   assert.equal(ui.window.__analysis.summary.lines, 1);
+});
+
+test('streamed loads show progress, preserve data on a mid-stream failure, and retry', async () => {
+  let streamController;
+  let streaming = false;
+  const ui = dashboard(async url => {
+    if (url === '/api/source') return { ok: true, json: async () => ({ path: 'large.jsonl', size: 1024 ** 3, modified: 1 }) };
+    if (url !== '/api/data') return { ok: true, json: async () => ({}) };
+    return streaming ? new Response(new ReadableStream({
+      start(controller) {
+        streamController = controller;
+        controller.enqueue(new TextEncoder().encode('{}\n'));
+      },
+    })) : dataResponse('{}\n');
+  });
+  await settle();
+  streaming = true;
+  const reload = ui.get('reload').click();
+  await settle();
+  assert.match(ui.get('loadingDetail').textContent, /Read 3 B \/ 1.1 GB.*1 lines/);
+  assert.equal(ui.get('loading').hidden, false);
+  streamController.error(new Error('Connection interrupted'));
+  await reload;
+  assert.match(ui.get('loadError').textContent, /Connection interrupted/);
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+  assert.equal(ui.get('content').hidden, false);
+  streaming = false;
+  await ui.get('reload').click();
+  assert.equal(ui.get('loadError').hidden, true);
+});
+
+test('selecting a file cancels a superseded stream without overwriting the new data', async () => {
+  let cancelled = false;
+  const ui = dashboard(async url => {
+    if (url === '/api/source') return { ok: true, json: async () => ({ path: 'slow.jsonl', size: 1024 ** 3, modified: 1 }) };
+    if (url !== '/api/data') return { ok: true, json: async () => ({}) };
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('{}\n')); },
+      cancel() { cancelled = true; },
+    }));
+  });
+  await settle();
+  await ui.document.drop({
+    preventDefault() {},
+    dataTransfer: { files: [localFile('new.jsonl', '{}\n{}\n')], items: [] },
+  });
+  assert.equal(cancelled, true);
+  assert.equal(ui.window.__analysis.summary.lines, 2);
+  assert.match(ui.get('source').textContent, /new.jsonl/);
+  assert.equal(ui.get('loadError').hidden, true);
 });

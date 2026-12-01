@@ -5,7 +5,7 @@
   const { hbar, countBars, donut, columns, lines, table, statList, fmt, esc } = window.Charts;
   const $ = id => document.getElementById(id);
 
-  const state = { records: [], parsed: null, sourceLabel: '', fromServer: false, fileHandle: null, loadId: 0, knownNames: [], sessionInfo: {}, sessions: [] };
+  const state = { records: [], parsed: null, sourceLabel: '', fromServer: false, fileHandle: null, loadId: 0, loadController: null, knownNames: [], sessionInfo: {}, sessions: [] };
 
   // ---------------------------------------------------------------------------
   // Loading
@@ -14,6 +14,8 @@
   // Shows the loading indicator; returns a token so a slower, superseded load cannot overwrite a newer one.
   function startLoading(name, detail) {
     const id = ++state.loadId;
+    if (state.loadController) state.loadController.abort();
+    state.loadController = new AbortController();
     $('loadError').hidden = true;
     $('empty').hidden = true;
     $('loadingTitle').textContent = name ? `Loading ${name}…` : 'Loading data…';
@@ -31,27 +33,48 @@
     return true;
   }
 
-  // Lets the browser paint the indicator before the synchronous parse of a large file.
+  // Lets the browser paint the indicator before analysis.
   const nextPaint = () => new Promise(resolve => setTimeout(resolve, 0));
 
+  function readData(stream, id, size) {
+    return window.CopilotOtel.parseJsonlStream(stream, {
+      signal: state.loadController.signal,
+      onProgress({ bytes, lines }) {
+        if (id !== state.loadId) return;
+        const percent = size ? ` (${Math.min(100, bytes / size * 100).toFixed(0)}%)` : '';
+        $('loadingDetail').textContent = `Read ${fmtBytes(bytes)}${size ? ' / ' + fmtBytes(size) : ''}${percent} · ${fmt(lines)} lines`;
+      },
+    });
+  }
+
   async function loadFromServer() {
-    let id = startLoading();
+    const id = startLoading();
+    const signal = state.loadController.signal;
     try {
-      const meta = await fetch('/api/source', { cache: 'no-store' });
+      const meta = await fetch('/api/source', { cache: 'no-store', signal });
       if (!meta.ok) throw new Error(await meta.text());
       const info = await meta.json();
       if (id !== state.loadId) return;
-      id = startLoading(info.name || info.path, `${info.path} · ${fmtBytes(info.size)}`);
-      const data = await fetch('/api/data', { cache: 'no-store' });
+      $('loadingTitle').textContent = `Loading ${info.name || info.path}…`;
+      $('loadingDetail').textContent = `${info.path} · ${fmtBytes(info.size)}`;
+      const data = await fetch('/api/data', { cache: 'no-store', signal });
       if (!data.ok) throw new Error(await data.text());
-      const text = await data.text();
-      state.knownNames = await fetchKnownNames();
-      state.sessionInfo = await fetchSessionInfo();
+      if (id !== state.loadId) {
+        await data.body.cancel();
+        return;
+      }
+      const [parsed, knownNames, sessionInfo] = await Promise.all([
+        readData(data.body, id, info.size), fetchKnownNames(), fetchSessionInfo(),
+      ]);
+      if (id !== state.loadId) return;
+      $('loadingDetail').textContent = `Analyzing ${fmt(parsed.lines)} lines…`;
       await nextPaint();
       if (id !== state.loadId) return;
+      state.knownNames = knownNames;
+      state.sessionInfo = sessionInfo;
       state.fromServer = true;
       state.fileHandle = null;
-      ingest(text, `${info.path} · ${fmtBytes(info.size)} · modified ${new Date(info.modified).toLocaleString()}`);
+      ingest(parsed, `${info.path} · ${fmtBytes(info.size)} · modified ${new Date(info.modified).toLocaleString()}`);
       stopLoading(id);
     } catch (error) {
       if (stopLoading(id)) showLoadError(error);
@@ -81,12 +104,14 @@
   async function loadFile(file, handle = null) {
     const id = startLoading(file.name, `${fmtBytes(file.size)} (local file)`);
     try {
-      const text = await file.text();
+      const parsed = await readData(file.stream(), id, file.size);
+      if (id !== state.loadId) return;
+      $('loadingDetail').textContent = `Analyzing ${fmt(parsed.lines)} lines…`;
       await nextPaint();
       if (id !== state.loadId) return;
       state.fromServer = false;
       state.fileHandle = handle;
-      ingest(text, `${file.name} · ${fmtBytes(file.size)} (local file)`);
+      ingest(parsed, `${file.name} · ${fmtBytes(file.size)} (local file)`);
       stopLoading(id);
     } catch (error) {
       if (stopLoading(id)) showLoadError(error);
@@ -126,9 +151,9 @@
     $('loadError').hidden = false;
   }
 
-  function ingest(text, label) {
+  function ingest(parsed, label) {
     $('loadError').hidden = true;
-    state.parsed = window.CopilotOtel.parseJsonl(text);
+    state.parsed = parsed;
     state.records = state.parsed.records;
     state.sourceLabel = label;
     populateSessions();
@@ -136,6 +161,7 @@
   }
 
   function fmtBytes(n) {
+    if (n > 1e9) return (n / 1e9).toFixed(1) + ' GB';
     if (n > 1e6) return (n / 1e6).toFixed(1) + ' MB';
     if (n > 1e3) return (n / 1e3).toFixed(1) + ' KB';
     return n + ' B';

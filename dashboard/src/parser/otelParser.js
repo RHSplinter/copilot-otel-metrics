@@ -225,7 +225,6 @@
         sum: v.sum !== undefined && v.sum !== null ? Number(v.sum) : undefined,
         min: typeof v.min === 'number' && isFinite(v.min) ? v.min : undefined,
         max: typeof v.max === 'number' && isFinite(v.max) ? v.max : undefined,
-        buckets: v.buckets,
       };
     }
     return type === 'histogram' ? { count: 0 } : 0;
@@ -380,28 +379,149 @@
   }
 
   /**
-   * Parses JSONL text into normalized records.
-   * @returns {{ records: object[], lines: number, errors: {line:number, message:string}[] }}
+   * Shares identical strings and small objects between records. Large exports repeat the same resource,
+   * metric attributes, model names and tool definitions on every line; JSON.parse allocates each copy anew.
+   * Interned objects are shared, so records must be treated as read-only.
    */
-  function parseJsonl(text) {
+  function createInterner(limit) {
+    const max = limit || 1e6;
+    const strings = new Map();
+    const objects = new Map();
+    const str = s => {
+      if (typeof s !== 'string') return s;
+      const hit = strings.get(s);
+      if (hit !== undefined) return hit;
+      if (strings.size < max) strings.set(s, s);
+      return s;
+    };
+    const values = o => {
+      if (isObject(o)) for (const k in o) if (typeof o[k] === 'string') o[k] = str(o[k]);
+      return o;
+    };
+    const obj = o => {
+      if (!isObject(o)) return o;
+      values(o);
+      const key = JSON.stringify(o);
+      const hit = objects.get(key);
+      if (hit) return hit;
+      if (objects.size < max) objects.set(key, o);
+      return o;
+    };
+    return function compact(r) {
+      if (r.resource) r.resource = obj(r.resource);
+      if (typeof r.name === 'string') r.name = str(r.name);
+      if (r.kind === 'metric') {
+        r.attributes = obj(r.attributes);
+        r.unit = str(r.unit);
+        r.description = str(r.description);
+      } else if (r.kind === 'span' || r.kind === 'log') {
+        values(r.attributes);
+        if (r.kind === 'span') for (const e of r.events) if (isObject(e)) { e.name = str(e.name); values(e.attributes); }
+      }
+      return r;
+    };
+  }
+
+  function createJsonlParser() {
     const records = [];
     const errors = [];
-    let lines = 0;
-    const rows = String(text).split(/\r?\n/);
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i].trim();
-      if (!row) continue;
+    const compact = createInterner();
+    let lines = 0, line = 0;
+    let fragments = [];
+
+    function parseLine(text) {
+      line++;
+      const row = text.trim();
+      if (!row) return;
       lines++;
       let obj;
       try {
         obj = JSON.parse(row);
       } catch (e) {
-        errors.push({ line: i + 1, message: e.message });
-        continue;
+        errors.push({ line, message: e.message });
+        return;
       }
-      for (const r of normalizeObject(obj, i + 1)) records.push(r);
+      for (const r of normalizeObject(obj, line)) records.push(compact(r));
     }
-    return { records, lines, errors };
+
+    return {
+      write(text) {
+        let start = 0, end;
+        while ((end = text.indexOf('\n', start)) !== -1) {
+          const part = text.slice(start, end);
+          if (fragments.length) {
+            fragments.push(part);
+            parseLine(fragments.join(''));
+            fragments = [];
+          } else {
+            parseLine(part);
+          }
+          start = end + 1;
+        }
+        if (start < text.length) fragments.push(text.slice(start));
+      },
+      finish() {
+        if (fragments.length) parseLine(fragments.join(''));
+        fragments = [];
+        return { records, lines, errors };
+      },
+      progress() { return { lines, records: records.length }; },
+    };
+  }
+
+  /**
+   * Parses JSONL text into normalized records.
+   * @returns {{ records: object[], lines: number, errors: {line:number, message:string}[] }}
+   */
+  function parseJsonl(text) {
+    const parser = createJsonlParser();
+    parser.write(String(text));
+    return parser.finish();
+  }
+
+  /**
+   * Reads a byte ReadableStream without buffering the file's text. Only an unfinished line is retained
+   * alongside normalized records. Periodic yields let the browser paint progress and handle cancellation.
+   * @param {ReadableStream<Uint8Array>} stream
+   * @param {{ signal?: AbortSignal, onProgress?: function }} [options]
+   */
+  async function parseJsonlStream(stream, options) {
+    const { signal, onProgress } = options || {};
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    const parser = createJsonlParser();
+    let bytes = 0, lastYield = 0, finished = false;
+    let cancellation;
+    const abort = () => { cancellation = reader.cancel(); };
+    if (signal) signal.addEventListener('abort', abort, { once: true });
+    try {
+      while (true) {
+        if (signal) signal.throwIfAborted();
+        const { value, done } = await reader.read();
+        if (signal) signal.throwIfAborted();
+        if (done) break;
+        bytes += value.byteLength;
+        parser.write(decoder.decode(value, { stream: true }));
+        if (Date.now() - lastYield >= 50) {
+          if (onProgress) onProgress({ bytes, ...parser.progress() });
+          await new Promise(resolve => setTimeout(resolve, 0));
+          lastYield = Date.now();
+        }
+      }
+      parser.write(decoder.decode());
+      const result = parser.finish();
+      if (onProgress) onProgress({ bytes, lines: result.lines, records: result.records.length });
+      finished = true;
+      return result;
+    } finally {
+      if (signal) signal.removeEventListener('abort', abort);
+      try {
+        if (cancellation) await cancellation;
+        else if (!finished) await reader.cancel();
+      } finally {
+        reader.releaseLock();
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1184,5 +1304,5 @@
     return result;
   }
 
-  return { parseJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, sessionResolver, toMs, resourceAttributes, sha256Hex };
+  return { parseJsonl, parseJsonlStream, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, sessionResolver, toMs, resourceAttributes, sha256Hex };
 });

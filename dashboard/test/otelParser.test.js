@@ -40,6 +40,56 @@ test('treats empty objects as lost spans and reports invalid JSON', () => {
   assert.equal(errors[0].line, 3);
 });
 
+test('stream parsing matches text parsing across byte, UTF-8, CRLF and final-line boundaries', async () => {
+  const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');
+  const text = '\uFEFF{}\r\n \r\nnot json\r\n' + fixture + '\r\n' +
+    JSON.stringify(sdkLog('unicode', { message: 'caf\u00e9 \u{1f680}', large: 'x'.repeat(10000) }));
+  const bytes = new TextEncoder().encode(text);
+  const expected = P.parseJsonl(text);
+  for (const chunkSize of [1, 7, 65536]) {
+    let offset = 0;
+    const progress = [];
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (offset >= bytes.length) return controller.close();
+        controller.enqueue(bytes.subarray(offset, offset += chunkSize));
+      },
+    });
+    const parsed = await P.parseJsonlStream(stream, { onProgress: p => progress.push(p) });
+    assert.deepEqual(parsed, expected);
+    assert.deepEqual(P.analyze(parsed.records), P.analyze(expected.records));
+    assert.equal(progress.at(-1).bytes, bytes.length);
+    assert.equal(progress.at(-1).lines, expected.lines);
+    assert.equal(stream.locked, false);
+  }
+});
+
+test('stream parsing propagates read errors and cancels a pending read when aborted', async () => {
+  const broken = new ReadableStream({
+    start(controller) { controller.error(new Error('Read failed')); },
+  });
+  await assert.rejects(P.parseJsonlStream(broken), /Read failed/);
+  assert.equal(broken.locked, false);
+
+  const controller = new AbortController();
+  let cancelled = false;
+  const pending = new ReadableStream({ cancel() { cancelled = true; } });
+  const result = P.parseJsonlStream(pending, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(result, { name: 'AbortError' });
+  assert.equal(cancelled, true);
+  assert.equal(pending.locked, false);
+});
+
+test('shares repeated resources and metric attributes between records to bound memory', () => {
+  const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');
+  const metrics = P.parseJsonl(fixture).records.filter(r => r.kind === 'metric' && r.name === 'copilot_chat.tool.call.count');
+  assert.ok(metrics.length > 1);
+  assert.ok(metrics.every(m => m.resource === metrics[0].resource && m.attributes === metrics[0].attributes));
+  assert.equal(metrics[0].resource['session.id'], 'win-abc');
+  assert.equal('buckets' in P.parseJsonl(fixture).records.find(r => r.type === 'histogram').value, false);
+});
+
 test('deduplicates cumulative metrics across exports and sums across windows', () => {
   const other = { _rawAttributes: [['service.name', 'copilot-chat'], ['session.id', 'win-2']] };
   const attrs = { 'gen_ai.tool.name': 'read_file', success: true };

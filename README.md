@@ -41,6 +41,13 @@ onto the page or use **Open JSONL…** to switch sources. Browsers supporting fi
 reload these local files directly; other browsers ask you to select the file again on Reload.
 Read failures are displayed on the page; an already-loaded dashboard is preserved.
 
+Server responses and local files are streamed and decoded incrementally, avoiding whole-file buffers,
+giant JavaScript strings and arrays of raw lines for large (including 1 GB+) JSONL exports. The loading
+indicator shows bytes read and line counts; selecting another file cancels the previous read.
+All normalized records are still kept in memory for analysis, session filtering and the record explorer.
+To keep this bounded, repeated strings, resources and metric attributes are shared between records, and unused
+histogram buckets are dropped (a real 1 GB export needs ~650–800 MB of JS heap). Each individual JSONL line must fit in memory.
+
 The dashboard shows KPIs, activity over time, tokens/latency per model, finish reasons and errors, tool usage,
 agent turns, agents/subagents/custom agents, skills, MCP servers and tool calls, permission requests, edits by
 language and acceptance, edit survival, feedback, a data inventory (every event, metric, attribute and resource

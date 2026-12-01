@@ -8,6 +8,7 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const { pipeline } = require('node:stream/promises');
 const { resolveDataFile } = require('./dataFile');
 const { readMcpServerNames } = require('./mcpNames');
 const { readCliSessions } = require('./cliSessions');
@@ -32,13 +33,27 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/api/source' || url.pathname === '/api/data') {
     try {
-      const body = url.pathname === '/api/source'
-        ? await fs.promises.stat(DATA_FILE).then(stat => JSON.stringify({ path: DATA_FILE, name: path.basename(DATA_FILE), size: stat.size, modified: stat.mtimeMs }))
-        : await fs.promises.readFile(DATA_FILE);
-      res.writeHead(200, { 'Content-Type': url.pathname === '/api/source' ? 'application/json' : 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(body);
+      if (url.pathname === '/api/source') {
+        const stat = await fs.promises.stat(DATA_FILE);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ path: DATA_FILE, name: path.basename(DATA_FILE), size: stat.size, modified: stat.mtimeMs }));
+      }
+      // Open before sending headers so missing files still produce a useful HTTP error.
+      const file = await fs.promises.open(DATA_FILE, 'r');
+      const stream = file.createReadStream();
+      if (res.destroyed) {
+        stream.destroy();
+        return;
+      }
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      await pipeline(stream, res);
+      return;
     } catch (error) {
+      if (error.code === 'ERR_STREAM_PREMATURE_CLOSE' && res.destroyed) return;
       console.error(`Unable to read ${DATA_FILE}: ${error.message}`);
+      if (res.destroyed) return;
+      if (res.headersSent) return res.destroy(error);
       res.writeHead(error.code === 'ENOENT' ? 404 : 500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(`Unable to read the loaded data file: ${error.message}`);
     }
