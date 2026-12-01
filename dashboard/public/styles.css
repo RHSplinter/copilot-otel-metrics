@@ -119,8 +119,9 @@ details.rec pre { font-family: var(--mono); font-size: 11px; background: var(--b
 #sessionTags .tag.legacy { background: transparent; color: var(--muted); border: 1px dashed var(--border); }
 .fusion h3 { font-size: 13px; margin: 16px 0 8px; }
 #fusionRequestOverview:not(:empty) { margin-bottom: 14px; }
+.fusion-time-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .fusion-overview-header, button.fusion-overview-row {
-  display: grid; grid-template-columns: 90px minmax(0, 1fr) 120px minmax(95px, 18%);
+  display: grid; grid-template-columns: 90px minmax(0, 1fr) 80px 120px minmax(95px, 16%);
   gap: 6px 12px; align-items: center; padding: 5px 8px; text-align: left;
 }
 .fusion-overview-header { border: 1px solid transparent; }
@@ -136,13 +137,16 @@ button.fusion-overview-row { width: 100%; margin-bottom: 4px; font-size: 12px; f
 .fusion-time-lane { position: relative; height: 12px; }
 .fusion-time-bar { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; min-width: 1px; }
 .fusion-time-bar.point { min-width: 3px; transform: translateX(-1px); }
+.fusion-turn-ticks { color: var(--muted); font-size: 11px; }
 .fusion-overview-result { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .fusion-overview-header { grid-template-columns: minmax(0, 1fr); }
   .fusion-overview-header > :not(.fusion-time-axis) { display: none; }
   .fusion-time-ticks > span:nth-child(2) { display: none; }
   button.fusion-overview-row { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); }
-  .fusion-time-cell { grid-row: 2; grid-column: 1 / -1; }
+  .fusion-time-cell { grid-row: 3; grid-column: 1 / -1; }
+  .fusion-overview-result { grid-row: 2; grid-column: 1 / -1; }
+  .fusion-turn-ticks > span:last-child { display: inline; }
 }
 details.fusion-invocation { border-bottom: 1px solid var(--border); padding: 10px 0; }
 details.fusion-invocation summary { cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }

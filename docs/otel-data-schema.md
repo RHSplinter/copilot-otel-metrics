@@ -151,7 +151,10 @@ the sum partial; absent credit data is not zero. Invocation and call estimates a
 **Panel.** Model-call share, tokens and credits per model, and a numbered list of agent requests in start order.
 The timeline charts requests and their model calls at recorded start times on a shared local-time axis. Bars show
 duration, overlapping calls use separate lanes, and calls without a recorded start stay in the details. Estimated
-cost and the recorded result appear beside each request. Selecting a row opens the matching details.
+cost, duration and the recorded result appear beside each chat turn. **Fit each chat turn** uses an independent,
+labelled elapsed-time scale per row to make short turns readable without distorting the session timeline.
+Selecting a row opens the matching details. The UI calls each `invoke_agent` group a **Chat turn**; this does not
+reconstruct user-message boundaries or change recorded turn-ID attribution.
 The list includes invocations that did not make a model call, such as cancellations. Consecutive calls to the same
 model appear as labelled ranges in start order, not stacked by duration. Each request shows its own recorded result
 from the invocation's finish reasons or status, not from its child calls. The expanded table shows per-call results,
