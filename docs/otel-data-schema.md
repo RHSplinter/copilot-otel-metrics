@@ -149,6 +149,9 @@ invocation-level credits when present, otherwise the sum of available concrete-c
 the sum partial; absent credit data is not zero. Invocation and call estimates are never added together.
 
 **Panel.** Model-call share, tokens and credits per model, and a numbered list of agent requests in start order.
+The timeline charts requests and their model calls at recorded start times on a shared local-time axis. Bars show
+duration, overlapping calls use separate lanes, and calls without a recorded start stay in the details. Estimated
+cost and the recorded result appear beside each request. Selecting a row opens the matching details.
 The list includes invocations that did not make a model call, such as cancellations. Consecutive calls to the same
 model appear as labelled ranges in start order, not stacked by duration. Each request shows its own recorded result
 from the invocation's finish reasons or status, not from its child calls. The expanded table shows per-call results,
