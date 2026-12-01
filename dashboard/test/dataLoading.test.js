@@ -269,7 +269,7 @@ test('session filtering and model tags still work with telemetry-only labels', a
   assert.match(selectElement.innerHTML, /value="window-1"[^>]*>\[Fusion\] \[HydraFusion Max \(legacy\)\] window-1/);
   selectElement.value = 'window-1';
   selectElement.change();
-  assert.match(ui.get('sessionTags').innerHTML, /^<span class="tag fusion" title="[^"]*not an explicit Fusion flag[^"]*">Fusion<\/span><span class="tag legacy"[^>]*>HydraFusion Max \(legacy\)<\/span>$/i);
+  assert.match(ui.get('sessionTags').innerHTML, /^<span class="tag fusion" title="Copilot Fusion session">Fusion<\/span><span class="tag legacy"[^>]*>HydraFusion Max \(legacy\)<\/span>$/i);
   assert.equal(ui.window.__analysis.summary.sessions, 1);
 });
 
@@ -377,11 +377,12 @@ function realCharts() {
   return self.Charts;
 }
 
-test('Fusion panel sits below the KPIs, shows escaped OTel evidence and clears on session switch', async () => {
+test('Fusion panel sits below the KPIs, visualizes escaped model activity and clears on session switch', async () => {
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   const at = id => html.indexOf(`id="${id}"`);
   assert.ok(at('kpis') < at('fusionPanel') && at('fusionPanel') < at('timeline'), 'panel is between the KPI row and Activity over time');
-  assert.match(html, /Copilot Fusion \(OTel signature\)/);
+  assert.match(html, /<h2>Copilot Fusion<\/h2>/);
+  assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /signature|detected by|evidence/i);
 
   const res = { attributes: { 'service.name': 'github-copilot' } };
   const span = (id, parent, sec, attrs, ms = 1000, trace = 't1') => JSON.stringify({ type: 'span', traceId: trace, spanId: id, parentSpanId: parent,
@@ -401,15 +402,16 @@ test('Fusion panel sits below the KPIs, shows escaped OTel evidence and clears o
   sel.value = 'conv-fusion';
   sel.change();
   assert.equal(panel.hidden, false);
-  assert.equal(ui.get('fusionStatus').innerHTML, 'Fusion detected by OTel signature');
-  assert.match(ui.get('fusionNotes').innerHTML, /not an explicit Fusion flag/);
-  assert.match(ui.get('fusionSummary').innerHTML, /Named pattern<\/div><div>Not exported/);
-  assert.match(ui.get('fusionSummary').innerHTML, /Participant roles<\/div><div>Not exported/);
   const inv = ui.get('fusionInvocations');
-  assert.match(inv.innerHTML, /&lt;img src=x onerror=alert\(1\)&gt; ×30 → claude-opus-5\.5 ×30/);
-  assert.doesNotMatch(inv.innerHTML + ui.get('fusionModels').innerHTML, /<img/, 'metadata is escaped');
-  assert.match(inv.innerHTML, /Turn attribution<\/div><div>Unavailable/);
-  assert.match(inv.innerHTML, /<table class="fusion-auto">/);
+  const text = s => s.replace(/<[^>]+>/g, '');
+  assert.match(text(inv.innerHTML), /&lt;img src=x onerror=alert\(1\)&gt; ×30 → claude-opus-5\.5 ×30/);
+  const all = ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionSequence', 'fusionInvocations'].map(id => ui.get(id).innerHTML).join('');
+  assert.doesNotMatch(all, /<img/, 'metadata is escaped');
+  assert.doesNotMatch(text(all), /signature|evidence|line \d|span id|turn|Not exported|Unavailable/i, 'no internal provenance details');
+  assert.equal(ui.get('fusionPattern').innerHTML, '', 'pattern only shown when exported');
+  assert.match(ui.get('fusionModelShare').innerHTML, /<svg[\s\S]*claude-opus-5\.5/);
+  assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
+  assert.equal((ui.get('fusionSequence').innerHTML.match(/class="fseg/g) || []).length, 60, 'one block per model call, Auto records excluded');
   assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 51, '50 call rows plus header');
   inv.click({ target: { getAttribute: () => 'calls:0' } });
   assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 61);
@@ -419,7 +421,8 @@ test('Fusion panel sits below the KPIs, shows escaped OTel evidence and clears o
   sel.change();
   assert.equal(panel.hidden, true, 'hidden for sessions without the signature');
   assert.equal(inv.innerHTML, '', 'stale contents are cleared');
-  assert.equal(ui.get('fusionSummary').innerHTML, '');
+  assert.equal(ui.get('fusionSequence').innerHTML, '');
+  assert.equal(ui.get('fusionModelShare').innerHTML, '');
 
   sel.value = 'conv-fusion';
   sel.change();

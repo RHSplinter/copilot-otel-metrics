@@ -47,16 +47,15 @@
       <section class="kpis" id="kpis"></section>
 
       <section class="card fusion" id="fusionPanel" hidden>
-        <h2>Copilot Fusion (OTel signature) <span class="badge" id="fusionStatus"></span></h2>
-        <div id="fusionNotes"></div>
+        <h2>Copilot Fusion</h2>
+        <div id="fusionPattern"></div>
         <div class="grid two inner">
-          <div id="fusionSummary"></div>
-          <div>
-            <div id="fusionModels"></div>
-            <div id="fusionExported"></div>
-          </div>
+          <div><h3>Model calls</h3><div id="fusionModelShare"></div></div>
+          <div><h3>Tokens and AIU per model</h3><div id="fusionModelUsage"></div></div>
         </div>
-        <h3>Invocations <span class="muted">observed execution shape, chronological; not a named Fusion pattern</span></h3>
+        <h3>Model sequence per request <span class="muted">each block is a model call, placed and sized by time; striped = background call such as compaction</span></h3>
+        <div id="fusionSequence"></div>
+        <h3>Requests</h3>
         <div id="fusionInvocations"></div>
       </section>
 

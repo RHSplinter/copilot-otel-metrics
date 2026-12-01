@@ -36,8 +36,8 @@ Metrics are aggregated across sessions and stay under `(no session.id)`.
 
 Sessions are ordered by their latest recorded activity, newest first; sessions without timestamps appear last.
 
-The session dropdown adds a `[Fusion]` tag (and pill badges for the selected session) for sessions that match the
-Copilot Fusion OTel signature, and `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]` for retired model names; see
+The session dropdown adds a `[Fusion]` tag (and pill badges for the selected session) for Copilot Fusion
+sessions (see below), and `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]` for retired model names; see
 [Copilot Fusion](#copilot-fusion).
 
 The parser also accepts plain span snapshots (`traceId`, `spanId`, `name`, `startTime`, `endTime`, `attributes`, …)
@@ -121,13 +121,13 @@ session-state or chat-session files.
 
 | Evidence | Harness | Result |
 |---|---|---|
-| `chat auto` span: `gen_ai.request.model=auto`, zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]`, status *Fusion detected by OTel signature* |
+| `chat auto` span: `gen_ai.request.model=auto`, zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion panel |
 | `gen_ai.request.model` / `gen_ai.response.model` = `hydrafusion` / `hydrafusion-max` (retired) | any | `[Fusion]` plus `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]`, historical exports only |
-| Other `auto` requests (e.g. non-zero duration) | any | not tagged; panel status *Auto observed* |
+| Other `auto` requests (e.g. non-zero duration) | any | not tagged |
 | Model handoffs within an invocation, several models in a session, `model_resolution` timing, prompt text, metrics | any | not evidence; never tag |
 | No marker | other harnesses, e.g. `copilot-chat` (VS Code) | unclassified; selection mode unknown |
 
-In a labelled validation set (112 sessions), the `chat auto` signature or a legacy name identified 49 of 53 sessions
+In a labelled validation set (112 sessions), the `chat auto` span or a legacy name identified 49 of 53 sessions
 with real Fusion turns, with no false positives among plain Auto, fixed-model and VS Code sessions. It is a
 high-precision signal for the tested harness, not proof of every Fusion run. Sessions where Fusion only selected a
 single model look like plain Auto in OTel and are not tagged. Detection checks `service.name` before applying the rule.
@@ -138,15 +138,23 @@ their children). Re-exported spans with the same trace/span ID are counted once.
 span (for example a `github.copilot.request.type=compaction` request whose parent is a `chat` span) is a separate
 provider call with its own usage: it is listed in its invocation with its request type and direct parent, so an
 invocation can show more calls than its direct `chat` children. Calls whose parent chain cannot be
-resolved are listed as *not linked*. `github.copilot.turn_id` repeats across calls (for example, dozens of calls share
-turn `0`), so turn attribution is shown only when every call in an invocation has a distinct turn ID; otherwise it is
-*Unavailable*. `github.copilot.interaction_id` is shown where present. Auto placeholder records are listed separately
-and are never matched to concrete calls. Tools are shown as invocation context because no explicit tool-to-call
-correlation is exported. The invocation's own `gen_ai.usage.*` and `github.copilot.turn_count` are shown as recorded.
+resolved are listed as *Unlinked*. `github.copilot.turn_id` repeats across calls (for example, dozens of calls share
+turn `0`), so the panel orders calls by start time within their request instead of by turn ID. Auto placeholder records are
+not counted as calls and are never matched to concrete calls. Tools are shown as invocation context because no explicit tool-to-call
+correlation is exported. The invocation's own `gen_ai.usage.*` and `github.copilot.nano_aiu` are shown as recorded; AIU is
+`github.copilot.nano_aiu` ÷ 10⁹.
+
+**Panel.** Model-call donut, tokens and AIU per model, a per-request model sequence strip (calls positioned by start
+time and duration, coloured by model, background requests such as compaction striped), and an expandable request list
+with a per-call table. Internal provenance (source lines, span and turn IDs) is kept in the analysis but not shown.
 
 **Not exported today:** Fusion pattern name, participant role/stage (judge, critic, repair, …), verdict or winner,
-final source model and routing scores. The panel shows *Not exported* for these. Attributes whose key contains
-`fusion` are displayed verbatim if a future export adds them.
+final source model and routing scores. The panel omits these. If a future export adds an explicit pattern/role
+attribute (key containing `fusion`), the pattern is shown. For comparison,
+[rajbos/ai-engineering-fluency](https://github.com/rajbos/ai-engineering-fluency) (`src/hydrafusion.ts`) reads them from
+the CLI's local `session-state/<id>/events.jsonl`: `session.fusion_resolved` (pattern `single` / `cascade` /
+`critique`), `assistant.fusion_phase_completed` (phase kind primary/draft/judge/critic/repair/revision, role, verdict),
+`session.fusion_handoff` and `session.fusion_completed` (`finalSourceModel`). Those events are not in OTel.
 
 **Proposed upstream telemetry contract** (requirements, not fields known to exist):
 
