@@ -642,28 +642,28 @@
   // Retired `hydrafusion*` model names are recognized only for historical exports.
 
   const FUSION_SIGNATURE_HARNESSES = new Set(['github-copilot']);
-  const LEGACY_FUSION_MODELS = { hydrafusion: 'HydraFusion', 'hydrafusion-max': 'HydraFusion Max' };
+  const LEGACY_FUSION_MODELS = new Map([['hydrafusion', 'HydraFusion'], ['hydrafusion-max', 'HydraFusion Max']]);
   const FUSION_TAG = 'Fusion';
   const legacyTag = variant => `${variant} (legacy)`;
 
   const hasValue = v => v !== undefined && v !== null && v !== '';
 
-  /** True for an Auto selection/placeholder span: request model `auto`, zero duration, no usage, no response model. */
+  /** True for a CLI/app Auto selection span: request model `auto`, recorded zero duration, no usage or response model. */
   function isAutoPlaceholder(r) {
-    if (r.kind !== 'span' || !r.attributes || r.attributes['gen_ai.request.model'] !== 'auto') return false;
-    if (r.attributes['gen_ai.operation.name'] !== 'chat' && !/^chat\b/.test(r.name || '')) return false;
     const a = r.attributes;
-    return num(r.durationMs) === 0 && !hasValue(a['gen_ai.usage.input_tokens']) && !hasValue(a['gen_ai.usage.output_tokens']) &&
-      !hasValue(a['gen_ai.response.model']);
+    if (r.kind !== 'span' || a?.[MODEL_REQ] !== 'auto' || r.durationMs !== 0 ||
+      !FUSION_SIGNATURE_HARNESSES.has(r.resource?.['service.name'])) return false;
+    if (a[OP] !== 'chat' && !/^chat\b/.test(r.name || '')) return false;
+    return !hasValue(a[MODEL_RES]) && !Object.keys(a).some(k => k.startsWith('gen_ai.usage.') && hasValue(a[k]));
   }
 
-  /** Fusion evidence carried by one record: `{ signature: true }`, `{ legacy: 'HydraFusion' }` or undefined. */
+  /** Fusion evidence carried by one record: `{ signature: true }`, `{ legacy: ['HydraFusion'] }` or undefined. */
   function fusionEvidence(r) {
     if ((r.kind !== 'span' && r.kind !== 'log') || !r.attributes) return undefined;
-    const harness = r.resource && r.resource['service.name'];
-    if (FUSION_SIGNATURE_HARNESSES.has(harness) && isAutoPlaceholder(r)) return { signature: true };
-    const legacy = LEGACY_FUSION_MODELS[r.attributes['gen_ai.request.model']] || LEGACY_FUSION_MODELS[r.attributes['gen_ai.response.model']];
-    return legacy ? { legacy } : undefined;
+    if (isAutoPlaceholder(r)) return { signature: true };
+    const request = LEGACY_FUSION_MODELS.get(r.attributes[MODEL_REQ]);
+    const response = LEGACY_FUSION_MODELS.get(r.attributes[MODEL_RES]);
+    if (request || response) return { legacy: [...new Set([request, response].filter(Boolean))] };
   }
 
   /**
@@ -728,9 +728,9 @@
       if (t) { s.first = s.first === undefined ? t : Math.min(s.first, t); s.last = s.last === undefined ? t : Math.max(s.last, t); }
       const a = r.attributes;
       if ((r.kind === 'log' || r.kind === 'span') && a) {
-        const ev = id !== NO_SESSION_ID && fusionEvidence(r);
-        if (ev && ev.signature) s.fusion.signature++;
-        if (ev && ev.legacy && !s.fusion.legacy.includes(ev.legacy)) s.fusion.legacy.push(ev.legacy);
+        const ev = id === NO_SESSION_ID ? undefined : fusionEvidence(r);
+        if (ev?.signature) s.fusion.signature++;
+        if (ev?.legacy) for (const variant of ev.legacy) if (!s.fusion.legacy.includes(variant)) s.fusion.legacy.push(variant);
         const repo = repoNameFromUrl(a['copilot_chat.repo.remote_url']);
         if (repo) {
           s.repos[repo] = (s.repos[repo] || 0) + 1;
@@ -1031,8 +1031,16 @@
       if (r.attributes && r.attributes[MODEL_REQ] === 'auto') autoObserved++;
       const ev = fusionEvidence(r);
       if (!ev) continue;
-      if (ev.signature) signature++; else legacy.add(ev.legacy);
-      if (evidence.length < 10) evidence.push({ kind: ev.signature ? 'signature' : 'legacy', variant: ev.legacy, line: r.line, spanId: r.spanId, name: r.name });
+      const source = { line: r.line, spanId: r.spanId, name: r.name };
+      if (ev.signature) {
+        signature++;
+        if (evidence.length < 10) evidence.push({ kind: 'signature', ...source });
+      } else {
+        for (const variant of ev.legacy) {
+          legacy.add(variant);
+          if (evidence.length < 10) evidence.push({ kind: 'legacy', variant, ...source });
+        }
+      }
     }
     const status = signature ? 'signature' : legacy.size ? 'legacy' : autoObserved ? 'auto' : 'insufficient';
 
@@ -1084,15 +1092,6 @@
     const serviceOf = r => r.resource && r.resource['service.name'];
     const inferenceEvents = logs.filter(l => l.name === 'gen_ai.client.inference.operation.details');
     const eventServices = new Set(inferenceEvents.map(serviceOf));
-    const seen = new Set();
-    const chatSpans = spans.filter(s => {
-      if (s.attributes[OP] !== 'chat' || eventServices.has(serviceOf(s))) return false;
-      if (!s.spanId) return true;
-      const k = keyOf(s.traceId, s.spanId);
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
 
     const groups = new Map();
     const groupFor = inv => {
@@ -1113,10 +1112,11 @@
     };
     for (const s of spans) if (isFirstSpan(s) && isInvoke(s)) groupFor(s);
 
-    const callRow = (r, source) => {
+    const callRow = (r, source, span) => {
       const a = r.attributes;
       return {
-        source, line: r.line, spanId: r.spanId, start: source === 'span' ? r.start : r.time, durationMs: source === 'span' ? r.durationMs : undefined,
+        source, line: r.line, spanId: r.spanId, start: span?.start ?? r.time, durationMs: span?.durationMs,
+        startFromSpan: Number.isFinite(span?.start),
         operation: a[OP] || r.name, requestType: hasValue(a['github.copilot.request.type']) ? String(a['github.copilot.request.type']) : undefined,
         requestModel: a[MODEL_REQ], responseModel: a[MODEL_RES],
         finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
@@ -1128,15 +1128,23 @@
     };
 
     let autoRecords = 0;
-    for (const s of chatSpans) {
+    for (const s of spans) {
+      if (s.attributes[OP] !== 'chat' || !isFirstSpan(s)) continue;
+      const placeholder = isAutoPlaceholder(s);
+      if (!placeholder && eventServices.has(serviceOf(s))) continue;
       const inv = invocationOf(s);
       const g = groupFor(inv);
-      const row = callRow(s, 'span');
+      const row = callRow(s, 'span', s);
       // Calls nested under another span (e.g. a compaction request under a chat span) keep their direct parent
       if (inv && s.parentSpanId !== inv.spanId) row.nestedUnder = s.parentSpanId;
-      if (isAutoPlaceholder(s)) { autoRecords++; g.auto.push(row); } else g.calls.push(row);
+      if (placeholder) { autoRecords++; g.auto.push(row); } else g.calls.push(row);
     }
-    for (const e of inferenceEvents) groupFor(undefined).calls.push(callRow(e, 'event'));
+    for (const e of inferenceEvents) {
+      const span = e.traceId && e.spanId ? spanByKey.get(keyOf(e.traceId, e.spanId)) : undefined;
+      const inv = span && (isInvoke(span) ? span : invocationOf(span));
+      const chatSpan = span?.attributes[OP] === 'chat' && !isAutoPlaceholder(span) ? span : undefined;
+      groupFor(inv).calls.push(callRow(e, 'event', chatSpan));
+    }
     for (const s of spans) {
       const iid = s.attributes['github.copilot.interaction_id'];
       const isTool = s.attributes[OP] === 'execute_tool';
@@ -1553,8 +1561,8 @@
       tools: { list: toolList, errors: toolErrors },
       agent,
       capabilities: analyzeCapabilities(spans, toolItems, aggregated, resolveName),
-      // Fusion details describe a single session; the dashboard hides them for "All sessions".
-      fusion: opts.sessionId ? analyzeFusion(records, logs, spans, resolveName) : null,
+      // Fusion details describe one identified session, not a bucket of unrelated records.
+      fusion: opts.sessionId && opts.sessionId !== NO_SESSION_ID ? analyzeFusion(records, logs, spans, resolveName) : null,
       chatSessions: { byModel: chatSessionsByModel, byAgent: chatSessionsByAgent },
       edits,
       errors,

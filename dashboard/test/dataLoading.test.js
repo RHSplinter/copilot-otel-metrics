@@ -395,7 +395,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   lines.push(invoke('cancelled', 110, { 'error.type': 'Cancelled', 'gen_ai.response.finish_reasons': ['error'] }));
   lines.push(invoke('inv', 0, { 'github.copilot.nano_aiu': 10000000000, 'gen_ai.response.finish_reasons': ['stop'] }));
   lines.push(span('partial-2', 'partial', 122, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o' }));
-  lines.push(span('partial-1', 'partial', 121, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'github.copilot.nano_aiu': 500000000, 'gen_ai.response.finish_reasons': ['error'] }));
+  lines.push(span('partial-1', 'partial', 121, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.usage.input_tokens': 0, 'github.copilot.nano_aiu': 500000000, 'gen_ai.response.finish_reasons': ['error'] }));
   lines.push(span('p1', undefined, 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.conversation.id': 'conv-plain' }, 1000, 't2'));
 
   const ui = dashboard({ charts: realCharts() });
@@ -439,6 +439,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.equal(ui.get('fusionPattern').innerHTML, '', 'pattern only shown when exported');
   assert.match(ui.get('fusionModelShare').innerHTML, /<svg[\s\S]*claude-opus-5\.5/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
+  assert.match(ui.get('fusionModelUsage').innerHTML, /title="gpt-4o"[\s\S]*?<span class="sub-val">0 in<\/span><span class="sub-val">– out<\/span>/, 'recorded zero differs from missing token usage');
   assert.match(html, /Tokens and AI credits per model/);
   assert.match(html, /Copilot's billing units for model use/);
   assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /separate from tokens|Fusion decisions|Cost is estimated at|Bars show start time|Expand a chat turn/);

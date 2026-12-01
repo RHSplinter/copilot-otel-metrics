@@ -121,7 +121,7 @@ session-state or chat-session files.
 
 | Evidence | Harness | Result |
 |---|---|---|
-| `chat auto` span: `gen_ai.request.model=auto`, zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion panel |
+| `chat auto` span: `gen_ai.request.model=auto`, explicitly recorded zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion panel |
 | `gen_ai.request.model` / `gen_ai.response.model` = `hydrafusion` / `hydrafusion-max` (retired) | any | `[Fusion]` plus `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]`, historical exports only |
 | Other `auto` requests (e.g. non-zero duration) | any | not tagged |
 | Model handoffs within an invocation, several models in a session, `model_resolution` timing, prompt text, metrics | any | not evidence; never tag |
@@ -134,11 +134,12 @@ single model look like plain Auto in OTel and are not tagged. Detection checks `
 
 **Relationships.** Model calls (`chat` spans, or inference events where a service emits them) are grouped under their
 nearest `invoke_agent` ancestor using trace ID + span ID, regardless of file order (parents are usually written after
-their children). Re-exported spans with the same trace/span ID are counted once. A `chat` span nested under another
-span (for example a `github.copilot.request.type=compaction` request whose parent is a `chat` span) is a separate
-provider call with its own usage: it is listed in its invocation with its request type and direct parent, so an
-invocation can show more calls than its direct `chat` children. Calls whose parent chain cannot be
-resolved are listed as *Unlinked*. `github.copilot.turn_id` repeats across calls (for example, dozens of calls share
+their children). An inference event can link to the invocation directly or through its matching span. It only uses
+call timing from an exact, concrete `chat` span match. Re-exported spans with the same trace/span ID are counted once.
+A `chat` span nested under another span (for example a `github.copilot.request.type=compaction` request whose parent is
+a `chat` span) is a separate provider call with its own usage: it is listed in its invocation with its request type
+and direct parent, so an invocation can show more calls than its direct `chat` children. Calls whose parent chain
+cannot be resolved are listed as *Unlinked*. `github.copilot.turn_id` repeats across calls (for example, dozens of calls share
 turn `0`), so the panel orders calls by start time within their request instead of by turn ID. Auto placeholder records are
 not counted as calls and are never matched to concrete calls. Tools are shown as invocation context because no explicit tool-to-call
 correlation is exported. The invocation's own `gen_ai.usage.*` and `github.copilot.nano_aiu` are shown as recorded.

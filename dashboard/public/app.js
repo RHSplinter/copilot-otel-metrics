@@ -306,9 +306,11 @@
     const byModel = new Map();
     for (const m of f.models) {
       const k = m.requestModel || m.responseModel || 'unknown';
-      const e = byModel.get(k) || { model: k, calls: 0, inputTokens: 0, outputTokens: 0 };
-      e.calls += m.calls; e.inputTokens += m.inputTokens || 0; e.outputTokens += m.outputTokens || 0;
-      if (m.nanoAiu !== undefined) e.nanoAiu = (e.nanoAiu ?? 0) + m.nanoAiu;
+      const e = byModel.get(k) || { model: k, calls: 0 };
+      e.calls += m.calls;
+      for (const key of ['inputTokens', 'outputTokens', 'nanoAiu']) {
+        if (m[key] !== undefined) e[key] = (e[key] ?? 0) + m[key];
+      }
       byModel.set(k, e);
     }
     const models = [...byModel.values()].sort((x, y) => y.calls - x.calls);
@@ -377,7 +379,7 @@
     for (const request of requests) {
       observe(request.g);
       request.calls = request.g.calls.slice(0, fusionView.calls[request.i] || FUSION_PAGE.calls)
-        .map((call, n) => ({ call, n })).filter(({ call }) => call.source === 'span' && Number.isFinite(call.start));
+        .map((call, n) => ({ call, n })).filter(({ call }) => call.startFromSpan);
       for (const { call } of request.calls) observe(call);
     }
     const range = Math.max(1000, last - first);

@@ -333,7 +333,32 @@ test('tags Fusion only from the CLI chat auto signature, scoped by harness', () 
   const vs = P.analyze(records, { sessionId: 'vs-1' }).fusion;
   assert.equal(vs.detected, false);
   assert.equal(vs.selectionMode, 'unknown');
+  assert.equal(vs.totals.concreteCalls, 3, 'the CLI placeholder rule does not drop calls from another harness');
   assert.ok(vs.warnings.some(w => /unknown for copilot-chat/.test(w)));
+});
+
+test('only separates Auto placeholders with a recorded zero duration and no usage', () => {
+  const missingDuration = autoSpan('missing-duration', 'inv', 1, '0');
+  delete missingDuration.endTime;
+  const cacheUsage = autoSpan('cache-usage', 'inv', 2, '0');
+  cacheUsage.attributes['gen_ai.usage.cache_read.input_tokens'] = 0;
+  const records = P.parseJsonl([missingDuration, cacheUsage, invoke('inv', 0, 'conv-auto')]
+    .map(o => JSON.stringify(o)).join('\n')).records;
+  assert.deepEqual(P.listSessions(records)[0].tags, []);
+  const f = P.analyze(records, { sessionId: 'conv-auto' }).fusion;
+  assert.equal(f.detected, false);
+  assert.equal(f.totals.autoRecords, 0);
+  assert.deepEqual(f.invocations[0].calls.map(c => c.spanId), ['missing-duration', 'cache-usage']);
+});
+
+test('the no-session bucket does not expose Fusion details even with unassigned markers', () => {
+  const records = P.parseJsonl([
+    autoSpan('unassigned-auto', undefined, 0, '0'),
+    chat('unassigned-legacy', undefined, 1, 'hydrafusion'),
+  ].map(o => JSON.stringify(o)).join('\n')).records;
+  const [unassigned] = P.listSessions(records);
+  assert.deepEqual(unassigned.tags, []);
+  assert.equal(P.analyze(records, { sessionId: unassigned.id }).fusion, null);
 });
 
 test('reconstructs Fusion invocations only from relationships present in the export', () => {
@@ -412,13 +437,43 @@ test('preserves call-free requests and counts available call credits without add
 test('Fusion analysis reports explicitly exported metadata, events over spans and legacy names', () => {
   const vs = { 'service.name': 'copilot-chat', 'session.id': 'w' };
   const records = P.parseJsonl([
-    otelSpan({ trace: 'x', id: 'p', name: 'chat hydrafusion', res: vs, attrs: { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'hydrafusion', 'github.copilot.fusion.pattern': 'example-pattern' } }),
+    otelSpan({ trace: 'x', id: 'p', name: 'chat hydrafusion', res: vs, attrs: { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'hydrafusion', 'gen_ai.response.model': 'hydrafusion-max', 'github.copilot.fusion.pattern': 'example-pattern' } }),
     Object.assign(sdkLog('gen_ai.client.inference.operation.details', { 'gen_ai.request.model': 'hydrafusion', 'gen_ai.usage.input_tokens': 5 }), { resource: { attributes: vs } }),
   ].map(o => JSON.stringify(o)).join('\n')).records;
   const f = P.analyze(records, { sessionId: 'w' }).fusion;
   assert.equal(f.status, 'legacy');
-  assert.deepEqual(f.legacyVariants, ['HydraFusion']);
+  assert.deepEqual(P.listSessions(records)[0].tags, ['Fusion', 'HydraFusion (legacy)', 'HydraFusion Max (legacy)']);
+  assert.deepEqual(f.legacyVariants, ['HydraFusion', 'HydraFusion Max']);
   assert.deepEqual(f.pattern, ['example-pattern']);
   assert.equal(f.totals.concreteCalls, 1, 'inference events replace chat spans of the same harness');
   assert.equal(f.invocations[0].calls[0].source, 'event');
+});
+
+test('correlates inference events through their exact span context without counting chat spans twice', () => {
+  const event = (traceId, spanId, at) => ({
+    ...sdkLog('gen_ai.client.inference.operation.details', {
+      'gen_ai.conversation.id': 'conv-event', 'gen_ai.request.model': 'gpt-6.1-sol', 'github.copilot.nano_aiu': 1e9,
+    }, 1791969000 + at),
+    resource: { attributes: CLI }, spanContext: { traceId, spanId },
+  });
+  const records = P.parseJsonl([
+    event('t1', 'c1', 3),
+    event('t1', 'inv', 4),
+    event('other-trace', 'c1', 5),
+    chat('c1', 'inv', 2, 'gpt-6.1-sol'),
+    autoSpan('a1', 'inv', 1, '0'),
+    invoke('inv', 0, 'conv-event'),
+  ].map(o => JSON.stringify(o)).join('\n')).records;
+  const { totals, invocations: [linked, unlinked] } = P.analyze(records, { sessionId: 'conv-event' }).fusion;
+  assert.equal(totals.concreteCalls, 3);
+  assert.equal(totals.autoRecords, 1);
+  assert.equal(linked.spanId, 'inv');
+  assert.equal(linked.calls.length, 2);
+  assert.equal(linked.callNanoAiu, 2e9);
+  assert.deepEqual(linked.calls.map(c => [c.source, c.start, c.durationMs, c.startFromSpan]), [
+    ['event', 1791969002000, 1000, true],
+    ['event', 1791969004500, undefined, false],
+  ]);
+  assert.equal(unlinked.linked, false);
+  assert.equal(unlinked.calls.length, 1);
 });
