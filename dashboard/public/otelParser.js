@@ -1115,7 +1115,8 @@
       const failed = a['error.type'] || (r.status && r.status.code === 2 && (r.status.message || 'error'));
       return {
         source, line: r.line, spanId: r.spanId, start: source === 'span' ? r.start : r.time, durationMs: source === 'span' ? r.durationMs : undefined,
-        operation: a[OP] || r.name, requestModel: a[MODEL_REQ], responseModel: a[MODEL_RES],
+        operation: a[OP] || r.name, requestType: hasValue(a['github.copilot.request.type']) ? String(a['github.copilot.request.type']) : undefined,
+        requestModel: a[MODEL_REQ], responseModel: a[MODEL_RES],
         finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
         inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]), cacheReadTokens: optNum(a['gen_ai.usage.cache_read.input_tokens']),
         nanoAiu: optNum(a['github.copilot.nano_aiu']), error: failed || undefined,
@@ -1126,8 +1127,12 @@
 
     let autoRecords = 0;
     for (const s of chatSpans) {
-      const g = groupFor(invocationOf(s));
-      if (isAutoPlaceholder(s)) { autoRecords++; g.auto.push(callRow(s, 'span')); } else g.calls.push(callRow(s, 'span'));
+      const inv = invocationOf(s);
+      const g = groupFor(inv);
+      const row = callRow(s, 'span');
+      // Calls nested under another span (e.g. a compaction request under a chat span) keep their direct parent
+      if (inv && s.parentSpanId !== inv.spanId) row.nestedUnder = s.parentSpanId;
+      if (isAutoPlaceholder(s)) { autoRecords++; g.auto.push(row); } else g.calls.push(row);
     }
     for (const e of inferenceEvents) groupFor(undefined).calls.push(callRow(e, 'event'));
     for (const s of spans) {

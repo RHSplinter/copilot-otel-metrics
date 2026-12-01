@@ -134,7 +134,10 @@ single model look like plain Auto in OTel and are not tagged. Detection checks `
 
 **Relationships.** Model calls (`chat` spans, or inference events where a service emits them) are grouped under their
 nearest `invoke_agent` ancestor using trace ID + span ID, regardless of file order (parents are usually written after
-their children). Re-exported spans with the same trace/span ID are counted once. Calls whose parent chain cannot be
+their children). Re-exported spans with the same trace/span ID are counted once. A `chat` span nested under another
+span (for example a `github.copilot.request.type=compaction` request whose parent is a `chat` span) is a separate
+provider call with its own usage: it is listed in its invocation with its request type and direct parent, so an
+invocation can show more calls than its direct `chat` children. Calls whose parent chain cannot be
 resolved are listed as *not linked*. `github.copilot.turn_id` repeats across calls (for example, dozens of calls share
 turn `0`), so turn attribution is shown only when every call in an invocation has a distinct turn ID; otherwise it is
 *Unavailable*. `github.copilot.interaction_id` is shown where present. Auto placeholder records are listed separately

@@ -376,6 +376,18 @@ test('reconstructs Fusion invocations only from relationships present in the exp
   assert.equal(a.summary.llmCalls, 10, 'global LLM-call KPI keeps counting every chat span record, including Auto placeholders');
 });
 
+test('keeps nested calls in their invocation with their recorded request type and direct parent', () => {
+  const records = P.parseJsonl([
+    autoSpan('a1', 'inv', 1, '0'),
+    chat('c1', 'inv', 2, 'claude-opus-5.5'),
+    chat('k1', 'c1', 3, 'claude-opus-5.5', { 'gen_ai.response.model': undefined, 'github.copilot.request.type': 'compaction' }),
+    invoke('inv', 0, 'conv-nested'),
+  ].map(o => JSON.stringify(o)).join('\n')).records;
+  const [g] = P.analyze(records, { sessionId: 'conv-nested' }).fusion.invocations;
+  assert.equal(g.spanId, 'inv');
+  assert.deepEqual(g.calls.map(c => [c.spanId, c.requestType, c.nestedUnder]), [['c1', undefined, undefined], ['k1', 'compaction', 'c1']]);
+});
+
 test('Fusion analysis reports explicitly exported metadata, events over spans and legacy names', () => {
   const vs = { 'service.name': 'copilot-chat', 'session.id': 'w' };
   const records = P.parseJsonl([

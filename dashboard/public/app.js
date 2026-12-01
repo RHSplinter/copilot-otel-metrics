@@ -266,7 +266,7 @@
 
   const opt = (v, f) => (v === undefined || v === null ? 'Unavailable' : f ? f(v) : fmt(v));
   const modelPair = (req, res) => (req && res && req !== res ? `${req} → ${res}` : req || res || 'unknown');
-  const source = r => `${r.source === 'event' ? 'event' : 'span'}${r.line ? ' · line ' + r.line : ''}${r.spanId ? ' · ' + r.spanId : ''}`;
+  const source = r => `${r.source === 'event' ? 'event' : 'span'}${r.line ? ' · line ' + r.line : ''}${r.spanId ? ' · ' + r.spanId : ''}${r.nestedUnder ? ' · nested under ' + r.nestedUnder : ''}`;
 
   function tableHtml(cols, rows, cls) {
     const head = '<tr>' + cols.map(c => `<th class="${c.num ? 'num' : ''}">${esc(c.label)}</th>`).join('') + '</tr>';
@@ -369,6 +369,7 @@
       { label: 'Start', value: c => (c.start ? new Date(c.start).toLocaleTimeString() : 'Unavailable') },
       { label: 'Duration', num: true, value: c => opt(c.durationMs, ms) },
       { label: 'Operation', value: c => c.operation },
+      { label: 'Request type', value: c => c.requestType || 'Unavailable' },
       { label: 'Requested', value: c => c.requestModel || 'Unavailable' },
       { label: 'Responded', value: c => c.responseModel || 'Unavailable' },
       { label: 'Finish reason', value: c => c.finishReasons.join(', ') || 'Unavailable' },
