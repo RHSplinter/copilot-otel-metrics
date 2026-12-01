@@ -254,16 +254,33 @@
   // Copilot Fusion
   // ---------------------------------------------------------------------------
 
-  const FUSION_PAGE = { invocations: 20, calls: 50 };
+  const FUSION_PAGE = { invocations: 20, calls: 50, modelRuns: 12 };
   const fusionView = { data: null, invocations: FUSION_PAGE.invocations, calls: {}, colors: new Map() };
 
   const dash = (v, f) => (v === undefined || v === null ? '–' : f ? f(v) : fmt(v));
-  const credits = v => fmt(v / 1e9); // github.copilot.nano_aiu → Copilot AI credits
-  const clock = t => (t ? new Date(t).toLocaleTimeString() : '–');
+  const asCredits = v => v === undefined ? undefined : v / 1e9;
+  const credits = v => fmt(asCredits(v));
+  const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+  const estimatedCost = v => {
+    const amount = asCredits(v) * 0.01;
+    return amount > 0 && amount < 0.01 ? '<$0.01' : usd.format(amount);
+  };
+  const clock = t => t === undefined ? '–' : new Date(t).toLocaleTimeString();
+  const requestTime = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const callModel = c => c.requestModel || c.responseModel || 'unknown';
   const colorOf = m => fusionView.colors.get(m) || 'var(--muted)';
   const swatch = m => `<i class="swatch" style="background:${colorOf(m)}"></i>`;
-  const runsHtml = runs => runs.map(r => `${swatch(r.model)}${esc(r.model)} <span class="muted">×${fmt(r.count)}</span>`).join(' <span class="muted">→</span> ');
+
+  const FINISH_LABELS = new Map([
+    ['stop', 'Stopped'], ['tool_calls', 'Requested tools'], ['length', 'Token limit reached'], ['content_filter', 'Content filtered'],
+  ]);
+  const isCancellation = v => /^(?:canceled|cancelled)(?:error)?$/i.test(v || '');
+  function executionResult({ finishReasons, error, statusCode }) {
+    if (isCancellation(error) || finishReasons.some(isCancellation)) return 'Cancelled';
+    if (error || finishReasons.includes('error')) return 'Failed';
+    if (finishReasons.length) return [...new Set(finishReasons.map(r => FINISH_LABELS.get(r) || r))].join(', ');
+    return statusCode === 1 ? 'Completed' : 'Not recorded';
+  }
 
   function tableHtml(cols, rows, cls) {
     const head = '<tr>' + cols.map(c => `<th class="${c.num ? 'num' : ''}">${esc(c.label)}</th>`).join('') + '</tr>';
@@ -275,7 +292,7 @@
     fusionView.data = null;
     fusionView.open = null;
     $('fusionPanel').hidden = true;
-    for (const id of ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionSequence', 'fusionInvocations']) $(id).innerHTML = '';
+    for (const id of ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionInvocations']) $(id).innerHTML = '';
   }
 
   function renderFusion(a) {
@@ -289,8 +306,9 @@
     const byModel = new Map();
     for (const m of f.models) {
       const k = m.requestModel || m.responseModel || 'unknown';
-      const e = byModel.get(k) || { model: k, calls: 0, inputTokens: 0, outputTokens: 0, nanoAiu: 0 };
-      e.calls += m.calls; e.inputTokens += m.inputTokens || 0; e.outputTokens += m.outputTokens || 0; e.nanoAiu += m.nanoAiu || 0;
+      const e = byModel.get(k) || { model: k, calls: 0, inputTokens: 0, outputTokens: 0 };
+      e.calls += m.calls; e.inputTokens += m.inputTokens || 0; e.outputTokens += m.outputTokens || 0;
+      if (m.nanoAiu !== undefined) e.nanoAiu = (e.nanoAiu ?? 0) + m.nanoAiu;
       byModel.set(k, e);
     }
     const models = [...byModel.values()].sort((x, y) => y.calls - x.calls);
@@ -301,44 +319,45 @@
     $('fusionPattern').innerHTML = f.pattern ? `<div class="muted">Pattern: ${esc(f.pattern.join(', '))}${f.roles ? ' · Roles: ' + esc(f.roles.join(', ')) : ''}</div>` : '';
 
     donut($('fusionModelShare'), models.map(m => ({ label: m.model, value: m.calls, color: colorOf(m.model) })), { empty: 'No model calls recorded' });
-    hbar($('fusionModelUsage'), models.map(m => ({ label: m.model, values: [m.inputTokens, m.outputTokens, m.nanoAiu / 1e9],
-      text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', credits(m.nanoAiu) + ' credits'].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
+    hbar($('fusionModelUsage'), models.map(m => ({ label: m.model, values: [m.inputTokens, m.outputTokens, asCredits(m.nanoAiu)],
+      text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', m.nanoAiu === undefined ? 'Credits not recorded' : credits(m.nanoAiu) + ' credits'].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
       [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c2)' }, { label: 'AI credits', color: 'var(--c4)' }],
       { independent: true, empty: 'No token usage recorded' });
-    renderFusionSequence();
     renderFusionInvocations();
   }
 
-  /** One row per request: each model call placed at its start offset and sized by its duration, coloured by model. */
-  function renderFusionSequence() {
-    const f = fusionView.data;
-    const rows = f.invocations.filter(g => g.calls.length).slice(0, fusionView.invocations);
-    if (!rows.length) { $('fusionSequence').innerHTML = window.Charts.none('No model calls recorded'); return; }
-    const legend = '<div class="legend">' + [...fusionView.colors.keys()].map(m => `<span><i style="background:${colorOf(m)}"></i>${esc(m)}</span>`).join('') + '</div>';
-    const html = rows.map(g => {
-      const starts = g.calls.map(c => c.start).filter(Number.isFinite);
-      const t0 = Number.isFinite(g.start) ? g.start : Math.min(...starts);
-      const end = Math.max(t0 + (g.durationMs || 0), ...g.calls.map(c => (c.start || t0) + (c.durationMs || 0)));
-      const span = Math.max(1, end - t0);
-      const segs = g.calls.map(c => {
-        const left = Number.isFinite(c.start) ? (100 * (c.start - t0)) / span : 0;
-        const width = Math.max(0.4, (100 * (c.durationMs || 0)) / span);
-        const tip = [callModel(c), clock(c.start), dash(c.durationMs, ms), c.requestType, c.inputTokens !== undefined ? `${fmt(c.inputTokens)} in / ${fmt(c.outputTokens)} out` : '', c.nanoAiu !== undefined ? credits(c.nanoAiu) + ' AI credits' : ''].filter(Boolean).join(' · ');
-        return `<div class="fseg${c.requestType && c.requestType !== 'user' ? ' secondary' : ''}${c.error ? ' failed' : ''}" title="${esc(tip)}" style="left:${Math.min(left, 99.6)}%;width:${width}%;background:${colorOf(callModel(c))}"></div>`;
-      }).join('');
-      const label = g.linked ? `${dateTime(t0)}` : 'Unlinked calls';
-      return `<div class="lbl" title="${esc(label)}">${esc(label)}</div><div class="fseq">${segs}</div><div class="val">${esc(ms(span))}</div>`;
+  function modelSequence(g) {
+    let end = 0;
+    const steps = g.modelRuns.slice(0, FUSION_PAGE.modelRuns).map(r => {
+      const first = end + 1;
+      end += r.count;
+      const range = r.count === 1 ? `Call ${fmt(first)}` : `Calls ${fmt(first)}–${fmt(end)}`;
+      return `<span class="fseq-step"><span class="muted">${range}</span> ${swatch(r.model)}${esc(r.model)}</span>`;
     }).join('');
-    $('fusionSequence').innerHTML = legend + `<div class="fseq-grid">${html}</div>`;
+    const more = g.calls.length - end;
+    return steps ? `<span class="fseq">${steps}${more ? `<span class="muted">+${fmt(more)} later calls</span>` : ''}</span>` : '';
+  }
+
+  function requestCost(g) {
+    const value = g.nanoAiu ?? g.callNanoAiu;
+    if (value === undefined) return 'Not recorded';
+    const coverage = g.nanoAiu !== undefined ? '' : g.callsWithCredits < g.calls.length
+      ? ` (partial: ${fmt(g.callsWithCredits)} of ${fmt(g.calls.length)} calls)` : ' (from model calls)';
+    return `${estimatedCost(value)} · ${credits(value)} AI credits${coverage}`;
   }
 
   function invocationHtml(g, i) {
     const limit = fusionView.calls[i] || FUSION_PAGE.calls;
-    const title = g.linked ? `${g.start ? dateTime(g.start) : 'Request'} · ${fmt(g.calls.length)} model call${g.calls.length === 1 ? '' : 's'}` : `Unlinked · ${fmt(g.calls.length)} model calls`;
+    const title = g.linked ? `Request ${fmt(i + 1)}` : 'Unlinked calls';
+    const toolCalls = g.tools.reduce((sum, tool) => sum + tool.calls, 0);
+    const metadata = [
+      g.linked && (g.start === undefined ? 'Time not recorded' : requestTime(g.start)),
+      `${fmt(g.calls.length)} model call${g.calls.length === 1 ? '' : 's'}`,
+      toolCalls && `${fmt(toolCalls)} tool call${toolCalls === 1 ? '' : 's'}`,
+    ].filter(Boolean).join(' · ');
     const facts = [
       ['Duration', dash(g.durationMs, ms)],
       ['Tokens in / out', `${dash(g.inputTokens)} / ${dash(g.outputTokens)}`],
-      ['AI credits', dash(g.nanoAiu, credits)],
       ['Tools used', g.tools.map(x => `${x.name} ×${x.calls}`).join(', ') || '–'],
     ].filter(([, v]) => v !== '–' && v !== '– / –');
     const calls = g.calls.slice(0, limit);
@@ -349,29 +368,33 @@
       { label: 'Model', html: c => swatch(callModel(c)) + esc(callModel(c)) },
       { label: 'Served as', value: c => (c.responseModel && c.responseModel !== c.requestModel ? c.responseModel : '') },
       { label: 'Type', value: c => c.requestType || '' },
-      { label: 'Finish', value: c => c.finishReasons.join(', ') },
+      { label: 'Result', value: executionResult },
       { label: 'Input', num: true, value: c => dash(c.inputTokens) },
       { label: 'Output', num: true, value: c => dash(c.outputTokens) },
       { label: 'Cached', num: true, value: c => dash(c.cacheReadTokens) },
       { label: 'AI credits', num: true, value: c => dash(c.nanoAiu, credits) },
+      { label: 'Estimated cost (USD)', num: true, value: c => dash(c.nanoAiu, estimatedCost) },
       { label: 'Error', value: c => c.error || '' },
     ], calls, 'fusion-calls') : window.Charts.none('No model calls');
     const more = g.calls.length > limit
       ? `<button type="button" class="more" data-more="calls:${i}">Show more calls (${fmt(g.calls.length - limit)} remaining)</button>` : '';
     return `<details class="fusion-invocation" data-inv="${i}"${fusionView.open && fusionView.open.has(i) ? ' open' : ''}>` +
-      `<summary>${esc(title)} · ${runsHtml(g.modelRuns)}</summary>` +
+      `<summary><strong>${esc(title)}</strong> <span class="muted">· ${esc(metadata)}</span>` +
+      `<span class="fusion-request-summary">${g.linked ? `<span><b>Result:</b> ${esc(executionResult(g))}</span>` : ''}` +
+      `<span><b>${g.linked ? 'Estimated cost' : 'Estimated call cost'}:</b> ${esc(requestCost(g))}</span></span>` +
+      modelSequence(g) + '</summary>' +
       (facts.length ? '<div class="fusion-facts">' + facts.map(([k, v]) => `<span><span class="muted">${esc(k)}</span> ${esc(v)}</span>`).join('') + '</div>' : '') +
-      callTable + more + '</details>';
+      `<div class="table-wrap">${callTable}</div>` + more + '</details>';
   }
 
   function renderFusionInvocations() {
     const f = fusionView.data;
     if (!f) return;
-    const all = f.invocations.filter(g => g.calls.length);
+    const all = f.invocations;
     const shown = all.slice(0, fusionView.invocations);
     const more = all.length > shown.length
       ? `<button type="button" class="more" data-more="invocations">Show more requests (${fmt(all.length - shown.length)} remaining)</button>` : '';
-    $('fusionInvocations').innerHTML = (shown.map(invocationHtml).join('') || window.Charts.none('No model calls recorded')) + more;
+    $('fusionInvocations').innerHTML = (shown.map(invocationHtml).join('') || window.Charts.none('No requests recorded')) + more;
   }
 
   // "Show more" buttons re-render the list, keeping expanded requests open.
@@ -381,7 +404,7 @@
     if (!more || !fusionView.data) return;
     const container = $('fusionInvocations');
     fusionView.open = new Set(container.querySelectorAll ? [...container.querySelectorAll('details[open]')].map(d => Number(d.getAttribute('data-inv'))) : []);
-    if (more === 'invocations') { fusionView.invocations += FUSION_PAGE.invocations; renderFusionSequence(); }
+    if (more === 'invocations') fusionView.invocations += FUSION_PAGE.invocations;
     else {
       const i = Number(more.split(':')[1]);
       fusionView.open.add(i);

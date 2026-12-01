@@ -1013,6 +1013,7 @@
   };
   const optNum = v => (hasValue(v) && isFinite(Number(v)) ? Number(v) : undefined);
   const addOpt = (a, b) => (b === undefined ? a : (a || 0) + b);
+  const spanError = r => r.attributes['error.type'] || (r.status?.code === 2 ? r.status.message || 'error' : undefined);
 
   /**
    * Fusion evidence and observed model orchestration for one session's records. Only relationships present in the export
@@ -1060,6 +1061,7 @@
     const keyOf = (traceId, spanId) => (traceId || '') + '/' + spanId;
     const spanByKey = new Map();
     for (const s of spans) if (s.spanId && !spanByKey.has(keyOf(s.traceId, s.spanId))) spanByKey.set(keyOf(s.traceId, s.spanId), s);
+    const isFirstSpan = s => !s.spanId || spanByKey.get(keyOf(s.traceId, s.spanId)) === s;
     const isInvoke = s => s.attributes[OP] === 'invoke_agent' || /^invoke_agent\b/.test(s.name || '');
     let missingParents = 0;
     const missingSeen = new Set();
@@ -1094,8 +1096,7 @@
 
     const groups = new Map();
     const groupFor = inv => {
-      const k = inv ? keyOf(inv.traceId, inv.spanId) : '';
-      let g = groups.get(k);
+      let g = groups.get(inv);
       if (!g) {
         const a = inv ? inv.attributes : {};
         g = {
@@ -1103,23 +1104,24 @@
           start: inv && inv.start, durationMs: inv && inv.durationMs,
           inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]), nanoAiu: optNum(a['github.copilot.nano_aiu']),
           turnCount: optNum(a['github.copilot.turn_count']), finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
+          error: inv && spanError(inv), statusCode: inv?.status?.code,
           interactionIds: new Set(), calls: [], auto: [], tools: {},
         };
-        groups.set(k, g);
+        groups.set(inv, g);
       }
       return g;
     };
+    for (const s of spans) if (isFirstSpan(s) && isInvoke(s)) groupFor(s);
 
     const callRow = (r, source) => {
       const a = r.attributes;
-      const failed = a['error.type'] || (r.status && r.status.code === 2 && (r.status.message || 'error'));
       return {
         source, line: r.line, spanId: r.spanId, start: source === 'span' ? r.start : r.time, durationMs: source === 'span' ? r.durationMs : undefined,
         operation: a[OP] || r.name, requestType: hasValue(a['github.copilot.request.type']) ? String(a['github.copilot.request.type']) : undefined,
         requestModel: a[MODEL_REQ], responseModel: a[MODEL_RES],
         finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
         inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]), cacheReadTokens: optNum(a['gen_ai.usage.cache_read.input_tokens']),
-        nanoAiu: optNum(a['github.copilot.nano_aiu']), error: failed || undefined,
+        nanoAiu: optNum(a['github.copilot.nano_aiu']), error: spanError(r), statusCode: r.status?.code,
         turnId: hasValue(a['github.copilot.turn_id']) ? String(a['github.copilot.turn_id']) : undefined,
         interactionId: a['github.copilot.interaction_id'],
       };
@@ -1138,11 +1140,10 @@
     for (const s of spans) {
       const iid = s.attributes['github.copilot.interaction_id'];
       const isTool = s.attributes[OP] === 'execute_tool';
-      if (!iid && !isTool) continue;
+      if ((!iid && !isTool) || !isFirstSpan(s)) continue;
       const inv = isInvoke(s) ? s : invocationOf(s);
       if (!inv) continue;
-      const g = groups.get(keyOf(inv.traceId, inv.spanId));
-      if (!g) continue;
+      const g = groups.get(inv);
       if (iid) g.interactionIds.add(iid);
       if (isTool) inc(g.tools, toolDisplayName(s.attributes[TOOL] || s.name, resolveName));
     }
@@ -1157,6 +1158,7 @@
       g.calls.sort(byStart);
       g.auto.sort(byStart);
       const runs = [];
+      let callNanoAiu, callsWithCredits = 0;
       for (const c of g.calls) {
         const m = modelOf(c);
         if (runs.length && runs[runs.length - 1].model === m) runs[runs.length - 1].count++;
@@ -1168,6 +1170,8 @@
         me.inputTokens = addOpt(me.inputTokens, c.inputTokens); totals.inputTokens = addOpt(totals.inputTokens, c.inputTokens);
         me.outputTokens = addOpt(me.outputTokens, c.outputTokens); totals.outputTokens = addOpt(totals.outputTokens, c.outputTokens);
         me.nanoAiu = addOpt(me.nanoAiu, c.nanoAiu); totals.nanoAiu = addOpt(totals.nanoAiu, c.nanoAiu);
+        callNanoAiu = addOpt(callNanoAiu, c.nanoAiu);
+        if (c.nanoAiu !== undefined) callsWithCredits++;
         me.durationMs = addOpt(me.durationMs, c.durationMs); totals.durationMs = addOpt(totals.durationMs, c.durationMs);
         if (c.error) { me.errors++; totals.errors++; }
         if (c.inputTokens === undefined && c.outputTokens === undefined) { me.missingUsage++; totals.callsMissingUsage++; }
@@ -1182,11 +1186,11 @@
         modelRuns: runs,
         handoff: runs.length > 1,
         models: [...new Set(g.calls.map(modelOf))],
+        callNanoAiu, callsWithCredits,
         turnAttribution,
         tools: Object.entries(g.tools).map(([name, calls]) => ({ name, calls })).sort((x, y) => y.calls - x.calls),
       });
-    }).filter(g => g.calls.length || g.auto.length)
-      .sort((x, y) => (x.linked === y.linked ? 0 : x.linked ? -1 : 1) || (x.start ?? Infinity) - (y.start ?? Infinity));
+    }).sort((x, y) => (x.linked === y.linked ? 0 : x.linked ? -1 : 1) || (x.start ?? Infinity) - (y.start ?? Infinity));
 
     const linked = invocations.filter(g => g.linked && g.calls.length);
     let switchesBetweenInvocations = 0;

@@ -388,6 +388,27 @@ test('keeps nested calls in their invocation with their recorded request type an
   assert.deepEqual(g.calls.map(c => [c.spanId, c.requestType, c.nestedUnder]), [['c1', undefined, undefined], ['k1', 'compaction', 'c1']]);
 });
 
+test('preserves call-free requests and counts available call credits without adding the request total', () => {
+  const nanoAiu = 'github.copilot.nano_aiu';
+  const priced = chat('priced', 'work', 2, 'gpt-6.1-sol', { [nanoAiu]: 1500000000 });
+  const records = P.parseJsonl([
+    Object.assign(invoke('empty', 60, 'conv-cost', 't1', { 'error.type': 'cancelled' }), { status: { code: 2 } }),
+    chat('missing', 'work', 3, 'claude-opus-5.5'),
+    priced,
+    priced,
+    autoSpan('a1', 'work', 1, '0'),
+    invoke('work', 0, 'conv-cost', 't1', { [nanoAiu]: 0, 'gen_ai.response.finish_reasons': ['stop'] }),
+  ].map(o => JSON.stringify(o)).join('\n')).records;
+  const [work, empty] = P.analyze(records, { sessionId: 'conv-cost' }).fusion.invocations;
+  assert.deepEqual(work.calls.map(c => c.spanId), ['priced', 'missing']);
+  assert.deepEqual([work.nanoAiu, work.callNanoAiu, work.callsWithCredits], [0, 1500000000, 1]);
+  assert.deepEqual(work.finishReasons, ['stop']);
+  assert.equal(empty.error, 'cancelled');
+  assert.equal(empty.statusCode, 2);
+  assert.equal(empty.calls.length, 0);
+  assert.equal(empty.callNanoAiu, undefined);
+});
+
 test('Fusion analysis reports explicitly exported metadata, events over spans and legacy names', () => {
   const vs = { 'service.name': 'copilot-chat', 'session.id': 'w' };
   const records = P.parseJsonl([

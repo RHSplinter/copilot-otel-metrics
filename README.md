@@ -89,15 +89,15 @@ for *All sessions* and for untagged sessions, and is cleared when the selection 
   model diversity, Auto timing (`model_resolution`), prompt text and sessionless metrics never tag a session. Other
   harnesses such as VS Code (`copilot-chat`) do not emit this marker, so their sessions stay untagged. Retired
   `hydrafusion` / `hydrafusion-max` names are recognized only for historical exports and labelled `(legacy)`.
-- **Charts.** A donut of model calls per model; input tokens, output tokens and AI credits (Copilot's billing units
-  for model use; separate from tokens, not dollars) per model; and a *model sequence per request* strip that places each model call by start time and duration,
-  coloured by model (background calls such as compaction are striped, failed calls outlined).
-- **Requests.** Expandable list per agent request showing the model order (e.g. `gpt-6.1-sol ×1 → claude-opus-5.5
-  ×18`), duration, tokens, AI credits and tools used, with a per-call table (time, duration, model and the model it was
-  served as, request type, finish reason, tokens, cached tokens, AI credits, error). Missing values are shown as `–`.
-  Auto placeholder records are not counted as calls; prompts and tool arguments are not shown.
-- **Limitations.** OTel does not contain the Fusion pattern, participant roles, verdict/winner or routing scores, so
-  the panel does not show them (a pattern is shown only if a future export includes it). Tools are shown per request,
+- **Charts.** Model call share, plus input tokens, output tokens and AI credits (Copilot's billing units) per model.
+- **Requests.** Numbered in start order, with labelled model call ranges, the reported execution result (such as
+  stopped, requested tools, failed, or cancelled), AI credits and estimated USD cost. Expand to see duration, tools,
+  and each model call's type, result, tokens and cost. Cost uses $0.01 USD per AI credit, not the amount billed.
+  When only call-level credits are available, the cost is based on those calls and marked partial if any are missing.
+  Auto placeholders are excluded; prompts and tool arguments are not shown.
+- **Limitations.** OTel does not record whether Fusion accepted, rejected, or escalated an answer; a model change
+  is not a verdict. The export also lacks the pattern, participant roles, winner and routing scores (the panel shows a
+  pattern only if exported). Tools are shown per request,
   not as actions of a particular model. Tools such as
   [rajbos/ai-engineering-fluency](https://github.com/rajbos/ai-engineering-fluency) get patterns (`single`,
   `cascade`, `critique`), phases and the winning model from the CLI's local `session-state/<id>/events.jsonl`

@@ -388,8 +388,13 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   const span = (id, parent, sec, attrs, ms = 1000, trace = 't1') => JSON.stringify({ type: 'span', traceId: trace, spanId: id, parentSpanId: parent,
     name: `chat ${attrs['gen_ai.request.model']}`, startTime: [1791969000 + sec, 0], endTime: [1791969000 + sec + ms / 1000, 0], attributes: attrs, resource: res });
   const lines = [span('auto1', 'inv', 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto', 'github.copilot.turn_id': '0' }, 0)];
-  for (let i = 0; i < 60; i++) lines.push(span('c' + i, 'inv', 1 + i, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': i < 30 ? '<img src=x onerror=alert(1)>' : 'claude-opus-5.5', 'gen_ai.usage.input_tokens': 10, 'github.copilot.nano_aiu': 2000000000, 'github.copilot.turn_id': '0' }));
-  lines.push(JSON.stringify({ type: 'span', traceId: 't1', spanId: 'inv', name: 'invoke_agent', startTime: [1791969000, 0], endTime: [1791969100, 0], attributes: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv-fusion' }, resource: res }));
+  for (let i = 59; i >= 0; i--) lines.push(span('c' + i, 'inv', 1 + i, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': i < 30 ? '<img src=x onerror=alert(1)>' : 'claude-opus-5.5', 'gen_ai.usage.input_tokens': 10, 'github.copilot.nano_aiu': 2000000000, 'github.copilot.turn_id': '0', 'gen_ai.response.finish_reasons': ['tool_calls'] }, i === 0 ? 40000 : 1000));
+  const invoke = (id, sec, attrs) => span(id, undefined, sec, { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv-fusion', ...attrs }, 100000);
+  lines.push(invoke('partial', 120, {}));
+  lines.push(invoke('cancelled', 110, { 'error.type': 'Cancelled', 'gen_ai.response.finish_reasons': ['error'] }));
+  lines.push(invoke('inv', 0, { 'github.copilot.nano_aiu': 10000000000, 'gen_ai.response.finish_reasons': ['stop'] }));
+  lines.push(span('partial-2', 'partial', 122, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o' }));
+  lines.push(span('partial-1', 'partial', 121, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'github.copilot.nano_aiu': 500000000, 'gen_ai.response.finish_reasons': ['error'] }));
   lines.push(span('p1', undefined, 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.conversation.id': 'conv-plain' }, 1000, 't2'));
 
   const ui = dashboard({ charts: realCharts() });
@@ -404,18 +409,24 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.equal(panel.hidden, false);
   const inv = ui.get('fusionInvocations');
   const text = s => s.replace(/<[^>]+>/g, '');
-  assert.match(text(inv.innerHTML), /&lt;img src=x onerror=alert\(1\)&gt; ×30 → claude-opus-5\.5 ×30/);
-  const all = ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionSequence', 'fusionInvocations'].map(id => ui.get(id).innerHTML).join('');
+  const summaries = [...inv.innerHTML.matchAll(/<summary>(.*?)<\/summary>/g)].map(([, summary]) => text(summary));
+  assert.deepEqual(summaries.map(summary => summary.match(/^Request \d+/)?.[0]), ['Request 1', 'Request 2', 'Request 3']);
+  assert.match(summaries[0], /60 model calls.*Result: Stopped.*Estimated cost: \$0\.10 · 10 AI credits.*Calls 1–30 &lt;img.*Calls 31–60 claude-opus-5\.5/);
+  assert.match(summaries[1], /0 model calls.*Result: Cancelled.*Estimated cost: Not recorded/);
+  assert.match(summaries[2], /2 model calls.*Result: Not recorded.*Estimated cost: &lt;\$0\.01 · 0\.5 AI credits \(partial: 1 of 2 calls\)/, 'call failure is not promoted to a request result');
+  const all = ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionInvocations'].map(id => ui.get(id).innerHTML).join('');
   assert.doesNotMatch(all, /<img/, 'metadata is escaped');
   assert.doesNotMatch(text(all), /signature|evidence|line \d|span id|turn|Not exported|Unavailable/i, 'no internal provenance details');
   assert.equal(ui.get('fusionPattern').innerHTML, '', 'pattern only shown when exported');
   assert.match(ui.get('fusionModelShare').innerHTML, /<svg[\s\S]*claude-opus-5\.5/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
   assert.match(html, /Tokens and AI credits per model/);
-  assert.match(html, /Copilot's billing units for model use[\s\S]*separate from tokens[\s\S]*not shown in dollars/);
+  assert.match(html, /Copilot's billing units for model use[\s\S]*separate from tokens/);
+  assert.match(html, /Fusion decisions \(accepted, rejected, or escalated\) aren&rsquo;t recorded/);
+  assert.match(html, /Cost is estimated at \$0\.01 USD per AI credit, not the amount billed/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /60 credits/);
   assert.doesNotMatch(text(all + ui.get('fusionModelUsage').innerHTML), /\bAIU\b/);
-  assert.equal((ui.get('fusionSequence').innerHTML.match(/class="fseg/g) || []).length, 60, 'one block per model call, Auto records excluded');
+  assert.match(inv.innerHTML, /<th class="num">Estimated cost \(USD\)<\/th>[\s\S]*Requested tools[\s\S]*<td class="num">\$0\.02<\/td>/);
   assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 51, '50 call rows plus header');
   inv.click({ target: { getAttribute: () => 'calls:0' } });
   assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 61);
@@ -425,7 +436,6 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   sel.change();
   assert.equal(panel.hidden, true, 'hidden for sessions without the signature');
   assert.equal(inv.innerHTML, '', 'stale contents are cleared');
-  assert.equal(ui.get('fusionSequence').innerHTML, '');
   assert.equal(ui.get('fusionModelShare').innerHTML, '');
 
   sel.value = 'conv-fusion';

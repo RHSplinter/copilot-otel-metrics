@@ -143,14 +143,20 @@ turn `0`), so the panel orders calls by start time within their request instead 
 not counted as calls and are never matched to concrete calls. Tools are shown as invocation context because no explicit tool-to-call
 correlation is exported. The invocation's own `gen_ai.usage.*` and `github.copilot.nano_aiu` are shown as recorded.
 The panel shows this field as **AI credits** (`github.copilot.nano_aiu` ÷ 10⁹): Copilot's billing units for model use,
-separate from tokens and not converted to dollars.
+separate from tokens. **Estimated cost** converts at [GitHub's published rate](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing)
+of $0.01 USD per AI credit. The field-to-credit conversion is not an invoice reconciliation. Request estimates use
+invocation-level credits when present, otherwise the sum of available concrete-call credits. Missing call credits make
+the sum partial; absent credit data is not zero. Invocation and call estimates are never added together.
 
-**Panel.** Model-call donut, tokens and AI credits per model, a per-request model sequence strip (calls positioned by start
-time and duration, coloured by model, background requests such as compaction striped), and an expandable request list
-with a per-call table. Internal provenance (source lines, span and turn IDs) is kept in the analysis but not shown.
+**Panel.** Model-call share, tokens and credits per model, and a numbered list of agent requests in start order.
+The list includes invocations that did not make a model call, such as cancellations. Consecutive calls to the same
+model appear as labelled ranges in start order, not stacked by duration. Each request shows its own recorded result
+from the invocation's finish reasons or status, not from its child calls. The expanded table shows per-call results,
+including request types such as compaction. Internal provenance (source lines, span and turn IDs) is not shown.
 
 **Not exported today:** Fusion pattern name, participant role/stage (judge, critic, repair, …), verdict or winner,
-final source model and routing scores. The panel omits these. If a future export adds an explicit pattern/role
+final source model and routing scores. In particular, a stop or model switch is not an acceptance, rejection, or
+escalation decision. If a future export adds an explicit pattern/role
 attribute (key containing `fusion`), the pattern is shown. For comparison,
 [rajbos/ai-engineering-fluency](https://github.com/rajbos/ai-engineering-fluency) (`src/hydrafusion.ts`) reads them from
 the CLI's local `session-state/<id>/events.jsonl`: `session.fusion_resolved` (pattern `single` / `cascade` /
