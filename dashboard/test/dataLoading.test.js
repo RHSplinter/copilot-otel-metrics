@@ -421,20 +421,21 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.match(overview.innerHTML, /Local time/);
   const firstLanes = [...rows[0][2].matchAll(/<span class="fusion-time-lane">(.*?)<\/span>/g)].map(([, lane]) => lane);
   assert.equal(firstLanes.length, 3, 'an overlap uses a second model-call lane');
-  assert.match(firstLanes[0], /Chat turn 1[^"]*100\.00 s" style="left:0%;width:45\.45/);
+  assert.match(firstLanes[0], /Chat turn 1[^"]*1m 40s" style="left:0%;width:45\.45/);
   assert.match(firstLanes[1], /Call 1: &lt;img[^"]*40\.00 s" style="left:0\.45[^;]*%;width:18\.18/);
   assert.match(firstLanes[2], /Call 30: claude-opus-5\.5/);
   assert.match(rows[0][2], /50 of 60 model calls charted/);
   assert.match(rows[1][2], /Chat turn 2[^"]*" style="left:50%/);
   assert.doesNotMatch(rows[1][2], /Call \d:/, 'no call bar for a call-free request');
-  assert.match(text(rows[1][2]), /Not recordedCancelled/);
+  assert.match(text(rows[1][2]), /Not recorded/);
+  assert.doesNotMatch(overview.innerHTML, /\bResult\b|Cancelled|Stopped/, 'results are only shown in the details');
   assert.match(text(rows[2][2]), /&lt;\$0\.01 \(partial\)/);
 
   const all = ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionRequestOverview', 'fusionInvocations'].map(id => ui.get(id).innerHTML).join('');
   assert.doesNotMatch(all, /<img/, 'metadata is escaped');
   assert.doesNotMatch(text(all), /signature|evidence|line \d|span id|turn id|Not exported|Unavailable/i, 'no internal provenance details');
   assert.doesNotMatch(text(overview.innerHTML + inv.innerHTML), /\brequest(?:s)?\b/i, 'chat turn labels replace requests');
-  assert.match(rows[0][2], /class="fusion-turn-duration">100\.00 s<\/span>/);
+  assert.match(rows[0][2], /class="fusion-turn-duration">1m 40s<\/span><span>\$0\.10<\/span>/);
   assert.equal(ui.get('fusionPattern').innerHTML, '', 'pattern only shown when exported');
   assert.match(ui.get('fusionModelShare').innerHTML, /<svg[\s\S]*claude-opus-5\.5/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
@@ -492,14 +493,14 @@ test('Fusion request timeline follows pagination without charting untimed or unl
   const chartedIds = () => [...overview.innerHTML.matchAll(/aria-controls="fusion-request-(\d+)"/g)].map(([, n]) => Number(n));
   assert.equal(chartedIds().at(-1), 20);
   assert.match(overview.innerHTML, /Estimated cost \(USD\): \$0\.00/);
-  assert.match(overview.innerHTML, /class="fusion-time-bar point" title="Chat turn 1[^"]*0 ms"/);
+  assert.match(overview.innerHTML, /class="fusion-time-bar point" title="Chat turn 1[^"]*0s"/);
   inv.click({ target: { getAttribute: () => 'invocations' } });
   assert.equal(chartedIds().at(-1), 22);
   assert.match(inv.innerHTML, /Chat turn 23<\/strong> <span class="muted">· Time not recorded/);
   assert.match(inv.innerHTML, /<strong>Unlinked calls<\/strong>/);
 });
 
-test('fitting chat turns expands short durations without changing the session scale or details', async () => {
+test('the shared timeline shows compact chat-turn durations at unit boundaries', async () => {
   const resource = { attributes: { 'service.name': 'github-copilot' } };
   const span = (id, parent, start, duration, attributes) => ({
     type: 'span', traceId: 'fit', spanId: id, parentSpanId: parent, name: attributes['gen_ai.operation.name'],
@@ -508,29 +509,15 @@ test('fitting chat turns expands short durations without changing the session sc
     attributes: { 'gen_ai.conversation.id': 'conv-fit', ...attributes }, resource,
   });
   const invoke = (id, start, duration) => span(id, undefined, start, duration, { 'gen_ai.operation.name': 'invoke_agent' });
-  const lines = [
-    invoke('long', 0, 3600), invoke('short', 4000, 2), invoke('zero', 4003, 0), invoke('missing', 4004),
-    span('auto', 'long', 0, 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto' }),
-    span('call', 'short', 4000, 1, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o' }),
-  ];
+  const durations = [0, 0.5, 1, 59.5, 60, 3599, 3600, 3661, undefined];
+  const lines = durations.map((duration, i) => invoke(`turn-${i}`, i * 4000, duration));
+  lines.push(span('auto', 'turn-0', 0, 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto' }));
   const ui = dashboard({ charts: realCharts() });
   await select(ui, localFile('fit.jsonl', lines.map(o => JSON.stringify(o)).join('\n')));
   const sel = ui.get('sessionFilter');
   sel.value = 'conv-fit'; sel.change();
-  const overview = ui.get('fusionRequestOverview'), scale = ui.get('fusionTimeScale');
-  const details = ui.get('fusionInvocations').innerHTML;
-  const shared = overview.innerHTML;
-  assert.match(shared, /class="fusion-turn-duration">2\.00 s<\/span>/);
-  assert.match(shared, /class="fusion-turn-duration">–<\/span>/);
-  scale.value = 'turn'; scale.change();
-  assert.match(overview.innerHTML, /Each chat turn uses its own elapsed-time scale/);
-  assert.match(overview.innerHTML, /Chat turn 2[^"]*" style="left:0%;width:100%/);
-  assert.match(overview.innerHTML, /Call 1: gpt-4o[^"]*" style="left:0%;width:50%/);
-  assert.match(overview.innerHTML, /left:100%">2\.00 s<\/span>/);
-  assert.match(overview.innerHTML, /class="fusion-time-bar point" title="Chat turn 3[^"]*0 ms"/);
-  assert.match(overview.innerHTML, /Chat turn 4[^"]*Duration not recorded/);
-  assert.doesNotMatch(overview.innerHTML, /NaN|Infinity/);
-  assert.equal(ui.get('fusionInvocations').innerHTML, details, 'changing scale does not rerender or close details');
-  scale.value = 'session'; scale.change();
-  assert.equal(overview.innerHTML, shared, 'shared time positions remain unchanged');
+  const timeline = ui.get('fusionRequestOverview').innerHTML;
+  assert.match(timeline, /Local time/);
+  const labels = [...timeline.matchAll(/class="fusion-turn-duration">([^<]+)<\/span>/g)].map(([, value]) => value);
+  assert.deepEqual(labels, ['0s', '&lt;1s', '1s', '59s', '1m 0s', '59m 59s', '1h 0m', '1h 1m', '–']);
 });

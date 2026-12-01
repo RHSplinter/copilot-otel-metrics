@@ -90,10 +90,9 @@ for *All sessions* and for untagged sessions, and is cleared when the selection 
   harnesses such as VS Code (`copilot-chat`) do not emit this marker, so their sessions stay untagged. Retired
   `hydrafusion` / `hydrafusion-max` names are recognized only for historical exports and labelled `(legacy)`.
 - **Charts.** Model call share, plus input tokens, output tokens and AI credits (Copilot's billing units) per model.
-- **Chat turn timeline.** Compare when chat turns and model calls started on a shared local-time axis, with duration,
-  cost and result beside each row. Choose **Fit each chat turn** to magnify short turns: each row then has its own
-  labelled elapsed-time scale, so widths cannot be compared between rows. Model colors and separate lanes show
-  overlapping calls. Select a row to open its details.
+- **Chat turn timeline.** Compare when chat turns and model calls started on a shared local-time axis, with duration
+  and estimated cost beside each row. Durations use seconds, minutes and seconds, or hours and minutes. Model colors
+  and separate lanes show overlapping calls. Select a row to see its recorded result and details.
 - **Chat turns.** Numbered in start order, with labelled model call ranges, the reported execution result (such as
   stopped, requested tools, failed, or cancelled), AI credits and estimated USD cost. Expand to see duration, tools,
   and each model call's type, result, tokens and cost. Cost uses $0.01 USD per AI credit, not the amount billed.

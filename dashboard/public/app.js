@@ -329,6 +329,13 @@
   const requestLabel = i => `Chat turn ${fmt(i + 1)}`;
   const requestId = i => `fusion-request-${i + 1}`;
 
+  function chatTurnDuration(durationMs) {
+    const seconds = Math.floor(durationMs / 1000);
+    if (seconds >= 3600) return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`;
+    if (seconds >= 60) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    return seconds === 0 && durationMs > 0 ? '<1s' : `${seconds}s`;
+  }
+
   function modelSequence(g) {
     let end = 0;
     const steps = g.modelRuns.slice(0, FUSION_PAGE.modelRuns).map(r => {
@@ -353,9 +360,9 @@
 
   const endOf = r => r.start + (Number.isFinite(r.durationMs) ? Math.max(r.durationMs, 0) : 0);
 
-  function timeBar(r, label, color, position) {
+  function timeBar(r, label, color, position, formatDuration = ms) {
     const left = position(r.start), width = position(endOf(r)) - left;
-    const duration = Number.isFinite(r.durationMs) ? ms(r.durationMs) : 'Duration not recorded';
+    const duration = Number.isFinite(r.durationMs) ? formatDuration(r.durationMs) : 'Duration not recorded';
     const tip = `${label} · ${requestTime(r.start)} · ${duration}`;
     return `<i class="fusion-time-bar${width ? '' : ' point'}" title="${esc(tip)}" style="left:${left}%;width:${width}%;background:${color}"></i>`;
   }
@@ -374,8 +381,7 @@
       for (const { call } of request.calls) observe(call);
     }
     const range = Math.max(1000, last - first);
-    const fitTurns = $('fusionTimeScale').value === 'turn';
-    const sessionPosition = time => (time - first) / range * 100;
+    const position = time => (time - first) / range * 100;
     const tickTime = new Intl.DateTimeFormat(undefined, {
       ...(new Date(first).toDateString() !== new Date(first + range).toDateString() ? { month: 'short', day: 'numeric' } : {}),
       hour: '2-digit', minute: '2-digit',
@@ -386,19 +392,12 @@
 
     const models = new Set();
     const rows = requests.map(({ g, i, calls }) => {
-      let turnFirst = g.start, turnLast = endOf(g);
-      for (const { call } of calls) {
-        turnFirst = Math.min(turnFirst, call.start);
-        turnLast = Math.max(turnLast, endOf(call));
-      }
-      const turnRange = turnLast - turnFirst;
-      const position = fitTurns ? time => (time - turnFirst) / (turnRange || 1000) * 100 : sessionPosition;
       const label = requestLabel(i);
-      const result = executionResult(g);
       const { estimate, partial } = requestCost(g);
       const cost = `${estimate}${partial ? ' (partial)' : ''}`;
-      const duration = Number.isFinite(g.durationMs) ? `Duration: ${ms(g.durationMs)}.` : 'Duration not recorded.';
-      const description = `Open ${label}. Start: ${requestTime(g.start)}. ${duration} Model calls: ${fmt(g.calls.length)}. Estimated cost (USD): ${cost}. Result: ${result}.`;
+      const duration = Number.isFinite(g.durationMs) ? chatTurnDuration(g.durationMs) : undefined;
+      const durationDescription = duration === undefined ? 'Duration not recorded.' : `Duration: ${duration}.`;
+      const description = `Open ${label}. Start: ${requestTime(g.start)}. ${durationDescription} Model calls: ${fmt(g.calls.length)}. Estimated cost (USD): ${cost}.`;
       const lanes = [];
       for (const { call, n } of calls) {
         const model = callModel(call);
@@ -411,21 +410,18 @@
         lane.bars.push(timeBar(call, `Call ${fmt(n + 1)}: ${model}`, colorOf(model), position));
       }
       const modelLanes = lanes.map(l => `<span class="fusion-time-lane">${l.bars.join('')}</span>`).join('');
-      const requestLane = `<span class="fusion-time-lane">${timeBar(g, label, 'var(--muted)', position)}</span>`;
-      const turnTicks = fitTurns ? `<span class="fusion-time-ticks fusion-turn-ticks"><span style="left:0%">0 ms</span><span style="left:100%">${esc(ms(turnRange))}</span></span>` : '';
+      const requestLane = `<span class="fusion-time-lane">${timeBar(g, label, 'var(--muted)', position, chatTurnDuration)}</span>`;
       const coverage = calls.length < g.calls.length ? `<span class="muted">${fmt(calls.length)} of ${fmt(g.calls.length)} model calls charted</span>` : '';
       return `<button type="button" class="fusion-overview-row" aria-controls="${requestId(i)}" aria-label="${esc(description)}">` +
-        `<strong>${esc(label)}</strong><span class="fusion-time-cell" aria-hidden="true"><span class="fusion-time-plot">${requestLane}${modelLanes}</span>${turnTicks}${coverage}</span>` +
-        `<span class="fusion-turn-duration">${esc(dash(g.durationMs, ms))}</span><span>${esc(cost)}</span><span class="fusion-overview-result">${esc(result)}</span></button>`;
+        `<strong>${esc(label)}</strong><span class="fusion-time-cell" aria-hidden="true"><span class="fusion-time-plot">${requestLane}${modelLanes}</span>${coverage}</span>` +
+        `<span class="fusion-turn-duration">${esc(duration ?? '–')}</span><span>${esc(cost)}</span></button>`;
     }).join('');
     const coverage = requests.length < shown.length ? ' Untimed chat turns and unlinked calls are only shown in the list.' : '';
-    const scaleNote = fitTurns ? ' Each chat turn uses its own elapsed-time scale; bar lengths cannot be compared between rows.' : '';
     const legend = '<span><i style="background:var(--muted)"></i>Chat turn</span>' +
       [...models].map(model => `<span>${swatch(model)}${esc(model)}</span>`).join('');
-    const axis = fitTurns ? 'Elapsed time per chat turn' : `<span class="fusion-time-axis-label">Local time</span><span class="fusion-time-ticks">${ticks}</span>`;
-    el.innerHTML = `<p class="muted">Bars show start time and duration. Point markers indicate zero or missing duration. Select a row to open the chat turn.${scaleNote}${coverage}</p>` +
+    el.innerHTML = `<p class="muted">Bars show start time and duration. Point markers indicate zero or missing duration. Select a row to open the chat turn.${coverage}</p>` +
       `<div class="legend">${legend}</div>` +
-      `<div class="fusion-overview-header muted" aria-hidden="true"><span>Chat turn</span><span class="fusion-time-axis">${axis}</span><span>Duration</span><span>Est. cost (USD)</span><span>Result</span></div>` + rows;
+      `<div class="fusion-overview-header muted" aria-hidden="true"><span>Chat turn</span><span class="fusion-time-axis"><span class="fusion-time-axis-label">Local time</span><span class="fusion-time-ticks">${ticks}</span></span><span>Duration</span><span>Est. cost (USD)</span></div>` + rows;
   }
 
   function invocationHtml(g, i) {
@@ -438,7 +434,7 @@
       toolCalls && `${fmt(toolCalls)} tool call${toolCalls === 1 ? '' : 's'}`,
     ].filter(Boolean).join(' · ');
     const facts = [
-      ['Duration', dash(g.durationMs, ms)],
+      ['Duration', dash(g.durationMs, chatTurnDuration)],
       ['Tokens in / out', `${dash(g.inputTokens)} / ${dash(g.outputTokens)}`],
       ['Tools used', g.tools.map(x => `${x.name} ×${x.calls}`).join(', ') || '–'],
     ].filter(([, v]) => v !== '–' && v !== '– / –');
@@ -479,10 +475,6 @@
     $('fusionInvocations').innerHTML = (shown.map(invocationHtml).join('') || window.Charts.none('No chat turns recorded')) + more;
     renderFusionRequestOverview(shown);
   }
-
-  $('fusionTimeScale').addEventListener('change', () => {
-    if (fusionView.data) renderFusionRequestOverview(fusionView.data.invocations.slice(0, fusionView.invocations));
-  });
 
   $('fusionRequestOverview').addEventListener('click', e => {
     const button = e.target.closest('button[aria-controls]');
