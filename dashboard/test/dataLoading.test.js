@@ -440,9 +440,8 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.match(ui.get('fusionModelShare').innerHTML, /<svg[\s\S]*claude-opus-5\.5/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
   assert.match(html, /Tokens and AI credits per model/);
-  assert.match(html, /Copilot's billing units for model use[\s\S]*separate from tokens/);
-  assert.match(html, /Fusion decisions \(accepted, rejected, or escalated\) aren&rsquo;t recorded/);
-  assert.match(html, /Cost is estimated at \$0\.01 USD per AI credit, not the amount billed/);
+  assert.match(html, /Copilot's billing units for model use/);
+  assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /separate from tokens|Fusion decisions|Cost is estimated at|Bars show start time|Expand a chat turn/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /60 credits/);
   assert.doesNotMatch(text(all + ui.get('fusionModelUsage').innerHTML), /\bAIU\b/);
   assert.match(inv.innerHTML, /<th class="num">Estimated cost \(USD\)<\/th>[\s\S]*Requested tools[\s\S]*<td class="num">\$0\.02<\/td>/);

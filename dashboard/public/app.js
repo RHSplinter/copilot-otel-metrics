@@ -416,11 +416,9 @@
         `<strong>${esc(label)}</strong><span class="fusion-time-cell" aria-hidden="true"><span class="fusion-time-plot">${requestLane}${modelLanes}</span>${coverage}</span>` +
         `<span class="fusion-turn-duration">${esc(duration ?? '–')}</span><span>${esc(cost)}</span></button>`;
     }).join('');
-    const coverage = requests.length < shown.length ? ' Untimed chat turns and unlinked calls are only shown in the list.' : '';
     const legend = '<span><i style="background:var(--muted)"></i>Chat turn</span>' +
       [...models].map(model => `<span>${swatch(model)}${esc(model)}</span>`).join('');
-    el.innerHTML = `<p class="muted">Bars show start time and duration. Point markers indicate zero or missing duration. Select a row to open the chat turn.${coverage}</p>` +
-      `<div class="legend">${legend}</div>` +
+    el.innerHTML = `<div class="legend">${legend}</div>` +
       `<div class="fusion-overview-header muted" aria-hidden="true"><span>Chat turn</span><span class="fusion-time-axis"><span class="fusion-time-axis-label">Local time</span><span class="fusion-time-ticks">${ticks}</span></span><span>Duration</span><span>Est. cost (USD)</span></div>` + rows;
   }
 
