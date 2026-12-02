@@ -416,6 +416,7 @@
           `</span>${esc(fmt(p.calls))}</span>` },
         recorded('cacheHitRate') && { label: 'Prompt cache hit', html: p => (p.cacheHitRate === undefined ? '–'
           : `<span class="meter-cell">${meter(p.cacheHitRate, 'var(--c3)', 'Share of input tokens read from cache')}${esc(pct(p.cacheHitRate))}</span>`) },
+        recorded('cacheWriteTokens') && { label: 'Tokens re-cached', num: true, value: p => dash(p.cacheWriteTokens) },
         recorded('medianDurationMs') && { label: 'Median call duration', html: p => timing(p.medianDurationMs, 'var(--c1)', 'Median call duration') },
         recorded('medianFirstChunkMs') && { label: 'Median time to first token', html: p => timing(p.medianFirstChunkMs, 'var(--c7)', 'Median time to first token') },
         recorded('reasoningTokens') && { label: 'Reasoning tokens', num: true, value: p => (p.reasoningTokens === undefined ? '–'

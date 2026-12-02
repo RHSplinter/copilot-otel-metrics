@@ -544,6 +544,7 @@ test('Fusion model routing charts the context window and tables switches, served
   assert.match(text, /Model switches .*claude-opus-5\.5 → &lt;b&gt;luna&lt;\/b&gt; .*800/, 'switch shows both models and the re-cached tokens');
   assert.match(text, /Calls served by a different model .*Chat turn 1 claude-opus-5\.5 &lt;b&gt;luna&lt;\/b&gt; 1,000 \/ – \$0\.02/);
   assert.match(text, /How each model was used .*User turn .*Agent step .*claude-opus-5\.5 .*90\.0%/, 'roles and cache hit rate per served model');
+  assert.match(text, /How each model was used .*Tokens re-cached .*&lt;b&gt;luna&lt;\/b&gt; [^|]*?800/, 'per-model re-cached tokens are shown');
   assert.match(routing, /aria-controls="fusion-request-1"/, 'chat turns link to their details');
 });
 
