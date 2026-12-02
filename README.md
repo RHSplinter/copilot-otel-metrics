@@ -78,10 +78,13 @@ attribute found) and a raw record explorer. Filter by VS Code window (`session.i
 (`gen_ai.conversation.id`, labeled using telemetry rather than the local CLI session store). Copilot Fusion
 sessions are tagged `[Fusion]`; retired HydraFusion model names are tagged as legacy.
 
-### Copilot Fusion
+### Session details (Copilot Fusion)
 
-Selecting a single session tagged `[Fusion]` shows a **Copilot Fusion** section directly below the KPIs. It is hidden
-for *All sessions* and for untagged sessions, and is cleared when the selection or file changes.
+Selecting a single session shows a **Session details** section directly below the KPIs, labelled **Copilot Fusion**
+for sessions tagged `[Fusion]`. It is built from generic call telemetry, so it appears for any session that recorded
+model calls (and for Fusion sessions without them). Parts with no recorded data, such as AI credits, the context chart
+or cache/timing columns for VS Code sessions, are hidden. It is hidden for *All sessions* and is cleared when the
+selection or file changes.
 
 - **Classification.** For the Copilot CLI/app harness (`service.name=github-copilot`), a session is tagged when it
   contains a `chat auto` span (`gen_ai.request.model=auto`, zero duration, no token usage, no response model). Against

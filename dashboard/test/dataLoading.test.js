@@ -382,7 +382,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   const at = id => html.indexOf(`id="${id}"`);
   assert.ok(at('kpis') < at('fusionPanel') && at('fusionPanel') < at('timeline'), 'panel is between the KPI row and Activity over time');
   assert.ok(at('fusionRequestOverview') < at('fusionInvocations'), 'timeline precedes request details');
-  assert.match(html, /<h2>Copilot Fusion<\/h2>/);
+  assert.match(html, /<h2>Session details <span class="badge" id="fusionBadge" hidden>Copilot Fusion<\/span><\/h2>/);
   assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /signature|detected by|evidence/i);
 
   const res = { attributes: { 'service.name': 'github-copilot' } };
@@ -408,6 +408,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   sel.value = 'conv-fusion';
   sel.change();
   assert.equal(panel.hidden, false);
+  assert.equal(ui.get('fusionBadge').hidden, false, 'Fusion sessions are labelled');
   const inv = ui.get('fusionInvocations');
   const overview = ui.get('fusionRequestOverview');
   const text = s => s.replace(/<[^>]+>/g, '');
@@ -455,8 +456,20 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
 
   sel.value = 'conv-plain';
   sel.change();
-  assert.equal(panel.hidden, true, 'hidden for sessions without the signature');
-  assert.equal(inv.innerHTML, '', 'stale contents are cleared');
+  assert.equal(panel.hidden, false, 'shown for any session with model calls');
+  assert.equal(ui.get('fusionBadge').hidden, true, 'without the Fusion label');
+  assert.equal(ui.get('fusionUsageTitle').textContent, 'Tokens per model', 'credits are omitted when none are recorded');
+  assert.equal(ui.get('fusionCreditsNote').hidden, true);
+  assert.doesNotMatch(ui.get('fusionModelUsage').innerHTML, /credits/i);
+  assert.doesNotMatch(inv.innerHTML, /Chat turn 1/, 'stale contents are replaced');
+  assert.doesNotMatch(ui.get('fusionRouting').innerHTML, /Model routing|switch/i, 'no routing chips without switches');
+  assert.match(ui.get('fusionRouting').innerHTML, /How each model was used[\s\S]*Median call duration[\s\S]*gpt-4o/);
+  assert.doesNotMatch(ui.get('fusionRouting').innerHTML, /Prompt cache hit|time to first token|Calls by role|Reasoning/, 'columns without recorded values are hidden');
+
+  sel.value = '';
+  sel.change();
+  assert.equal(panel.hidden, true, 'hidden for All sessions');
+  assert.equal(inv.innerHTML, '', 'contents are cleared');
   assert.equal(overview.innerHTML, '');
   assert.equal(ui.get('fusionModelShare').innerHTML, '');
   assert.equal(ui.get('fusionRouting').innerHTML, '');
@@ -526,7 +539,7 @@ test('Fusion model routing charts the context window and tables switches, served
   const routing = ui.get('fusionRouting').innerHTML;
   const text = routing.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.doesNotMatch(routing, /<b>luna/, 'model names are escaped');
-  assert.match(text, /1 model switches 1 call served by another model 800 tokens re-cached after switches 1 context compaction/);
+  assert.match(text, /1 model switch 1 call served by another model 800 tokens re-cached after switches 1 context compaction/);
   assert.match(routing, /<svg[^>]*aria-label="Context window over time"[\s\S]*class="ctx-limit"[\s\S]*Compacted 190\.0k → 60\.0k/);
   assert.match(text, /Model switches .*claude-opus-5\.5 → &lt;b&gt;luna&lt;\/b&gt; .*800/, 'switch shows both models and the re-cached tokens');
   assert.match(text, /Calls served by a different model .*Chat turn 1 claude-opus-5\.5 &lt;b&gt;luna&lt;\/b&gt; 1,000 \/ – \$0\.02/);

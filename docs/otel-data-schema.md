@@ -121,7 +121,7 @@ session-state or chat-session files.
 
 | Evidence | Harness | Result |
 |---|---|---|
-| `chat auto` span: `gen_ai.request.model=auto`, explicitly recorded zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion panel |
+| `chat auto` span: `gen_ai.request.model=auto`, explicitly recorded zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion label on Session details |
 | `gen_ai.request.model` / `gen_ai.response.model` = `hydrafusion` / `hydrafusion-max` (retired) | any | `[Fusion]` plus `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]`, historical exports only |
 | Other `auto` requests (e.g. non-zero duration) | any | not tagged |
 | Model handoffs within an invocation, several models in a session, `model_resolution` timing, prompt text, metrics | any | not evidence; never tag |
@@ -149,7 +149,9 @@ of $0.01 USD per AI credit. The field-to-credit conversion is not an invoice rec
 invocation-level credits when present, otherwise the sum of available concrete-call credits. Missing call credits make
 the sum partial; absent credit data is not zero. Invocation and call estimates are never added together.
 
-**Panel.** Model-call share, tokens and credits per model, and a numbered list of agent requests in start order.
+**Panel.** Shown as **Session details** for any single session with model calls (labelled Copilot Fusion when tagged);
+none of its data depends on Fusion, and parts without recorded values are hidden.
+Model-call share, tokens and credits per model, and a numbered list of agent requests in start order.
 The timeline charts requests and their model calls at recorded start times on a shared local-time axis. Bars show
 duration, overlapping calls use separate lanes, and calls without a recorded start stay in the details. Estimated
 cost and duration appear beside each chat turn; results stay in the details. Duration uses seconds below a minute,

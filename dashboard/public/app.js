@@ -298,7 +298,8 @@
   function renderFusion(a) {
     const f = a.fusion;
     clearFusion();
-    if (!f || !f.detected) return;
+    // Built from generic call telemetry, so it is shown for Fusion sessions and any other session that recorded model calls.
+    if (!f || !(f.detected || f.models.some(m => m.calls))) return;
     fusionView.data = f;
     fusionView.invocations = FUSION_PAGE.invocations;
     fusionView.calls = {};
@@ -316,14 +317,18 @@
     const models = [...byModel.values()].sort((x, y) => y.calls - x.calls);
     fusionView.colors = new Map(models.map((m, i) => [m.model, palette[i % palette.length]]));
     $('fusionPanel').hidden = false;
+    $('fusionBadge').hidden = !f.detected;
+    const hasCredits = models.some(m => m.nanoAiu !== undefined);
+    $('fusionUsageTitle').textContent = hasCredits ? 'Tokens and AI credits per model' : 'Tokens per model';
+    $('fusionCreditsNote').hidden = !hasCredits;
 
     // Only shown when the telemetry actually carries it
     $('fusionPattern').innerHTML = f.pattern ? `<div class="muted">Pattern: ${esc(f.pattern.join(', '))}${f.roles ? ' · Roles: ' + esc(f.roles.join(', ')) : ''}</div>` : '';
 
     donut($('fusionModelShare'), models.map(m => ({ label: m.model, value: m.calls, color: colorOf(m.model) })), { empty: 'No model calls recorded' });
-    hbar($('fusionModelUsage'), models.map(m => ({ label: m.model, values: [m.inputTokens, m.outputTokens, asCredits(m.nanoAiu)],
-      text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', m.nanoAiu === undefined ? 'Credits not recorded' : credits(m.nanoAiu) + ' credits'].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
-      [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c2)' }, { label: 'AI credits', color: 'var(--c4)' }],
+    hbar($('fusionModelUsage'), models.map(m => ({ label: m.model, values: [m.inputTokens, m.outputTokens, ...(hasCredits ? [asCredits(m.nanoAiu)] : [])],
+      text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', ...(hasCredits ? [m.nanoAiu === undefined ? 'Credits not recorded' : credits(m.nanoAiu) + ' credits'] : [])].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
+      [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c2)' }, ...(hasCredits ? [{ label: 'AI credits', color: 'var(--c4)' }] : [])],
       { independent: true, empty: 'No token usage recorded' });
     renderFusionRouting(f.routing, palette);
     renderFusionInvocations();
@@ -355,16 +360,16 @@
       fusionView.colors.set(m, byKey.get(modelKey(m)));
     }
     const { points, compactions } = r.context;
-    if (!r.switches.length && !r.rerouted.length && !points.length && !compactions.length && r.profile.length < 2) return;
+    if (!r.switches.length && !r.rerouted.length && !points.length && !compactions.length && !r.profile.length) return;
 
     const chips = [
-      [r.switches.length, 'model switches', 'between consecutive main-agent calls'],
-      [r.rerouted.length, r.rerouted.length === 1 ? 'call served by another model' : 'calls served by another model', 'requested model differs from the model that answered'],
+      r.switches.length && [r.switches.length, r.switches.length === 1 ? 'model switch' : 'model switches', 'between consecutive main-agent calls'],
+      r.rerouted.length && [r.rerouted.length, r.rerouted.length === 1 ? 'call served by another model' : 'calls served by another model', 'requested model differs from the model that answered'],
       r.switchCacheWriteTokens !== undefined && [fmt(r.switchCacheWriteTokens), 'tokens re-cached after switches', 'prompt-cache write tokens on the first call after each switch'],
       compactions.length && [compactions.length, compactions.length === 1 ? 'context compaction' : 'context compactions', 'automatic history summarization'],
     ].filter(Boolean);
-    let html = '<h3>Model routing</h3><div class="fusion-chips">' + chips.map(([v, label, tip]) =>
-      `<span class="fusion-chip" title="${esc(tip)}"><b>${esc(String(v))}</b> ${esc(label)}</span>`).join('') + '</div>';
+    let html = chips.length ? (r.switches.length || r.rerouted.length ? '<h3>Model routing</h3>' : '') + '<div class="fusion-chips">' + chips.map(([v, label, tip]) =>
+      `<span class="fusion-chip" title="${esc(tip)}"><b>${esc(String(v))}</b> ${esc(label)}</span>`).join('') + '</div>' : '';
 
     if (points.length) {
       html += '<h3>Context window of the main agent</h3><p class="muted">Tokens in the conversation context against the active model\'s limit. ' +
@@ -403,19 +408,24 @@
       const maxDuration = Math.max(1, ...r.profile.map(p => p.medianDurationMs || 0), ...r.profile.map(p => p.medianFirstChunkMs || 0));
       const timing = (v, color, label) => (v === undefined ? '–'
         : `<span class="meter-cell">${meter(v / maxDuration, color, `${label}: ${ms(v)}`)}${esc(ms(v))}</span>`);
-      html += '<h3>How each model was used</h3><div class="legend">' + roles.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('') + '</div>' +
-        '<div class="table-wrap">' + tableHtml([
-        { label: 'Model', html: p => modelCell(p.model) },
-        { label: 'Calls by role', html: p => `<span class="meter-cell"><span class="meter" style="width:${Math.round(20 + (100 * p.calls) / maxCalls)}px">` +
+      const recorded = key => r.profile.some(p => p[key] !== undefined);
+      const hasRoles = roles.some(s => s.key !== 'unknown');
+      // Columns without any recorded value (e.g. harnesses that do not export cache or timing) are left out.
+      const cols = [
+        hasRoles && { label: 'Calls by role', html: p => `<span class="meter-cell"><span class="meter" style="width:${Math.round(20 + (100 * p.calls) / maxCalls)}px">` +
           roles.filter(s => p.roles[s.key]).map(s => `<i title="${esc(`${s.label}: ${fmt(p.roles[s.key])}`)}" style="flex:${p.roles[s.key]};background:${s.color}"></i>`).join('') +
           `</span>${esc(fmt(p.calls))}</span>` },
-        { label: 'Prompt cache hit', html: p => (p.cacheHitRate === undefined ? '–'
+        recorded('cacheHitRate') && { label: 'Prompt cache hit', html: p => (p.cacheHitRate === undefined ? '–'
           : `<span class="meter-cell">${meter(p.cacheHitRate, 'var(--c3)', 'Share of input tokens read from cache')}${esc(pct(p.cacheHitRate))}</span>`) },
-        { label: 'Median call duration', html: p => timing(p.medianDurationMs, 'var(--c1)', 'Median call duration') },
-        { label: 'Median time to first token', html: p => timing(p.medianFirstChunkMs, 'var(--c7)', 'Median time to first token') },
-        { label: 'Reasoning tokens', num: true, value: p => (p.reasoningTokens === undefined ? '–'
+        recorded('medianDurationMs') && { label: 'Median call duration', html: p => timing(p.medianDurationMs, 'var(--c1)', 'Median call duration') },
+        recorded('medianFirstChunkMs') && { label: 'Median time to first token', html: p => timing(p.medianFirstChunkMs, 'var(--c7)', 'Median time to first token') },
+        recorded('reasoningTokens') && { label: 'Reasoning tokens', num: true, value: p => (p.reasoningTokens === undefined ? '–'
           : p.outputTokens ? `${fmt(p.reasoningTokens)} (${pct(p.reasoningTokens / p.outputTokens)} of output)` : fmt(p.reasoningTokens)) },
-      ], r.profile, 'fusion-routing') + '</div>';
+      ].filter(Boolean);
+      if (cols.length) {
+        html += '<h3>How each model was used</h3>' + (hasRoles ? '<div class="legend">' + roles.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('') + '</div>' : '') +
+          '<div class="table-wrap">' + tableHtml([{ label: 'Model', html: p => modelCell(p.model) }, ...cols], r.profile, 'fusion-routing') + '</div>';
+      }
     }
     el.innerHTML = html;
   }
