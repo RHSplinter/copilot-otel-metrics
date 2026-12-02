@@ -40,12 +40,27 @@ Only the selected file handle is stored in browser storage, scoped to the site's
 
 ### Deploy to GitHub Pages
 
+The `.github/workflows/dashboard-tests.yml` workflow runs `npm test` from `dashboard/` with Node.js 22
+on pull requests that change `dashboard/` or either dashboard workflow.
+It is also a reusable workflow called by the Pages pipeline, so both paths use the same test setup.
+No dependency installation or build is needed. Unrelated project components do not trigger dashboard CI;
+future components can have their own workflows.
+
 In the repository's **Settings → Pages**, choose **GitHub Actions** as the source. The included
-`.github/workflows/deploy-to-pages.yml` workflow runs the tests and deploys `dashboard/public/` on pushes to `main`
-that change `dashboard/` or the workflow itself,
+`.github/workflows/deploy-to-pages.yml` workflow calls the dashboard tests and deploys `dashboard/public/`
+only after they pass, on pushes to `main` that change `dashboard/` or either dashboard workflow,
 or through **Actions → Deploy dashboard to GitHub Pages → Run workflow**.
+Feature-branch pushes do not trigger a second run alongside the pull request check.
+The `main` push is tested inside the Pages pipeline rather than by a duplicate standalone CI run.
+Tests run in a read-only job; only the dependent deployment job receives Pages write permissions.
 All asset paths are relative, so repository Pages subpaths work. Only public app assets are deployed;
 OTel exports, fixtures, and CLI scripts are not included. Other static hosts can serve the same directory.
+
+Do not make this path-filtered workflow an unconditional required branch-protection check: GitHub leaves
+skipped workflow checks pending on unrelated pull requests. If a project-wide required check is needed later,
+use an always-triggered workflow with job-level change detection and an aggregate gate.
+See GitHub's [reusable workflow documentation](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
+and [path-filter documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore).
 
 ### Optional terminal inspector
 

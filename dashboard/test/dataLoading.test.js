@@ -56,8 +56,30 @@ function storageFor(handle) {
 
 async function select(ui, file) {
   await ui.get('fileInput').change({ target: { files: [file] } });
-  await settle();
 }
+
+test('manual selection resets the picker immediately and waits for the stream to finish', async () => {
+  let controller;
+  const ui = dashboard();
+  const target = {
+    value: 'slow.jsonl',
+    files: [{
+      name: 'slow.jsonl', size: 3,
+      stream: () => new ReadableStream({
+        start(value) { controller = value; value.enqueue(new TextEncoder().encode('{}\n')); },
+      }),
+    }],
+  };
+  const pending = ui.get('fileInput').change({ target });
+  assert.equal(target.value, '');
+  assert.equal(typeof pending?.then, 'function');
+  assert.equal(ui.get('loading').hidden, false);
+  assert.equal(ui.window.__analysis, undefined);
+  controller.close();
+  await pending;
+  assert.equal(ui.get('loading').hidden, true);
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+});
 
 test('static page starts empty without a saved file and provides a keyboard-accessible picker', async () => {
   const ui = dashboard();

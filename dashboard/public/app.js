@@ -910,8 +910,9 @@
     $('fileInput').click();
   });
   $('fileInput').addEventListener('change', e => {
-    if (e.target.files[0]) loadFile(e.target.files[0]);
+    const file = e.target.files[0];
     e.target.value = '';
+    if (file) return loadFile(file);
   });
   $('reload').addEventListener('click', reload);
   document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
