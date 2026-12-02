@@ -151,7 +151,7 @@ the sum partial; absent credit data is not zero. Invocation and call estimates a
 
 **Panel.** Shown as **Session details** for any single session with model calls (labelled Copilot Fusion when tagged);
 none of its data depends on Fusion, and parts without recorded values are hidden.
-Model-call share, tokens and credits per model, and a numbered list of agent requests in start order.
+Tokens and credits per model, and a numbered list of agent requests in start order.
 The timeline charts requests and their model calls at recorded start times on a shared local-time axis. Bars show
 duration, overlapping calls use separate lanes, and calls without a recorded start stay in the details. Estimated
 cost and duration appear beside each chat turn; results stay in the details. Duration uses seconds below a minute,

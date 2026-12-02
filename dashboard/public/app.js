@@ -292,7 +292,7 @@
     fusionView.data = null;
     fusionView.open = null;
     $('fusionPanel').hidden = true;
-    for (const id of ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionRouting', 'fusionRequestOverview', 'fusionInvocations']) $(id).innerHTML = '';
+    for (const id of ['fusionPattern', 'fusionModelUsage', 'fusionRouting', 'fusionRequestOverview', 'fusionInvocations']) $(id).innerHTML = '';
   }
 
   function renderFusion(a) {
@@ -325,7 +325,6 @@
     // Only shown when the telemetry actually carries it
     $('fusionPattern').innerHTML = f.pattern ? `<div class="muted">Pattern: ${esc(f.pattern.join(', '))}${f.roles ? ' · Roles: ' + esc(f.roles.join(', ')) : ''}</div>` : '';
 
-    donut($('fusionModelShare'), models.map(m => ({ label: m.model, value: m.calls, color: colorOf(m.model) })), { empty: 'No model calls recorded' });
     hbar($('fusionModelUsage'), models.map(m => ({ label: m.model, values: [m.inputTokens, m.outputTokens, ...(hasCredits ? [asCredits(m.nanoAiu)] : [])],
       text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', ...(hasCredits ? [m.nanoAiu === undefined ? 'Credits not recorded' : credits(m.nanoAiu) + ' credits'] : [])].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
       [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c2)' }, ...(hasCredits ? [{ label: 'AI credits', color: 'var(--c4)' }] : [])],

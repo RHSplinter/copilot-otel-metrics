@@ -92,7 +92,8 @@ selection or file changes.
   model diversity, Auto timing (`model_resolution`), prompt text and sessionless metrics never tag a session. Other
   harnesses such as VS Code (`copilot-chat`) do not emit this marker, so their sessions stay untagged. Retired
   `hydrafusion` / `hydrafusion-max` names are recognized only for historical exports and labelled `(legacy)`.
-- **Charts.** Model call share, plus input tokens, output tokens and AI credits (Copilot's billing units) per model.
+- **Charts.** Input tokens, output tokens and AI credits (Copilot's billing units) per model. Call counts per model are
+  in *LLM calls by model*, grouped by the model that answered.
 - **Model routing.** Summary chips plus a context-window chart (main-agent `usage_info` tokens against the token
   limit, compactions marked, served model shown as a band underneath). Tables list main-agent model switches with the
   tokens re-cached after each switch, calls served by a different model than requested (the reason is not exported),

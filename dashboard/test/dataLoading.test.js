@@ -432,13 +432,13 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.doesNotMatch(overview.innerHTML, /\bResult\b|Cancelled|Stopped/, 'results are only shown in the details');
   assert.match(text(rows[2][2]), /&lt;\$0\.01 \(partial\)/);
 
-  const all = ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionRouting', 'fusionRequestOverview', 'fusionInvocations'].map(id => ui.get(id).innerHTML).join('');
+  const all = ['fusionPattern', 'fusionModelUsage', 'fusionRouting', 'fusionRequestOverview', 'fusionInvocations'].map(id => ui.get(id).innerHTML).join('');
   assert.doesNotMatch(all, /<img/, 'metadata is escaped');
   assert.doesNotMatch(text(all), /signature|evidence|line \d|span id|turn id|Not exported|Unavailable/i, 'no internal provenance details');
   assert.doesNotMatch(text(overview.innerHTML + inv.innerHTML), /\brequest(?:s)?\b/i, 'chat turn labels replace requests');
   assert.match(rows[0][2], /class="fusion-turn-duration">1m 40s<\/span><span>\$0\.10<\/span>/);
   assert.equal(ui.get('fusionPattern').innerHTML, '', 'pattern only shown when exported');
-  assert.match(ui.get('fusionModelShare').innerHTML, /<svg[\s\S]*claude-opus-5\.5/);
+  assert.doesNotMatch(html, /fusionModelShare/, 'calls per model are shown once, in LLM calls by model');
   assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /title="gpt-4o"[\s\S]*?<span class="sub-val">0 in<\/span><span class="sub-val">– out<\/span>/, 'recorded zero differs from missing token usage');
   assert.match(html, /Tokens and AI credits per model/);
@@ -471,7 +471,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.equal(panel.hidden, true, 'hidden for All sessions');
   assert.equal(inv.innerHTML, '', 'contents are cleared');
   assert.equal(overview.innerHTML, '');
-  assert.equal(ui.get('fusionModelShare').innerHTML, '');
+  assert.equal(ui.get('fusionModelUsage').innerHTML, '');
   assert.equal(ui.get('fusionRouting').innerHTML, '');
 
   sel.value = 'conv-fusion';
