@@ -1,12 +1,6 @@
 name: Dashboard tests
 
 on:
-  push:
-    branches-ignore: [main]
-    paths:
-      - 'dashboard/**'
-      - '.github/workflows/dashboard-tests.yml'
-      - '.github/workflows/deploy-to-pages.yml'
   pull_request:
     paths:
       - 'dashboard/**'
