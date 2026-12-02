@@ -17,6 +17,9 @@
         <select id="sessionFilter"><option value="">All sessions</option></select>
         <span id="sessionTags" class="tags"></span>
       </label>
+      <label class="checkbox" title="Copilot CLI sessions with only session start-up spans and no chat, agent, tool or event activity (e.g. background processes started by the GitHub Copilot app)">
+        <input type="checkbox" id="showEmptySessions" /> Show empty<span id="emptySessionCount"></span>
+      </label>
       <button id="openFile" type="button">Open JSONL…</button>
       <input type="file" id="fileInput" accept=".jsonl,.json,.ndjson,.log,.txt" hidden />
       <button id="reload" type="button">Reload</button>

@@ -709,6 +709,8 @@
    * `copilot_chat.repo.head_branch_name`), falling back to the (shortened) session id.
    * `tags` is `['Fusion', ...legacy variants]` when the session matches the OTel Fusion signature (see fusionEvidence) or
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
+   * `empty` is true for CLI sessions whose only records are `session.*` lifecycle spans (provisioning/timing) and no
+   * events, e.g. background processes the GitHub Copilot app spawns at startup without any user activity.
    * @param {{ sessionInfo?: Object<string, { name?: string, repository?: string, branch?: string }> }} [options]
    */
   function listSessions(records, options) {
@@ -720,10 +722,11 @@
       const id = sessionOf(r);
       let s = sessions.get(id);
       if (!s) {
-        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined, records: 0, repos: {}, branches: {}, tags: [], fusion: { signature: 0, legacy: [] } };
+        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, tags: [], fusion: { signature: 0, legacy: [] } };
         sessions.set(id, s);
       }
       s.records++;
+              if (!s.active && !(r.kind === 'span' && typeof r.name === 'string' && r.name.startsWith('session.'))) s.active = true;
       const t = r.time || r.start || r.end;
       if (t) { s.first = s.first === undefined ? t : Math.min(s.first, t); s.last = s.last === undefined ? t : Math.max(s.last, t); }
       const a = r.attributes;
@@ -742,6 +745,8 @@
     const list = [...sessions.values()].sort((a, b) => (b.last ?? -Infinity) - (a.last ?? -Infinity));
     for (const s of list) {
       s.fusion.legacy.sort();
+      s.empty = s.cli && !s.active;
+      delete s.active;
       s.fusion.detected = s.fusion.signature > 0 || s.fusion.legacy.length > 0;
       s.tags = s.fusion.detected ? [FUSION_TAG, ...s.fusion.legacy.map(legacyTag)] : [];
       const repos = Object.keys(s.repos).sort((x, y) => s.repos[y] - s.repos[x]);
