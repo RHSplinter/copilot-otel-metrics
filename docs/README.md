@@ -1,6 +1,6 @@
 # Documentation
 
-This directory contains all documentation for the Github Copilot OTel project.
+This directory contains all documentation for the GitHub Copilot OTel project.
 
 ## Core References
 
