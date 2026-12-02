@@ -169,14 +169,17 @@
     const current = sel.value;
     const sessions = window.CopilotOtel.listSessions(state.records);
     state.sessions = sessions;
-    sel.innerHTML = '<option value="">All sessions (' + sessions.length + ')</option>' + sessions.map(s => {
+    const hidden = sessions.filter(s => s.empty).length;
+    $('emptySessionCount').textContent = hidden ? ' (' + hidden + ')' : '';
+    const shown = $('showEmptySessions').checked ? sessions : sessions.filter(s => !s.empty);
+    sel.innerHTML = '<option value="">All sessions (' + shown.length + ')</option>' + shown.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
       const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? TAG_TIP.Fusion : ''].filter(Boolean).join('\n');
       const tags = s.tags.map(tag => `[${tag}] `).join('');
       const label = s.label.length > 80 ? s.label.slice(0, 79) + '…' : s.label;
       return `<option value="${esc(s.id)}" title="${esc(tip)}">${esc(tags)}${esc(label)}${s.first ? ' · ' + esc(dateTime(s.first)) : ''}</option>`;
     }).join('');
-    if (sessions.some(s => s.id === current)) sel.value = current;
+    sel.value = shown.some(s => s.id === current) ? current : '';
     renderSessionTags();
   }
 
@@ -894,6 +897,11 @@
   // ---------------------------------------------------------------------------
 
   $('sessionFilter').addEventListener('change', () => { renderSessionTags(); render(); });
+  $('showEmptySessions').addEventListener('change', () => {
+    const before = $('sessionFilter').value;
+    populateSessions();
+    if ($('sessionFilter').value !== before) render();
+  });
   $('kindFilter').addEventListener('change', renderExplorer);
   let debounce;
   $('textFilter').addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(renderExplorer, 200); });

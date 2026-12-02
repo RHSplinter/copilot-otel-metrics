@@ -273,6 +273,33 @@ test('session filtering and model tags still work with telemetry-only labels', a
   assert.equal(ui.window.__analysis.summary.sessions, 1);
 });
 
+test('CLI sessions with only session lifecycle spans are hidden unless "Show empty" is checked', async () => {
+  const resource = { attributes: { 'service.name': 'github-copilot' } };
+  const span = (traceId, conv, name, attrs) => JSON.stringify({
+    type: 'span', traceId, spanId: name, name, startTime: [1796198392, 0], endTime: [1796198393, 0], resource,
+    attributes: { ...(conv && { 'gen_ai.conversation.id': conv }), ...attrs },
+  });
+  const data = [
+    span('t1', 'probe', 'session.provisioning'),
+    span('t1', undefined, 'session.timing.construction_input'),
+    span('t2', 'real', 'session.provisioning'),
+    span('t2', 'real', 'chat gpt-4o', { 'gen_ai.operation.name': 'chat' }),
+  ].join('\n');
+  const ui = dashboard();
+  await select(ui, localFile('probe.jsonl', data));
+  const sel = ui.get('sessionFilter'), toggle = ui.get('showEmptySessions');
+  assert.deepEqual(parser.listSessions(parser.parseJsonl(data).records).map(s => [s.id, s.empty]).sort(), [['probe', true], ['real', false]]);
+  assert.doesNotMatch(sel.innerHTML, /value="probe"/);
+  assert.match(sel.innerHTML, /All sessions \(1\)[\s\S]*value="real"/);
+  assert.equal(ui.get('emptySessionCount').textContent, ' (1)');
+  toggle.checked = true; toggle.change();
+  assert.match(sel.innerHTML, /All sessions \(2\)[\s\S]*value="probe"/);
+  sel.value = 'probe'; sel.change();
+  toggle.checked = false; toggle.change();
+  assert.equal(sel.value, '', 'hiding the selected empty session falls back to All sessions');
+  assert.equal(ui.window.__analysis.summary.sessions, 2, 'analysis still counts every session');
+});
+
 test('static entry point contains all scripts and styles within the deployable directory', () => {
   const publicDir = path.join(root, 'public');
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
