@@ -325,12 +325,21 @@ test('CLI sessions with only session lifecycle spans are hidden unless "Show emp
 test('static entry point contains all scripts and styles within the deployable directory', () => {
   const publicDir = path.join(root, 'public');
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
-  for (const [, asset] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
+  for (const [, asset] of html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g)) {
     assert.ok(!asset.startsWith('/') && !asset.includes('..'), asset);
     assert.ok(fs.existsSync(path.join(publicDir, asset)), `Missing static asset: ${asset}`);
   }
   assert.match(html, /<button id="openFile"/);
   assert.doesNotMatch(fs.readFileSync(path.join(publicDir, 'app.js'), 'utf8'), /\/api\/|fetch\(/);
+});
+
+test('empty dashboard links to the Copilot OTel setup guide on main', () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const empty = html.match(/<section id="empty"[^>]*>[\s\S]*?<\/section>/)?.[0];
+  assert.ok(empty, 'Missing empty dashboard section');
+  const guide = empty.match(/href="https:\/\/github\.com\/RHSplinter\/copilot-otel-metrics\/blob\/main\/(docs\/[^"]+\.md)"/)?.[1];
+  assert.equal(guide, 'docs/configure-copilot-otel.md');
+  assert.ok(fs.existsSync(path.join(root, '..', guide)), `Missing setup guide: ${guide}`);
 });
 
 function browserStorage() {
@@ -394,30 +403,6 @@ test('file storage rejects aborted transactions and closes the database', async 
   await assert.rejects(storage.access.remember({ name: 'file.jsonl' }), /Storage quota exceeded/);
   assert.equal(storage.entries.size, 0);
   assert.equal(storage.closed(), 1);
-});
-
-test('terminal inspector retains explicit, environment, profile and sample path resolution', () => {
-  const code = fs.readFileSync(path.join(root, 'scripts', 'dataFile.js'), 'utf8');
-  const sample = path.join(root, 'data', 'sample-copilot-otel.jsonl');
-  const local = path.join(root, 'data', 'copilot-otel.jsonl');
-  const profile = path.join('profile', '.copilot', 'otel', 'copilot-otel.jsonl');
-  const existing = new Set([sample]), env = {};
-  const context = {
-    __dirname: path.join(root, 'scripts'), module: { exports: {} }, process: { env },
-    require: name => name === 'node:fs' ? { existsSync: p => existing.has(p) }
-      : name === 'node:os' ? { homedir: () => 'profile' } : require(name),
-  };
-  vm.runInNewContext(code, context);
-  const resolve = context.module.exports.resolveDataFile;
-  assert.equal(resolve(), sample);
-  existing.add(local);
-  assert.equal(resolve(), local);
-  existing.add(profile);
-  assert.equal(resolve(), profile);
-  env.COPILOT_OTEL_FILE = sample;
-  assert.equal(resolve(), sample);
-  assert.equal(resolve(local), local);
-  assert.throws(() => resolve('missing.jsonl'), /File not found/);
 });
 
 function realCharts() {

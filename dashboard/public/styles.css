@@ -43,6 +43,7 @@ body.dragging main { outline: 2px dashed var(--accent); outline-offset: -8px; }
 .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; min-width: 0; }
 .empty { text-align: center; padding: 60px 16px; }
 .empty h2 { justify-content: center; font-size: 18px; }
+.empty a { color: var(--accent); }
 .loading { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 28px 16px; margin-bottom: 16px; }
 .loading[hidden] { display: none; }
 .loading h2 { margin: 0 0 4px; font-size: 16px; }

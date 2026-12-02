@@ -2,9 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const P = require('../public/otelParser.js');
 
 const resource = { _rawAttributes: [['service.name', 'copilot-chat'], ['service.version', '0.30.0'], ['session.id', 'win-1']], _asyncAttributesPending: false };
@@ -219,42 +217,6 @@ test('splits Copilot CLI records per conversation, tags HydraFusion and uses CLI
   assert.equal(P.analyze(records, { sessionId: 'conv-a' }).summary.spans, 2);
 });
 
-test('analyzes generated sample consistently (events vs metrics)', () => {
-  const out = path.join(os.tmpdir(), `copilot-otel-test-${process.pid}.jsonl`);
-  execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'generate-sample-data.js'), '--out', out, '--seed', '7']);
-  try {
-    const a = P.analyzeJsonl(fs.readFileSync(out, 'utf8'));
-    assert.ok(a.summary.logs > 0 && a.summary.metricExports > 0 && a.summary.lostSpans > 0);
-    assert.equal(a.summary.parseErrors, 0);
-    assert.equal(a.sources.llm, 'events + spans');
-    assert.equal(a.sources.tools, 'events + spans');
-    assert.ok(a.capabilities.agents.length > 0 && a.capabilities.skills.length > 0);
-
-    // VS Code (copilot-chat) events must agree with its own metrics; the sample's CLI session is excluded.
-    const vscodeRecords = P.parseJsonl(fs.readFileSync(out, 'utf8')).records.filter(r => !r.resource || r.resource['service.name'] !== 'github-copilot');
-    const v = P.analyze(vscodeRecords);
-    assert.equal(v.sources.llm, 'events');
-    assert.equal(v.sources.tools, 'events');
-
-    const agg = P.aggregateMetrics(vscodeRecords.filter(r => r.kind === 'metric'));
-    let toolCount = 0;
-    let inputTokens = 0;
-    for (const m of agg.values()) {
-      if (m.name === 'copilot_chat.tool.call.count') toolCount += m.value;
-      if (m.name === 'gen_ai.client.token.usage' && m.attributes['gen_ai.token.type'] === 'input') inputTokens += m.value.sum;
-    }
-    assert.equal(toolCount, v.summary.toolCalls);
-    assert.equal(inputTokens, v.summary.inputTokens);
-
-    const sessions = P.listSessions(P.parseJsonl(fs.readFileSync(out, 'utf8')).records);
-    const filtered = P.analyzeJsonl(fs.readFileSync(out, 'utf8'), { sessionId: sessions[0].id });
-    assert.equal(filtered.summary.sessions, 1);
-    assert.ok(filtered.summary.llmCalls < a.summary.llmCalls);
-  } finally {
-    fs.rmSync(out, { force: true });
-  }
-});
-
 // ---------------------------------------------------------------------------
 // Copilot Fusion (OTel signature)
 // ---------------------------------------------------------------------------
@@ -276,6 +238,29 @@ const autoSpan = (id, parent, at, turn, trace = 't1', res = CLI) => otelSpan({ t
 } });
 const invoke = (id, at, conv, trace = 't1', attrs = {}) => otelSpan({ trace, id, name: 'invoke_agent copilot', at, ms: 60000,
   attrs: Object.assign({ 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': conv, 'gen_ai.usage.input_tokens': 999 }, attrs) });
+
+test('combines VS Code events with CLI spans without double-counting VS Code metrics', () => {
+  const sdk = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');
+  const cli = [
+    chat('c1', undefined, 0, 'gpt-6.1-sol', { 'gen_ai.conversation.id': 'cli-1' }),
+    otelSpan({ id: 'tool1', parent: 'c1', name: 'execute_tool view', at: 1,
+      attrs: { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'view' } }),
+  ];
+  const text = [sdk.trimEnd(), ...cli.map(JSON.stringify)].join('\n');
+  const all = P.analyzeJsonl(text);
+  assert.equal(all.sources.llm, 'events + spans');
+  assert.equal(all.sources.tools, 'events + spans');
+  assert.equal(all.summary.llmCalls, 2);
+  assert.equal(all.summary.toolCalls, 2);
+  assert.equal(all.summary.inputTokens, 1300);
+
+  const vscode = P.analyzeJsonl(text, { sessionId: 'win-abc' });
+  assert.equal(vscode.sources.llm, 'events');
+  assert.equal(vscode.sources.tools, 'events');
+  assert.equal(vscode.summary.llmCalls, 1);
+  assert.equal(vscode.summary.toolCalls, 1);
+  assert.equal(vscode.summary.inputTokens, 1200);
+});
 
 function fusionFixture() {
   return P.parseJsonl([

@@ -1,18 +1,19 @@
 # Copilot OTel data schema (file exporter)
 
-What `data/copilot-otel.jsonl` contains when GitHub Copilot Chat exports OpenTelemetry to a file
-(`github.copilot.chat.otel.exporterType: "file"`). Reference: the
+What a Copilot OTel file export (for example `~/.copilot/otel/copilot-otel.jsonl`) contains and how the dashboard reads it.
+See [Configure OpenTelemetry for GitHub Copilot](configure-copilot-otel.md) to create one. VS Code Copilot Chat and the
+Copilot runtime (CLI, GitHub Copilot app, VS Code Agent Host) write different line formats; both are covered below. Reference: the
 [Copilot Chat agent monitoring docs](https://github.com/microsoft/vscode-copilot-chat/blob/main/docs/monitoring/agent_monitoring.md).
 
 ## How this was verified
 
-The real `data/copilot-otel.jsonl` was not available when this was written. The format below was checked against the
+A real VS Code Copilot Chat export was not available when this was written. The format below was checked against the
 Copilot Chat source ([`fileExporters.ts`](https://github.com/microsoft/vscode-copilot-chat/blob/main/src/platform/otel/node/fileExporters.ts),
 `otelServiceImpl.ts`, `genAiEvents.ts`, `genAiMetrics.ts`) and by running that exporter code with the same SDK versions
 (`@opentelemetry/sdk-logs` 0.212, `sdk-metrics`/`sdk-trace-node`/`resources` 2.x). The resulting output is committed as
 [`dashboard/test/fixtures/sdk-file-exporter.jsonl`](../dashboard/test/fixtures/sdk-file-exporter.jsonl) and covered by `npm test`
-(regenerate with [`dashboard/scripts/generate-sdk-fixture.js`](../dashboard/scripts/generate-sdk-fixture.js)). Run `npm run inspect` on your
-own export to confirm it matches.
+(regenerate with [`dashboard/scripts/generate-sdk-fixture.js`](../dashboard/scripts/generate-sdk-fixture.js)). To inspect your own
+export, open it in the dashboard and use **Data inventory** and **Record explorer**.
 
 ## Line types
 
@@ -35,6 +36,8 @@ using telemetry attributes or the session ID. The static app cannot read that fo
 Metrics are aggregated across sessions and stay under `(no session.id)`.
 
 Sessions are ordered by their latest recorded activity, newest first; sessions without timestamps appear last.
+CLI sessions whose records are all `session.*` spans (start-up only, such as idle background processes) are marked
+empty and hidden from the selector unless **Show empty** is checked; they still count towards **All sessions**.
 
 The session dropdown adds a `[Fusion]` tag (and pill badges for the selected session) for Copilot Fusion
 sessions (see below), and `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]` for retired model names; see
@@ -80,6 +83,7 @@ from the source code. `recordMetric` → histogram, `incrementCounter` → count
 
 Metrics use **cumulative** temporality (SDK enum `aggregationTemporality: 1`). To get totals the parser keeps the
 latest point per *(resource, metric, attributes, startTime)* and sums across resources (windows/restarts).
+Delta-temporality points, if present, are summed directly.
 
 ## Copilot CLI and VS Code agent host
 
