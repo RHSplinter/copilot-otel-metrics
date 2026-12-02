@@ -75,7 +75,9 @@ The dashboard shows KPIs, activity over time, tokens/latency per model, finish r
 agent turns, agents/subagents/custom agents, skills, MCP servers and tool calls, permission requests, edits by
 language and acceptance, edit survival, feedback, a data inventory (every event, metric, attribute and resource
 attribute found) and a raw record explorer. Filter by VS Code window (`session.id`) or Copilot CLI session
-(`gen_ai.conversation.id`, labeled using telemetry rather than the local CLI session store). Copilot Fusion
+(`gen_ai.conversation.id`, labeled using telemetry rather than the local CLI session store). CLI sessions containing only
+start-up `session.*` spans (such as background processes the GitHub Copilot app launches without user activity) are
+hidden from the selector unless **Show empty** is checked; they are still included in **All sessions** totals. Copilot Fusion
 sessions are tagged `[Fusion]`; retired HydraFusion model names are tagged as legacy.
 
 ### Copilot Fusion
