@@ -1,0 +1,43 @@
+# GitHub Copilot OpenTelemetry Dashboard
+
+The dashboard analyzes GitHub Copilot OpenTelemetry (OTel) file exports in your browser. It summarizes activity, model usage,
+tokens and latency, tool and agent activity, edits, feedback, and the events, metrics, spans, and attributes present in the
+export. It is a static app: there is no installation, build, server, or telemetry upload required.
+
+## Open an export
+
+Open [`public/index.html`](public/index.html) in a browser, or use the [deployed GitHub Pages dashboard](https://rhsplinter.github.io/copilot-otel-metrics). Drop a `.jsonl` export onto the page or choose `Open JSONL…`. 
+To create an export, follow the [Copilot OTel setup guide](../docs/configure-copilot-otel.md). 
+The default file path is `~/.copilot/otel/copilot-otel.jsonl` on macOS/Linux and `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows.
+
+The dashboard processes the selected file locally. In browsers that support file handles, it can remember the selected file
+and reload it later; otherwise, select or drop the file again when you want to refresh the data. **Reload** reads the latest
+contents from the selected file. The dashboard does not watch the file continuously.
+
+## Read the dashboard
+
+- **All sessions** combines the available session data. Use **Window / session** to filter to one VS Code window or Copilot
+  CLI conversation. Some metrics have no session identifier and remain aggregated across sessions.
+- The KPIs and charts summarize recorded activity: activity over time, tokens and calls by model, latency, finish reasons,
+  errors, tools, agents, skills, MCP servers, permissions, edits, and feedback. These reflect what the selected harness
+  exported, not necessarily every action in a Copilot session.
+- A missing chart or value usually means that the export did not include that telemetry; it does not by itself mean the
+  activity never occurred. VS Code Copilot Chat and the Copilot CLI/VS Code Agent Host emit different data formats and
+  details. See the [data schema](../docs/otel-data-schema.md) for what is available and how records are interpreted.
+- CLI sessions with only start-up spans are hidden from the session selector by default. Check **Show empty** to include
+  them; they are still included in **All sessions**.
+- Selecting a single session may show **Session details** with model usage, routing, and chat-turn timelines when those
+  records are available. The **Copilot Fusion** label is a telemetry classification, not an assessment of answer quality or
+  a record of whether a model's answer was accepted.
+- AI credits are Copilot's usage units. Any USD cost shown is an estimate based on `$0.01` per credit, not the amount
+  billed. Routing and edit-survival data are only shown when the export records them; a model switch is not a verdict on
+  the model.
+- **Data inventory** lists the telemetry found in the file. **Record explorer** lets you filter and inspect individual
+  records. MCP names may appear as short hashes when the export does not contain enough information to resolve them.
+
+Exports can contain sensitive metadata. Keep content capture disabled unless needed, and do not commit or share raw export files. 
+Only the selected file handle is stored by supported browsers; the telemetry itself stays in the browser.
+
+## Development
+
+The dashboard has no npm dependencies. From this directory, run `npm test` with Node.js 18 or later to run its tests.

@@ -8,8 +8,6 @@
     "node": ">=18"
   },
   "scripts": {
-    "inspect": "node scripts/inspect.js",
-    "generate-sample": "node scripts/generate-sample-data.js",
     "test": "node --test"
   }
 }

@@ -5,18 +5,8 @@ VS Code extension. The `dashboard/` directory holds a dependency-free parser plu
 
 ## 1. Export Copilot OTel data to a file
 
-In VS Code `settings.json`:
-
-```jsonc
-"github.copilot.chat.otel.enabled": true,
-"github.copilot.chat.otel.exporterType": "file",
-"github.copilot.chat.otel.outfile": "<repo>/dashboard/data/copilot-otel.jsonl"
-```
-
-(or set `COPILOT_OTEL_FILE_EXPORTER_PATH`). See [docs/otel-data-schema.md](docs/otel-data-schema.md) for what the
-file contains.
-
-> ⚠️ With `captureContent` enabled the file can contain prompts and code. Don't commit it.
+Follow the [Copilot OpenTelemetry setup guide](docs/configure-copilot-otel.md) for PowerShell, Bash, and VS Code
+instructions. See the [OTel data schema](docs/otel-data-schema.md) for what the file contains.
 
 ## 2. Open the dashboard
 
@@ -61,21 +51,6 @@ skipped workflow checks pending on unrelated pull requests. If a project-wide re
 use an always-triggered workflow with job-level change detection and an aggregate gate.
 See GitHub's [reusable workflow documentation](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)
 and [path-filter documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore).
-
-### Optional terminal inspector
-
-Requires Node.js 18+. No `npm install` needed.
-
-```sh
-cd dashboard
-npm run inspect                 # text summary in the terminal (add --json for raw output)
-```
-
-The terminal inspector resolves its data file in this order: CLI argument → `COPILOT_OTEL_FILE` →
-`.copilot/otel/copilot-otel.jsonl` in your user profile → `dashboard/data/copilot-otel.jsonl` →
-`dashboard/data/sample-copilot-otel.jsonl`. The profile path is resolved with Node's `os.homedir()`:
-`%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows and
-`~/.copilot/otel/copilot-otel.jsonl` on macOS/Linux.
 
 ## Dashboard features
 
@@ -139,23 +114,14 @@ in telemetry; known names and names found in the export are resolved by the pars
 short hashes. The static app cannot read local MCP configs, installed extensions, or CLI session metadata.
 See [docs](docs/otel-data-schema.md#copilot-cli-and-vs-code-agent-host).
 
-## Sample data
-
-`dashboard/data/sample-copilot-otel.jsonl` is synthetic data (the real export was not available yet). Its shapes match real
-file-exporter output, which was captured by running Copilot's exporter code with the same OpenTelemetry SDK versions
-(`dashboard/test/fixtures/sdk-file-exporter.jsonl`, see [docs](docs/otel-data-schema.md#how-this-was-verified)). Regenerate the
-sample with `npm run generate-sample` (`--seed`, `--out`, `--fixed-spans`). It includes one simulated Copilot CLI session
-with agents, skills, (hashed) MCP tool calls and permissions.
-
 ## Layout
 
 | Path | Purpose |
 |---|---|
 | `dashboard/public/otelParser.js` | UMD parser + analyzer (Node and browser / future webview) |
 | `dashboard/public/` | Static dashboard page (no inline scripts, CSP-friendly, uses VS Code theme variables when available) |
-| `dashboard/scripts/` | Inspector CLI, sample generator and local metadata utilities |
+| `dashboard/scripts/` | SDK test fixture generator and local metadata utilities |
 | `dashboard/test/` | `npm test` (node:test) |
-| `dashboard/data/` | Sample data; put a local export here as `copilot-otel.jsonl` |
 | `docs/` | OTel data schema notes |
 
 ## Roadmap
