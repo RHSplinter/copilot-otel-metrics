@@ -292,7 +292,7 @@
     fusionView.data = null;
     fusionView.open = null;
     $('fusionPanel').hidden = true;
-    for (const id of ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionRequestOverview', 'fusionInvocations']) $(id).innerHTML = '';
+    for (const id of ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionRouting', 'fusionRequestOverview', 'fusionInvocations']) $(id).innerHTML = '';
   }
 
   function renderFusion(a) {
@@ -325,8 +325,167 @@
       text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', m.nanoAiu === undefined ? 'Credits not recorded' : credits(m.nanoAiu) + ' credits'].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
       [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c2)' }, { label: 'AI credits', color: 'var(--c4)' }],
       { independent: true, empty: 'No token usage recorded' });
+    renderFusionRouting(f.routing, palette);
     renderFusionInvocations();
   }
+
+  // ---- Model routing (derived from per-call attributes and session span events) ----
+  const modelKey = m => String(m || '').toLowerCase().replace(/(\d)-(?=\d)/g, '$1.');
+  const ROLE_SERIES = [
+    { key: 'user', label: 'User turn', color: 'var(--c1)' },
+    { key: 'agent', label: 'Agent step', color: 'var(--c8)' },
+    { key: 'sub-agent', label: 'Sub-agent', color: 'var(--c2)' },
+    { key: 'compaction', label: 'Compaction', color: 'var(--c5)' },
+    { key: 'unknown', label: 'Role not recorded', color: 'var(--muted)' },
+  ];
+  const meter = (fraction, color, title) =>
+    `<span class="meter" title="${esc(title)}"><i style="width:${Math.max(0, Math.min(1, fraction || 0)) * 100}%;background:${color}"></i></span>`;
+  const turnLink = turn => (turn === undefined ? '–'
+    : `<button type="button" class="link" aria-controls="${requestId(turn)}">${esc(requestLabel(turn))}</button>`);
+  const modelCell = m => swatch(m) + esc(m);
+
+  function renderFusionRouting(r, palette) {
+    const el = $('fusionRouting');
+    if (!r) return;
+    // Served models may be spelled differently (dots vs dashes) or never requested; give them a stable color.
+    const byKey = new Map([...fusionView.colors].map(([m, c]) => [modelKey(m), c]));
+    for (const m of [...r.profile.map(p => p.model), ...r.rerouted.map(x => x.served), ...r.context.servedRuns.map(x => x.model)]) {
+      if (fusionView.colors.has(m)) continue;
+      if (!byKey.has(modelKey(m))) byKey.set(modelKey(m), palette[byKey.size % palette.length]);
+      fusionView.colors.set(m, byKey.get(modelKey(m)));
+    }
+    const { points, compactions } = r.context;
+    if (!r.switches.length && !r.rerouted.length && !points.length && !compactions.length && r.profile.length < 2) return;
+
+    const chips = [
+      [r.switches.length, 'model switches', 'between consecutive main-agent calls'],
+      [r.rerouted.length, r.rerouted.length === 1 ? 'call served by another model' : 'calls served by another model', 'requested model differs from the model that answered'],
+      r.switchCacheWriteTokens !== undefined && [fmt(r.switchCacheWriteTokens), 'tokens re-cached after switches', 'prompt-cache write tokens on the first call after each switch'],
+      compactions.length && [compactions.length, compactions.length === 1 ? 'context compaction' : 'context compactions', 'automatic history summarization'],
+    ].filter(Boolean);
+    let html = '<h3>Model routing</h3><div class="fusion-chips">' + chips.map(([v, label, tip]) =>
+      `<span class="fusion-chip" title="${esc(tip)}"><b>${esc(String(v))}</b> ${esc(label)}</span>`).join('') + '</div>';
+
+    if (points.length) {
+      html += '<h3>Context window of the main agent</h3><p class="muted">Tokens in the conversation context against the active model\'s limit. ' +
+        'The band below shows which model served the main agent.</p>' + contextChart(r.context);
+    }
+
+    const tables = [];
+    if (r.switches.length) {
+      const maxWrite = Math.max(1, ...r.switches.map(s => s.cacheWriteTokens || 0));
+      tables.push('<div><h3>Model switches</h3><p class="muted">The first call on a new model cannot reuse the previous model\'s prompt cache, so the context is cached again.</p>' +
+        '<div class="table-wrap">' + tableHtml([
+        { label: 'Time', value: s => clock(s.start) },
+        { label: 'Chat turn', html: s => turnLink(s.turn) },
+        { label: 'Switch', html: s => `${modelCell(s.from)} <span class="muted">→</span> ${modelCell(s.to)}` },
+        { label: 'Tokens re-cached', html: s => s.cacheWriteTokens === undefined ? '–'
+          : `<span class="meter-cell">${meter(s.cacheWriteTokens / maxWrite, 'var(--c4)', `${fmt(s.cacheWriteTokens)} cache write tokens`)}${esc(fmt(s.cacheWriteTokens))}</span>` },
+        { label: 'Cache reused', num: true, value: s => (s.inputTokens && s.cacheReadTokens !== undefined ? pct(s.cacheReadTokens / s.inputTokens) : '–') },
+      ], r.switches, 'fusion-routing') + '</div></div>');
+    }
+    if (r.rerouted.length) {
+      tables.push('<div><h3>Calls served by a different model</h3><p class="muted">The requested model and the model that answered differ. The export does not record why.</p>' +
+        '<div class="table-wrap">' + tableHtml([
+        { label: 'Time', value: x => clock(x.start) },
+        { label: 'Chat turn', html: x => turnLink(x.turn) },
+        { label: 'Requested', html: x => modelCell(x.requested) },
+        { label: 'Served by', html: x => modelCell(x.served) },
+        { label: 'Tokens in / out', num: true, value: x => `${dash(x.inputTokens)} / ${dash(x.outputTokens)}` },
+        { label: 'Est. cost (USD)', num: true, value: x => dash(x.nanoAiu, estimatedCost) },
+      ], r.rerouted, 'fusion-routing') + '</div></div>');
+    }
+    html += tables.join('');
+
+    if (r.profile.length) {
+      const maxCalls = Math.max(1, ...r.profile.map(p => p.calls));
+      const roles = ROLE_SERIES.filter(s => r.profile.some(p => p.roles[s.key]));
+      const maxDuration = Math.max(1, ...r.profile.map(p => p.medianDurationMs || 0), ...r.profile.map(p => p.medianFirstChunkMs || 0));
+      const timing = (v, color, label) => (v === undefined ? '–'
+        : `<span class="meter-cell">${meter(v / maxDuration, color, `${label}: ${ms(v)}`)}${esc(ms(v))}</span>`);
+      html += '<h3>How each model was used</h3><div class="legend">' + roles.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('') + '</div>' +
+        '<div class="table-wrap">' + tableHtml([
+        { label: 'Model', html: p => modelCell(p.model) },
+        { label: 'Calls by role', html: p => `<span class="meter-cell"><span class="meter" style="width:${Math.round(20 + (100 * p.calls) / maxCalls)}px">` +
+          roles.filter(s => p.roles[s.key]).map(s => `<i title="${esc(`${s.label}: ${fmt(p.roles[s.key])}`)}" style="flex:${p.roles[s.key]};background:${s.color}"></i>`).join('') +
+          `</span>${esc(fmt(p.calls))}</span>` },
+        { label: 'Prompt cache hit', html: p => (p.cacheHitRate === undefined ? '–'
+          : `<span class="meter-cell">${meter(p.cacheHitRate, 'var(--c3)', 'Share of input tokens read from cache')}${esc(pct(p.cacheHitRate))}</span>`) },
+        { label: 'Median call duration', html: p => timing(p.medianDurationMs, 'var(--c1)', 'Median call duration') },
+        { label: 'Median time to first token', html: p => timing(p.medianFirstChunkMs, 'var(--c7)', 'Median time to first token') },
+        { label: 'Reasoning tokens', num: true, value: p => (p.reasoningTokens === undefined ? '–'
+          : p.outputTokens ? `${fmt(p.reasoningTokens)} (${pct(p.reasoningTokens / p.outputTokens)} of output)` : fmt(p.reasoningTokens)) },
+      ], r.profile, 'fusion-routing') + '</div>';
+    }
+    el.innerHTML = html;
+  }
+
+  function contextChart({ points, compactions, servedRuns }) {
+    const W = 1000, H = 240, padL = 50, padR = 12, padT = 12, plotH = 170, bandY = padT + plotH + 8, bandH = 12;
+    const times = [...points.map(p => p.t), ...servedRuns.flatMap(x => [x.start, x.end]), ...compactions.flatMap(c => [c.start, c.end])].filter(Number.isFinite);
+    const t0 = Math.min(...times), t1 = Math.max(...times), span = t1 - t0 || 1;
+    const maxY = Math.max(1, ...points.map(p => Math.max(p.tokens, p.limit || 0))) * 1.08;
+    const x = t => padL + ((t - t0) / span) * (W - padL - padR);
+    const y = v => padT + plotH - (plotH * v) / maxY;
+    let svg = '';
+    for (let i = 0; i <= 4; i++) {
+      const v = (maxY * i) / 4;
+      svg += `<line class="grid-line" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" /><text x="${padL - 6}" y="${y(v) + 3}" text-anchor="end">${fmt(v, 0)}</text>`;
+    }
+    for (let i = 0; i <= 4; i++) {
+      const t = t0 + (span * i) / 4;
+      svg += `<text x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${esc(clock(t))}</text>`;
+    }
+    const limits = points.filter(p => p.limit !== undefined);
+    if (limits.length) {
+      let d = `M${x(limits[0].t)},${y(limits[0].limit)}`;
+      for (const p of limits.slice(1)) d += ` H${x(p.t)} V${y(p.limit)}`;
+      d += ` H${x(t1)}`;
+      svg += `<path d="${d}" class="ctx-limit" />`;
+    }
+    const line = points.map(p => `${x(p.t)},${y(p.tokens)}`).join(' ');
+    svg += `<polygon points="${x(points[0].t)},${y(0)} ${line} ${x(points[points.length - 1].t)},${y(0)}" class="ctx-area" />` +
+      `<polyline points="${line}" class="ctx-line" />`;
+    for (const p of points) {
+      const tip = `${clock(p.t)}\n${fmt(p.tokens)} of ${p.limit === undefined ? '?' : fmt(p.limit)} tokens` +
+        (p.limit ? ` (${pct(p.tokens / p.limit)})` : '') + (p.messages !== undefined ? `\n${fmt(p.messages)} messages` : '');
+      svg += `<circle cx="${x(p.t)}" cy="${y(p.tokens)}" r="4" class="ctx-point"><title>${esc(tip)}</title></circle>`;
+    }
+    for (const c of compactions) {
+      const at = c.end ?? c.start;
+      const result = c.preTokens !== undefined && c.postTokens !== undefined ? `${fmt(c.preTokens)} → ${fmt(c.postTokens)} tokens` : 'no completion recorded';
+      const tip = `Compaction${c.model ? ` (${c.model})` : ''}: ${result}` +
+        (c.messagesRemoved !== undefined ? `, ${fmt(c.messagesRemoved)} messages removed` : '') +
+        (c.start !== undefined && c.end !== undefined ? `\n${clock(c.start)} – ${clock(c.end)}` : c.start !== undefined ? `\nStarted ${clock(c.start)}` : '');
+      if (c.start !== undefined && c.end !== undefined) svg += `<rect x="${x(c.start)}" y="${padT}" width="${Math.max(2, x(c.end) - x(c.start))}" height="${plotH}" class="ctx-compaction-span" />`;
+      const right = x(at) > W * 0.8;
+      svg += `<g><title>${esc(tip)}</title><line x1="${x(at)}" x2="${x(at)}" y1="${padT}" y2="${padT + plotH}" class="ctx-compaction" />` +
+        `<text x="${x(at) + (right ? -4 : 4)}" y="${padT + 10}" text-anchor="${right ? 'end' : 'start'}" class="ctx-compaction-label">${esc(c.preTokens !== undefined && c.postTokens !== undefined ? `Compacted ${fmt(c.preTokens)} → ${fmt(c.postTokens)}` : 'Compaction started')}</text></g>`;
+    }
+    if (servedRuns.length) svg += `<text x="${padL - 6}" y="${bandY + bandH - 2}" text-anchor="end">Model</text>`;
+    for (const run of servedRuns) {
+      const tip = `${run.model} · ${fmt(run.calls)} call${run.calls === 1 ? '' : 's'}\n${clock(run.start)} – ${clock(run.end)}`;
+      svg += `<rect x="${x(run.start)}" y="${bandY}" width="${Math.max(2, x(run.end) - x(run.start))}" height="${bandH}" rx="2" style="fill:${colorOf(run.model)}"><title>${esc(tip)}</title></rect>`;
+    }
+    const served = [...new Map(servedRuns.map(run => [run.model, run])).keys()];
+    const legend = '<span><i class="ctx-key-line"></i>Context tokens</span>' +
+      (limits.length ? '<span><i class="ctx-key-limit"></i>Model context limit</span>' : '') +
+      (compactions.length ? '<span><i class="ctx-key-compaction"></i>Compaction</span>' : '') +
+      served.map(m => `<span>${swatch(m)}${esc(m)}</span>`).join('');
+    return `<div class="legend">${legend}</div><div class="chart fusion-context"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Context window over time">${svg}</svg></div>`;
+  }
+
+  function focusChatTurn(e) {
+    const button = e.target.closest && e.target.closest('button[aria-controls]');
+    if (!button) return;
+    const request = $(button.getAttribute('aria-controls'));
+    if (!request) return;
+    request.open = true;
+    const summary = request.querySelector('summary');
+    summary.focus({ preventScroll: true });
+    summary.scrollIntoView({ block: 'center' });
+  }
+  $('fusionRouting').addEventListener('click', focusChatTurn);
 
   const requestLabel = i => `Chat turn ${fmt(i + 1)}`;
   const requestId = i => `fusion-request-${i + 1}`;
@@ -476,16 +635,7 @@
     renderFusionRequestOverview(shown);
   }
 
-  $('fusionRequestOverview').addEventListener('click', e => {
-    const button = e.target.closest('button[aria-controls]');
-    if (!button) return;
-    const request = $(button.getAttribute('aria-controls'));
-    if (!request) return;
-    request.open = true;
-    const summary = request.querySelector('summary');
-    summary.focus({ preventScroll: true });
-    summary.scrollIntoView({ block: 'center' });
-  });
+  $('fusionRequestOverview').addEventListener('click', focusChatTurn);
 
   // "Show more" buttons re-render the list, keeping expanded requests open.
   $('fusionInvocations').addEventListener('click', e => {

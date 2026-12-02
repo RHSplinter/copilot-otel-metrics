@@ -90,6 +90,11 @@ for *All sessions* and for untagged sessions, and is cleared when the selection 
   harnesses such as VS Code (`copilot-chat`) do not emit this marker, so their sessions stay untagged. Retired
   `hydrafusion` / `hydrafusion-max` names are recognized only for historical exports and labelled `(legacy)`.
 - **Charts.** Model call share, plus input tokens, output tokens and AI credits (Copilot's billing units) per model.
+- **Model routing.** Summary chips plus a context-window chart (main-agent `usage_info` tokens against the token
+  limit, compactions marked, served model shown as a band underneath). Tables list main-agent model switches with the
+  tokens re-cached after each switch, calls served by a different model than requested (the reason is not exported),
+  and per-model use: role (user turn, agent step, sub-agent, compaction), cache hit rate, re-cached and reasoning
+  tokens, median duration and time to first token. Dot/dash spellings of one model (`5.5` / `5-5`) are not switches.
 - **Chat turn timeline.** Compare when chat turns and model calls started on a shared local-time axis, with duration
   and estimated cost beside each row. Durations use seconds, minutes and seconds, or hours and minutes. Model colors
   and separate lanes show overlapping calls. Select a row to see its recorded result and details.
