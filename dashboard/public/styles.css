@@ -153,3 +153,23 @@ table.fusion-calls td { white-space: nowrap; }
 .fseq { gap: 4px 8px; align-items: center; }
 .fseq-step { padding: 2px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); }
 button.more { margin: 8px 0; }
+.fusion-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.fusion-chip { border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; background: var(--bg); font-size: 12px; color: var(--muted); }
+.fusion-chip b { color: var(--fg); font-size: 15px; margin-right: 2px; }
+.fusion-context svg { max-height: 280px; }
+.ctx-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.ctx-area { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: none; }
+.ctx-point { fill: transparent; }
+.ctx-point:hover { fill: var(--accent); }
+.ctx-limit { fill: none; stroke: var(--c6); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.ctx-compaction { stroke: var(--c5); stroke-width: 2; }
+.ctx-compaction-span { fill: color-mix(in srgb, var(--c5) 18%, transparent); }
+svg text.ctx-compaction-label { fill: var(--c5); font-weight: 600; }
+.legend .ctx-key-line { height: 3px; background: var(--accent); }
+.legend .ctx-key-limit { height: 0; border-top: 2px dashed var(--c6); border-radius: 0; }
+.legend .ctx-key-compaction { width: 3px; background: var(--c5); }
+table.fusion-routing td { white-space: nowrap; vertical-align: middle; }
+.meter-cell { display: flex; align-items: center; gap: 8px; min-width: 120px; font-variant-numeric: tabular-nums; }
+.meter { display: inline-flex; flex: none; width: 120px; height: 8px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.meter > i { display: block; height: 100%; }
+button.link { background: none; border: none; padding: 0; color: var(--accent) !important; text-decoration: underline; font-size: inherit; }

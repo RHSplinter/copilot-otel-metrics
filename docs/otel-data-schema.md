@@ -121,7 +121,7 @@ session-state or chat-session files.
 
 | Evidence | Harness | Result |
 |---|---|---|
-| `chat auto` span: `gen_ai.request.model=auto`, explicitly recorded zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion panel |
+| `chat auto` span: `gen_ai.request.model=auto`, explicitly recorded zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion label on Session details |
 | `gen_ai.request.model` / `gen_ai.response.model` = `hydrafusion` / `hydrafusion-max` (retired) | any | `[Fusion]` plus `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]`, historical exports only |
 | Other `auto` requests (e.g. non-zero duration) | any | not tagged |
 | Model handoffs within an invocation, several models in a session, `model_resolution` timing, prompt text, metrics | any | not evidence; never tag |
@@ -149,7 +149,9 @@ of $0.01 USD per AI credit. The field-to-credit conversion is not an invoice rec
 invocation-level credits when present, otherwise the sum of available concrete-call credits. Missing call credits make
 the sum partial; absent credit data is not zero. Invocation and call estimates are never added together.
 
-**Panel.** Model-call share, tokens and credits per model, and a numbered list of agent requests in start order.
+**Panel.** Shown as **Session details** for any single session with model calls (labelled Copilot Fusion when tagged);
+none of its data depends on Fusion, and parts without recorded values are hidden.
+Tokens and credits per model, and a numbered list of agent requests in start order.
 The timeline charts requests and their model calls at recorded start times on a shared local-time axis. Bars show
 duration, overlapping calls use separate lanes, and calls without a recorded start stay in the details. Estimated
 cost and duration appear beside each chat turn; results stay in the details. Duration uses seconds below a minute,
@@ -160,6 +162,18 @@ The list includes invocations that did not make a model call, such as cancellati
 model appear as labelled ranges in start order, not stacked by duration. Each request shows its own recorded result
 from the invocation's finish reasons or status, not from its child calls. The expanded table shows per-call results,
 including request types such as compaction. Internal provenance (source lines, span and turn IDs) is not shown.
+
+**Model routing.** Derived from recorded fields only:
+
+| Element | Source |
+|---|---|
+| Model switches | consecutive main-agent `chat` calls (excluding `github.copilot.initiator=sub-agent` and `request.type=compaction`) whose served model changes; re-cached tokens from `gen_ai.usage.cache_write.input_tokens` |
+| Served by another model | `gen_ai.response.model` differs from `gen_ai.request.model` after normalizing case and `5-5`→`5.5` |
+| Per-model use | `github.copilot.initiator`, `gen_ai.usage.cache_read.input_tokens` ÷ input tokens (calls recording both), `gen_ai.usage.reasoning.output_tokens`, span duration, `gen_ai.response.time_to_first_chunk` |
+| Context window | `github.copilot.session.usage_info` span events on main-agent `invoke_agent` spans (`current_tokens`, `token_limit`, `messages_length`) |
+| Compactions | `github.copilot.session.compaction_start` / `compaction_complete` events paired by `compaction.attempt_id` (`pre_tokens`, `post_tokens`, `messages_removed`) |
+
+The context line is not colored by model because `token_limit` does not reliably follow the served model.
 
 **Not exported today:** Fusion pattern name, participant role/stage (judge, critic, repair, …), verdict or winner,
 final source model and routing scores. In particular, a stop or model switch is not an acceptance, rejection, or

@@ -80,10 +80,13 @@ start-up `session.*` spans (such as background processes the GitHub Copilot app 
 hidden from the selector unless **Show empty** is checked; they are still included in **All sessions** totals. Copilot Fusion
 sessions are tagged `[Fusion]`; retired HydraFusion model names are tagged as legacy.
 
-### Copilot Fusion
+### Session details (Copilot Fusion)
 
-Selecting a single session tagged `[Fusion]` shows a **Copilot Fusion** section directly below the KPIs. It is hidden
-for *All sessions* and for untagged sessions, and is cleared when the selection or file changes.
+Selecting a single session shows a **Session details** section directly below the KPIs, labelled **Copilot Fusion**
+for sessions tagged `[Fusion]`. It is built from generic call telemetry, so it appears for any session that recorded
+model calls (and for Fusion sessions without them). Parts with no recorded data, such as AI credits, the context chart
+or cache/timing columns for VS Code sessions, are hidden. It is hidden for *All sessions* and is cleared when the
+selection or file changes.
 
 - **Classification.** For the Copilot CLI/app harness (`service.name=github-copilot`), a session is tagged when it
   contains a `chat auto` span (`gen_ai.request.model=auto`, zero duration, no token usage, no response model). Against
@@ -91,7 +94,13 @@ for *All sessions* and for untagged sessions, and is cleared when the selection 
   model diversity, Auto timing (`model_resolution`), prompt text and sessionless metrics never tag a session. Other
   harnesses such as VS Code (`copilot-chat`) do not emit this marker, so their sessions stay untagged. Retired
   `hydrafusion` / `hydrafusion-max` names are recognized only for historical exports and labelled `(legacy)`.
-- **Charts.** Model call share, plus input tokens, output tokens and AI credits (Copilot's billing units) per model.
+- **Charts.** Input tokens, output tokens and AI credits (Copilot's billing units) per model. Call counts per model are
+  in *LLM calls by model*, grouped by the model that answered.
+- **Model routing.** Summary chips plus a context-window chart (main-agent `usage_info` tokens against the token
+  limit, compactions marked, served model shown as a band underneath). Tables list main-agent model switches with the
+  tokens re-cached after each switch, calls served by a different model than requested (the reason is not exported),
+  and per-model use: role (user turn, agent step, sub-agent, compaction), cache hit rate, re-cached and reasoning
+  tokens, median duration and time to first token. Dot/dash spellings of one model (`5.5` / `5-5`) are not switches.
 - **Chat turn timeline.** Compare when chat turns and model calls started on a shared local-time axis, with duration
   and estimated cost beside each row. Durations use seconds, minutes and seconds, or hours and minutes. Model colors
   and separate lanes show overlapping calls. Select a row to see its recorded result and details.

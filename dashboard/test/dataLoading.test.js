@@ -409,7 +409,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   const at = id => html.indexOf(`id="${id}"`);
   assert.ok(at('kpis') < at('fusionPanel') && at('fusionPanel') < at('timeline'), 'panel is between the KPI row and Activity over time');
   assert.ok(at('fusionRequestOverview') < at('fusionInvocations'), 'timeline precedes request details');
-  assert.match(html, /<h2>Copilot Fusion<\/h2>/);
+  assert.match(html, /<h2>Session details <span class="badge" id="fusionBadge" hidden>Copilot Fusion<\/span><\/h2>/);
   assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /signature|detected by|evidence/i);
 
   const res = { attributes: { 'service.name': 'github-copilot' } };
@@ -435,6 +435,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   sel.value = 'conv-fusion';
   sel.change();
   assert.equal(panel.hidden, false);
+  assert.equal(ui.get('fusionBadge').hidden, false, 'Fusion sessions are labelled');
   const inv = ui.get('fusionInvocations');
   const overview = ui.get('fusionRequestOverview');
   const text = s => s.replace(/<[^>]+>/g, '');
@@ -458,13 +459,13 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.doesNotMatch(overview.innerHTML, /\bResult\b|Cancelled|Stopped/, 'results are only shown in the details');
   assert.match(text(rows[2][2]), /&lt;\$0\.01 \(partial\)/);
 
-  const all = ['fusionPattern', 'fusionModelShare', 'fusionModelUsage', 'fusionRequestOverview', 'fusionInvocations'].map(id => ui.get(id).innerHTML).join('');
+  const all = ['fusionPattern', 'fusionModelUsage', 'fusionRouting', 'fusionRequestOverview', 'fusionInvocations'].map(id => ui.get(id).innerHTML).join('');
   assert.doesNotMatch(all, /<img/, 'metadata is escaped');
   assert.doesNotMatch(text(all), /signature|evidence|line \d|span id|turn id|Not exported|Unavailable/i, 'no internal provenance details');
   assert.doesNotMatch(text(overview.innerHTML + inv.innerHTML), /\brequest(?:s)?\b/i, 'chat turn labels replace requests');
   assert.match(rows[0][2], /class="fusion-turn-duration">1m 40s<\/span><span>\$0\.10<\/span>/);
   assert.equal(ui.get('fusionPattern').innerHTML, '', 'pattern only shown when exported');
-  assert.match(ui.get('fusionModelShare').innerHTML, /<svg[\s\S]*claude-opus-5\.5/);
+  assert.doesNotMatch(html, /fusionModelShare/, 'calls per model are shown once, in LLM calls by model');
   assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /title="gpt-4o"[\s\S]*?<span class="sub-val">0 in<\/span><span class="sub-val">– out<\/span>/, 'recorded zero differs from missing token usage');
   assert.match(html, /Tokens and AI credits per model/);
@@ -482,10 +483,23 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
 
   sel.value = 'conv-plain';
   sel.change();
-  assert.equal(panel.hidden, true, 'hidden for sessions without the signature');
-  assert.equal(inv.innerHTML, '', 'stale contents are cleared');
+  assert.equal(panel.hidden, false, 'shown for any session with model calls');
+  assert.equal(ui.get('fusionBadge').hidden, true, 'without the Fusion label');
+  assert.equal(ui.get('fusionUsageTitle').textContent, 'Tokens per model', 'credits are omitted when none are recorded');
+  assert.equal(ui.get('fusionCreditsNote').hidden, true);
+  assert.doesNotMatch(ui.get('fusionModelUsage').innerHTML, /credits/i);
+  assert.doesNotMatch(inv.innerHTML, /Chat turn 1/, 'stale contents are replaced');
+  assert.doesNotMatch(ui.get('fusionRouting').innerHTML, /Model routing|switch/i, 'no routing chips without switches');
+  assert.match(ui.get('fusionRouting').innerHTML, /How each model was used[\s\S]*Median call duration[\s\S]*gpt-4o/);
+  assert.doesNotMatch(ui.get('fusionRouting').innerHTML, /Prompt cache hit|time to first token|Calls by role|Reasoning/, 'columns without recorded values are hidden');
+
+  sel.value = '';
+  sel.change();
+  assert.equal(panel.hidden, true, 'hidden for All sessions');
+  assert.equal(inv.innerHTML, '', 'contents are cleared');
   assert.equal(overview.innerHTML, '');
-  assert.equal(ui.get('fusionModelShare').innerHTML, '');
+  assert.equal(ui.get('fusionModelUsage').innerHTML, '');
+  assert.equal(ui.get('fusionRouting').innerHTML, '');
 
   sel.value = 'conv-fusion';
   sel.change();
@@ -525,6 +539,40 @@ test('Fusion request timeline follows pagination without charting untimed or unl
   assert.equal(chartedIds().at(-1), 22);
   assert.match(inv.innerHTML, /Chat turn 23<\/strong> <span class="muted">· Time not recorded/);
   assert.match(inv.innerHTML, /<strong>Unlinked calls<\/strong>/);
+});
+
+test('Fusion model routing charts the context window and tables switches, served-by-another-model calls and model use', async () => {
+  const res = { attributes: { 'service.name': 'github-copilot' } };
+  const at = sec => [1791969000 + sec, 0];
+  const chat = (id, sec, attrs) => ({ type: 'span', traceId: 't', spanId: id, parentSpanId: 'inv', name: 'chat', startTime: at(sec), endTime: at(sec + 1), resource: res,
+    attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.usage.input_tokens': 1000, ...attrs } });
+  const lines = [
+    { type: 'span', traceId: 't', spanId: 'auto', parentSpanId: 'inv', name: 'chat auto', startTime: at(0), endTime: at(0), resource: res, attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto' } },
+    chat('c1', 1, { 'gen_ai.request.model': 'claude-opus-5.5', 'gen_ai.response.model': 'claude-opus-5-5', 'github.copilot.initiator': 'user', 'gen_ai.usage.cache_read.input_tokens': 900 }),
+    chat('c2', 3, { 'gen_ai.request.model': 'claude-opus-5.5', 'gen_ai.response.model': '<b>luna</b>', 'github.copilot.initiator': 'agent', 'gen_ai.usage.cache_write.input_tokens': 800, 'github.copilot.nano_aiu': 2e9 }),
+    { type: 'span', traceId: 't', spanId: 'inv', name: 'invoke_agent', startTime: at(0), endTime: at(10), resource: res,
+      attributes: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv-route' },
+      events: [
+        { name: 'github.copilot.session.usage_info', time: at(1), attributes: { 'github.copilot.current_tokens': 150000, 'github.copilot.token_limit': 200000 } },
+        { name: 'github.copilot.session.compaction_start', time: at(4), attributes: { 'github.copilot.compaction.attempt_id': 'k' } },
+        { name: 'github.copilot.session.compaction_complete', time: at(5), attributes: { 'github.copilot.compaction.attempt_id': 'k', 'github.copilot.pre_tokens': 190000, 'github.copilot.post_tokens': 60000 } },
+        { name: 'github.copilot.session.usage_info', time: at(6), attributes: { 'github.copilot.current_tokens': 60000, 'github.copilot.token_limit': 272000 } },
+      ] },
+  ];
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('route.jsonl', lines.map(o => JSON.stringify(o)).join('\n')));
+  const sel = ui.get('sessionFilter');
+  sel.value = 'conv-route'; sel.change();
+  const routing = ui.get('fusionRouting').innerHTML;
+  const text = routing.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.doesNotMatch(routing, /<b>luna/, 'model names are escaped');
+  assert.match(text, /1 model switch 1 call served by another model 800 tokens re-cached after switches 1 context compaction/);
+  assert.match(routing, /<svg[^>]*aria-label="Context window over time"[\s\S]*class="ctx-limit"[\s\S]*Compacted 190\.0k → 60\.0k/);
+  assert.match(text, /Model switches .*claude-opus-5\.5 → &lt;b&gt;luna&lt;\/b&gt; .*800/, 'switch shows both models and the re-cached tokens');
+  assert.match(text, /Calls served by a different model .*Chat turn 1 claude-opus-5\.5 &lt;b&gt;luna&lt;\/b&gt; 1,000 \/ – \$0\.02/);
+  assert.match(text, /How each model was used .*User turn .*Agent step .*claude-opus-5\.5 .*90\.0%/, 'roles and cache hit rate per served model');
+  assert.match(text, /How each model was used .*Tokens re-cached .*&lt;b&gt;luna&lt;\/b&gt; [^|]*?800/, 'per-model re-cached tokens are shown');
+  assert.match(routing, /aria-controls="fusion-request-1"/, 'chat turns link to their details');
 });
 
 test('the shared timeline shows compact chat-turn durations at unit boundaries', async () => {

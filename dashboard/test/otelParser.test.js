@@ -413,6 +413,46 @@ test('keeps nested calls in their invocation with their recorded request type an
   assert.deepEqual(g.calls.map(c => [c.spanId, c.requestType, c.nestedUnder]), [['c1', undefined, undefined], ['k1', 'compaction', 'c1']]);
 });
 
+test('derives Fusion routing: switches with cache re-writes, served-by-another-model calls, main-agent context and compactions', () => {
+  const usage = (sec, tokens, limit) => ({ name: 'github.copilot.session.usage_info', time: [1791969000 + sec, 0],
+    attributes: { 'github.copilot.current_tokens': tokens, 'github.copilot.token_limit': limit, 'github.copilot.messages_length': 4 } });
+  const inv = invoke('inv', 0, 'conv-route');
+  inv.events = [
+    usage(1, 50000, 200000), usage(4, 90000, 272000),
+    { name: 'github.copilot.session.compaction_start', time: [1791969005, 0], attributes: { 'github.copilot.compaction.attempt_id': 'k', 'gen_ai.request.model': 'gpt-6.2-sol' } },
+    { name: 'github.copilot.session.compaction_complete', time: [1791969007, 0], attributes: { 'github.copilot.compaction.attempt_id': 'k',
+      'github.copilot.success': true, 'github.copilot.pre_tokens': 90000, 'github.copilot.post_tokens': 30000, 'github.copilot.messages_removed': 12 } },
+  ];
+  const sub = otelSpan({ id: 'sub', parent: 'tool', name: 'invoke_agent research', at: 3, attrs: { 'gen_ai.operation.name': 'invoke_agent' } });
+  sub.events = [usage(3, 5000, 200000)];
+  const records = P.parseJsonl([
+    autoSpan('a1', 'inv', 1, '0'),
+    chat('c1', 'inv', 2, 'claude-opus-5.5', { 'gen_ai.response.model': 'claude-opus-5-5', 'github.copilot.initiator': 'user', 'gen_ai.usage.cache_read.input_tokens': 90 }),
+    chat('c2', 'inv', 3, 'claude-opus-5.5', { 'gen_ai.response.model': 'gpt-6-luna', 'github.copilot.initiator': 'agent',
+      'gen_ai.usage.cache_write.input_tokens': 80, 'gen_ai.response.time_to_first_chunk': 1.5 }),
+    otelSpan({ id: 'tool', parent: 'inv', name: 'execute_tool task', at: 3, attrs: { 'gen_ai.operation.name': 'execute_tool' } }),
+    sub,
+    chat('s1', 'sub', 3, 'claude-sonnet-5.5', { 'github.copilot.initiator': 'sub-agent' }),
+    chat('k1', 'inv', 4, 'claude-opus-5.5', { 'gen_ai.response.model': undefined, 'github.copilot.request.type': 'compaction', 'github.copilot.initiator': 'agent' }),
+    chat('c3', 'inv', 6, 'gpt-6-luna', { 'github.copilot.initiator': 'agent', 'gen_ai.usage.cache_read.input_tokens': 100 }),
+    inv,
+  ].map(o => JSON.stringify(o)).join('\n')).records;
+  const r = P.analyze(records, { sessionId: 'conv-route' }).fusion.routing;
+  assert.deepEqual(r.switches.map(s => [s.from, s.to, s.cacheWriteTokens, s.turn]), [['claude-opus-5.5', 'gpt-6-luna', 80, 0]],
+    'dot/dash spellings are one model; sub-agent and compaction calls do not count as main-agent switches');
+  assert.equal(r.switchCacheWriteTokens, 80);
+  assert.deepEqual(r.rerouted.map(x => [x.requested, x.served, x.initiator]), [['claude-opus-5.5', 'gpt-6-luna', 'agent']]);
+  assert.deepEqual(r.context.points.map(p => [p.tokens, p.limit]), [[50000, 200000], [90000, 272000]], 'sub-agent context is excluded');
+  assert.deepEqual(r.context.compactions.map(c => [c.model, c.preTokens, c.postTokens, c.messagesRemoved, c.end - c.start]), [['gpt-6.2-sol', 90000, 30000, 12, 2000]]);
+  assert.deepEqual(r.context.servedRuns.map(x => [x.model, x.calls]), [['claude-opus-5.5', 1], ['gpt-6-luna', 2]]);
+  const luna = r.profile.find(p => p.model === 'gpt-6-luna');
+  assert.deepEqual(luna.roles, { agent: 2 });
+  assert.equal(luna.medianFirstChunkMs, 1500);
+  assert.equal(luna.cacheHitRate, 1, 'only calls with a recorded cache read count toward the hit rate');
+  assert.deepEqual(r.profile.find(p => p.model === 'claude-opus-5.5').roles, { user: 1, compaction: 1 });
+  assert.deepEqual(r.profile.find(p => p.model === 'claude-sonnet-5.5').roles, { 'sub-agent': 1 });
+});
+
 test('preserves call-free requests and counts available call credits without adding the request total', () => {
   const nanoAiu = 'github.copilot.nano_aiu';
   const priced = chat('priced', 'work', 2, 'gpt-6.1-sol', { [nanoAiu]: 1500000000 });

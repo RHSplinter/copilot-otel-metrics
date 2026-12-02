@@ -1020,6 +1020,105 @@
   const addOpt = (a, b) => (b === undefined ? a : (a || 0) + b);
   const spanError = r => r.attributes['error.type'] || (r.status?.code === 2 ? r.status.message || 'error' : undefined);
 
+  // Model ids are exported with dots or dashes in the version (claude-opus-5.5 / claude-opus-5-5).
+  const sameModelKey = m => String(m || '').toLowerCase().replace(/(\d)-(?=\d)/g, '$1.');
+  const median = xs => {
+    if (!xs.length) return undefined;
+    const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+
+  /**
+   * Derived Fusion routing view: model switches on the main agent (with the cache re-write they cost), calls served by a
+   * different model than requested, the main agent's context window over time, compactions and a per-model profile.
+   * Every list is built only from attributes and span events present in the export.
+   */
+  function fusionRouting(invocations, spans, onMainAgent) {
+    // The served model, spelled like the requested model when both name the same one.
+    const served = c => (c.requestModel && (!c.responseModel || sameModelKey(c.requestModel) === sameModelKey(c.responseModel))
+      ? c.requestModel : c.responseModel || 'unknown');
+    const roleOf = c => (c.requestType === 'compaction' ? 'compaction' : c.initiator || 'unknown');
+    const calls = invocations.flatMap((g, turn) => g.calls.map(call => ({ call, turn: g.linked ? turn : undefined })))
+      .filter(x => x.call.start !== undefined).sort((x, y) => x.call.start - y.call.start);
+    const mainCalls = calls.filter(x => x.call.initiator !== 'sub-agent' && x.call.requestType !== 'compaction');
+
+    const switches = [];
+    for (let i = 1; i < mainCalls.length; i++) {
+      const prev = mainCalls[i - 1].call, { call, turn } = mainCalls[i];
+      if (sameModelKey(served(prev)) === sameModelKey(served(call))) continue;
+      switches.push({ start: call.start, turn, from: served(prev), to: served(call), initiator: call.initiator,
+        inputTokens: call.inputTokens, cacheReadTokens: call.cacheReadTokens, cacheWriteTokens: call.cacheWriteTokens });
+    }
+
+    const rerouted = calls.filter(({ call: c }) => c.requestModel && c.responseModel && sameModelKey(c.requestModel) !== sameModelKey(c.responseModel))
+      .map(({ call: c, turn }) => ({ start: c.start, turn, requested: c.requestModel, served: c.responseModel, initiator: c.initiator,
+        inputTokens: c.inputTokens, outputTokens: c.outputTokens, nanoAiu: c.nanoAiu }));
+
+    // Which model served the main agent over time, as runs of consecutive calls.
+    const servedRuns = [];
+    for (const { call } of mainCalls) {
+      const model = served(call), end = call.start + (Number.isFinite(call.durationMs) ? Math.max(call.durationMs, 0) : 0);
+      const last = servedRuns[servedRuns.length - 1];
+      if (last && sameModelKey(last.model) === sameModelKey(model)) { last.end = Math.max(last.end, end); last.calls++; }
+      else servedRuns.push({ model, start: call.start, end, calls: 1 });
+    }
+    const points = [];
+    const compactionById = new Map();
+    for (const s of spans) {
+      if (!s.events.length || !onMainAgent(s)) continue;
+      for (const e of s.events) {
+        if (!isObject(e) || !isObject(e.attributes)) continue;
+        const a = e.attributes, t = toMs(e.time);
+        if (t === undefined) continue;
+        if (e.name === 'github.copilot.session.usage_info') {
+          const tokens = optNum(a['github.copilot.current_tokens']);
+          if (tokens !== undefined) points.push({ t, tokens, limit: optNum(a['github.copilot.token_limit']), messages: optNum(a['github.copilot.messages_length']) });
+        } else if (/^github\.copilot\.session\.compaction_(start|complete)$/.test(e.name)) {
+          const id = a['github.copilot.compaction.attempt_id'] || `${e.name}@${t}`;
+          const c = compactionById.get(id) || { trigger: a['github.copilot.compaction.trigger'], execution: a['github.copilot.compaction.execution'] };
+          if (e.name.endsWith('start')) Object.assign(c, { start: t, model: a[MODEL_REQ] });
+          else Object.assign(c, { end: t, success: a['github.copilot.success'], preTokens: optNum(a['github.copilot.pre_tokens']),
+            postTokens: optNum(a['github.copilot.post_tokens']), tokensRemoved: optNum(a['github.copilot.tokens_removed']),
+            messagesRemoved: optNum(a['github.copilot.messages_removed']) });
+          compactionById.set(id, c);
+        }
+      }
+    }
+    points.sort((x, y) => x.t - y.t);
+    const compactions = [...compactionById.values()].sort((x, y) => (x.start ?? x.end) - (y.start ?? y.end));
+
+    const profiles = new Map();
+    for (const { call: c } of calls) {
+      const key = sameModelKey(served(c));
+      let p = profiles.get(key);
+      if (!p) {
+        p = { model: served(c), calls: 0, roles: {}, durations: [], firstChunks: [], cachedInput: 0, cacheableInput: 0,
+          cacheWriteTokens: undefined, reasoningTokens: undefined, outputTokens: undefined };
+        profiles.set(key, p);
+      }
+      p.calls++;
+      inc(p.roles, roleOf(c));
+      if (Number.isFinite(c.durationMs)) p.durations.push(c.durationMs);
+      if (c.firstChunkMs !== undefined) p.firstChunks.push(c.firstChunkMs);
+      if (c.inputTokens && c.cacheReadTokens !== undefined) { p.cacheableInput += c.inputTokens; p.cachedInput += c.cacheReadTokens; }
+      p.cacheWriteTokens = addOpt(p.cacheWriteTokens, c.cacheWriteTokens);
+      p.reasoningTokens = addOpt(p.reasoningTokens, c.reasoningTokens);
+      p.outputTokens = addOpt(p.outputTokens, c.outputTokens);
+    }
+    const profile = [...profiles.values()].map(p => ({
+      model: p.model, calls: p.calls, roles: p.roles,
+      cacheHitRate: p.cacheableInput ? Math.min(1, p.cachedInput / p.cacheableInput) : undefined,
+      cacheWriteTokens: p.cacheWriteTokens, reasoningTokens: p.reasoningTokens, outputTokens: p.outputTokens,
+      medianDurationMs: median(p.durations), medianFirstChunkMs: median(p.firstChunks),
+    })).sort((x, y) => y.calls - x.calls);
+
+    return {
+      switches, rerouted, profile,
+      context: { points, compactions, servedRuns },
+      switchCacheWriteTokens: switches.reduce((sum, s) => addOpt(sum, s.cacheWriteTokens), undefined),
+    };
+  }
+
   /**
    * Fusion evidence and observed model orchestration for one session's records. Only relationships present in the export
    * are reconstructed: calls are grouped under their nearest `invoke_agent` ancestor (resolved by trace + span id,
@@ -1126,6 +1225,9 @@
         requestModel: a[MODEL_REQ], responseModel: a[MODEL_RES],
         finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
         inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]), cacheReadTokens: optNum(a['gen_ai.usage.cache_read.input_tokens']),
+        cacheWriteTokens: optNum(a['gen_ai.usage.cache_write.input_tokens']), reasoningTokens: optNum(a['gen_ai.usage.reasoning.output_tokens']),
+        firstChunkMs: hasValue(optNum(a['gen_ai.response.time_to_first_chunk'])) ? optNum(a['gen_ai.response.time_to_first_chunk']) * 1000 : undefined,
+        initiator: hasValue(a['github.copilot.initiator']) ? String(a['github.copilot.initiator']) : undefined,
         nanoAiu: optNum(a['github.copilot.nano_aiu']), error: spanError(r), statusCode: r.status?.code,
         turnId: hasValue(a['github.copilot.turn_id']) ? String(a['github.copilot.turn_id']) : undefined,
         interactionId: a['github.copilot.interaction_id'],
@@ -1212,6 +1314,13 @@
       if (prev[prev.length - 1].model !== next[0].model) switchesBetweenInvocations++;
     }
     const unlinked = invocations.find(g => !g.linked);
+    // Context-window events belong to the main agent only (sub-agents keep their own context).
+    const onMainAgent = s => {
+      if (!isFirstSpan(s)) return false;
+      const inv = isInvoke(s) ? s : invocationOf(s);
+      return !inv || !invocationOf(inv);
+    };
+    const routing = fusionRouting(invocations, spans, onMainAgent);
 
     const scopedHarnesses = Object.keys(harnesses).filter(h => FUSION_SIGNATURE_HARNESSES.has(h));
     const otherHarnesses = Object.keys(harnesses).filter(h => !FUSION_SIGNATURE_HARNESSES.has(h));
@@ -1245,6 +1354,7 @@
         interactions: new Set(invocations.flatMap(g => g.interactionIds)).size,
       },
       invocations,
+      routing,
       warnings,
     };
   }
