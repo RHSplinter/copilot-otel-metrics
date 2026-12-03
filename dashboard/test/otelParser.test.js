@@ -221,16 +221,29 @@ test('labels CLI sessions from OTel git attributes, following branch renames to 
   });
   const byId = Object.fromEntries(P.listSessions([
     span('renamer', 1, { 'github.copilot.git.branch': 'octo-bookish-goggles' }),
-    span('renamer', 3, { 'github.copilot.git.branch': 'octo-otel-setup' }),
+    span('renamer', 2.5, { 'github.copilot.git.branch': 'octo-bookish-goggles', 'gen_ai.tool.name': '91a7f4196598fe2bc70c8910b88b9f7133a421fc7a0ebdb77d15cb9c867c4f84' }),
+    span('renamer', 3, { 'github.copilot.git.branch': 'otel-setup' }),
     span('sibling', 2, { 'github.copilot.git.branch': 'octo-bookish-goggles' }),
     span('switcher', 4, { 'github.copilot.git.branch': 'main' }),
     span('switcher', 5, { 'github.copilot.git.branch': 'feature' }),
     span('mainline', 6, { 'github.copilot.git.branch': 'main' }),
+    span('hopper', 7, { 'github.copilot.git.branch': 'feature-a' }),
+    span('hopper', 8, { 'github.copilot.git.branch': 'feature-b' }),
+    span('onA', 6.5, { 'github.copilot.git.branch': 'feature-a' }),
+    span('undated', undefined, { 'github.copilot.git.branch': 'feature-c', 'gen_ai.tool.name': 'rename_branch' }),
+    span('undated', undefined, { 'github.copilot.git.branch': 'feature-d' }),
+    span('onC', 9, { 'github.copilot.git.branch': 'feature-c' }),
+    span('appRenamer', 10, { 'github.copilot.git.branch': 'octo-sleepy-panda' }),
+    span('appRenamer', 11, { 'github.copilot.git.branch': 'octo-fix-login' }),
+    span('onPanda', 10.5, { 'github.copilot.git.branch': 'octo-sleepy-panda' }),
   ]).map(s => [s.id, s]));
-  assert.equal(byId.renamer.label, 'octo/app @ octo-otel-setup');
-  assert.equal(byId.sibling.label, 'octo/app @ octo-otel-setup');
+  assert.equal(byId.renamer.label, 'octo/app @ otel-setup');
+  assert.equal(byId.sibling.label, 'octo/app @ otel-setup');
   assert.equal(byId.switcher.label, 'octo/app @ feature');
   assert.equal(byId.mainline.label, 'octo/app @ main', 'switching away from a default branch is not a rename');
+  assert.equal(byId.onA.label, 'octo/app @ feature-a', 'switching branches without rename_branch is not a rename');
+  assert.equal(byId.onC.label, 'octo/app @ feature-c', 'undated branch sightings are not a rename');
+  assert.equal(byId.onPanda.label, 'octo/app @ octo-fix-login', 'app renames of generated worktree branches propagate');
 });
 
 test('never labels sessions from captured prompt/response content', () => {

@@ -37,9 +37,11 @@ the first of the following. It never uses captured prompt/response content.
 
 1. Repo @ latest branch, from `github.copilot.git.repository` / `github.copilot.git.branch` (CLI 1.0.115+) or
    `copilot_chat.repo.remote_url` / `copilot_chat.repo.head_branch_name` (VS Code edit events), plus the most-edited
-   `copilot_chat.file.relative_path`. When one session sees a generated worktree branch and then a different, later
-   branch (a rename), other sessions last seen on the old name get the new one. Switching away from `main`, `master`,
-   `trunk` or `develop` is not treated as a rename.
+   `copilot_chat.file.relative_path`. When timestamped spans show one session's old branch directly before a new one,
+   other sessions last seen on the old name get the new one. This applies only if the session called the
+   `rename_branch` tool (`gen_ai.tool.name` only, not its arguments) or the old name is a generated worktree branch
+   (`<prefix>-<word>-<word>`) and the new name keeps its prefix. Other branch switches, undated sightings, and
+   switches away from `main`, `master`, `trunk` or `develop` are not treated as renames.
 2. The most-edited file, else the shortened session ID with the most-used `gen_ai.skill.name`.
 
 Older CLI sessions (before 1.0.115) often have only the ID.

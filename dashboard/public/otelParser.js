@@ -702,6 +702,14 @@
   }
 
   const DEFAULT_BRANCH = /^(main|master|trunk|develop)$/;
+  // Copilot CLI reports app tool names as sha256(name); this is sha256('rename_branch').
+  const RENAME_BRANCH_TOOL = new Set(['rename_branch', '91a7f4196598fe2bc70c8910b88b9f7133a421fc7a0ebdb77d15cb9c867c4f84']);
+  // GitHub Copilot app worktree branches start as `<prefix>-<word>-<word>` (e.g. `octo-bookish-goggles`) and keep the
+  // prefix when the app renames them.
+  const isGeneratedRename = (from, to) => {
+    const m = /^([a-z0-9]+)-[a-z]+-[a-z]+$/.exec(from);
+    return !!m && to.startsWith(m[1] + '-');
+  };
 
   /**
    * Lists distinct sessions: one per VS Code window (resource `session.id`) and one per Copilot CLI / agent host
@@ -711,7 +719,8 @@
    * `github.copilot.git.branch` on CLI spans, `copilot_chat.repo.remote_url` / `copilot_chat.repo.head_branch_name`
    * on VS Code events), plus the most-edited file (`copilot_chat.file.relative_path`); else the (shortened) session id
    * with the most-used skill (`gen_ai.skill.name`).
-   * A branch renamed during one session (e.g. by `rename_branch`) relabels other sessions last seen on the old name.
+   * A branch renamed during one session (by the `rename_branch` tool, or the app renaming a generated worktree branch)
+   * relabels other sessions last seen on the old name.
    * `tags` is `['Fusion', ...legacy variants]` when the session matches the OTel Fusion signature (see fusionEvidence) or
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
    * `empty` is true for CLI sessions whose only records are `session.*` or `vscode.agent_host.session` lifecycle spans and no
@@ -747,25 +756,29 @@
         }
         const file = a['copilot_chat.file.relative_path'];
         if (typeof file === 'string' && file) s.files[file] = (s.files[file] || 0) + 1;
+        if (RENAME_BRANCH_TOOL.has(a['gen_ai.tool.name'])) s.renamedBranch = true;
         const skill = a['gen_ai.skill.name'];
         if (typeof skill === 'string' && skill) s.skills[skill] = (s.skills[skill] || 0) + 1;
       }
     }
     const list = [...sessions.values()].sort((a, b) => (b.last ?? -Infinity) - (a.last ?? -Infinity));
-    // Old -> new branch name when one session saw a generated branch and then a different, later one.
+    // Old -> new branch name, only when dated sightings show the old branch directly before the new one and either the
+    // session called the `rename_branch` tool (name only, never its arguments) or the old name is a generated worktree
+    // branch the app renamed. Ordinary branch switches are not renames.
     const renamed = {};
     for (const s of list) {
-      const seen = Object.entries(s.branches).sort((x, y) => x[1] - y[1]).map(([k]) => k);
-      for (let i = 0; i < seen.length - 1; i++) {
-        const [repo, from] = seen[i].split('\n');
-        const later = seen[seen.length - 1].split('\n');
-        if (later[0] === repo && !DEFAULT_BRANCH.test(from) && !DEFAULT_BRANCH.test(later[1])) renamed[seen[i]] = later[1];
-      }
+      const seen = Object.entries(s.branches).filter(([, t]) => Number.isFinite(t)).sort((x, y) => x[1] - y[1]).map(([k]) => k);
+      if (seen.length < 2) continue;
+      const [repo, from] = seen[seen.length - 2].split('\n');
+      const [laterRepo, to] = seen[seen.length - 1].split('\n');
+      if (laterRepo === repo && !DEFAULT_BRANCH.test(from) && !DEFAULT_BRANCH.test(to) &&
+        (s.renamedBranch || isGeneratedRename(from, to))) renamed[seen[seen.length - 2]] = to;
     }
     for (const s of list) {
       s.fusion.legacy.sort();
       s.empty = s.cli && !s.active;
       delete s.active;
+      delete s.renamedBranch;
       s.fusion.detected = s.fusion.signature > 0 || s.fusion.legacy.length > 0;
       s.tags = s.fusion.detected ? [FUSION_TAG, ...s.fusion.legacy.map(legacyTag)] : [];
       const repos = Object.keys(s.repos).sort((x, y) => s.repos[y] - s.repos[x]);
