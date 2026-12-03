@@ -77,6 +77,7 @@ from the source code. `recordMetric` → histogram, `incrementCounter` → count
 | `copilot_chat.edit.acceptance.count`, `copilot_chat.chat_edit.outcome.count` | counter | `copilot_chat.edit.source`, `copilot_chat.edit.outcome`, `copilot_chat.language_id` |
 | `copilot_chat.edit.survival.four_gram` / `.no_revert` | histogram (0–1) | `copilot_chat.edit.source`, `copilot_chat.time_delay_ms` |
 | `copilot_chat.lines_of_code.count` | counter | `type` (added/removed), `copilot_chat.language_id` |
+| `github.copilot.code.lines_added` / `.lines_removed` (Copilot CLI / agent host) | counter, lines | `gen_ai.request.model` only: no language and no session, so the dashboard counts them in **All sessions** (and the `(no session.id)` bucket) under the language `(not reported: Copilot CLI)` |
 | `copilot_chat.user.action.count`, `copilot_chat.user.feedback.count` | counter | `action` / `rating` |
 | `copilot_chat.agent.edit_response.count`, `copilot_chat.agent.summarization.count` | counter | `outcome` |
 | `copilot_chat.pull_request.count`, `copilot_chat.cloud.session.count`, `copilot_chat.cloud.pr_ready.count` | counter | `partner_agent` (cloud session) |

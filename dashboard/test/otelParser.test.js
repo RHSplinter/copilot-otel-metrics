@@ -141,6 +141,23 @@ test('parses real SDK file-exporter output (fixture produced with Copilot export
   assert.equal(dur.value.sum, 6.5);
 });
 
+test('counts Copilot CLI github.copilot.code.lines_added/removed metrics without double counting cumulative exports', () => {
+  const res = { attributes: { 'service.name': 'github-copilot', 'service.version': '1.0.115' } };
+  const point = (name, model, end, value) => ({ type: 'metric', name, unit: '{line}', dataPoints: [{ attributes: { 'gen_ai.provider.name': 'github', 'gen_ai.request.model': model }, startTime: [1791289975, 0], endTime: [end, 0], value }], resource: res });
+  const text = [
+    point('github.copilot.code.lines_added', 'auto', 1791290000, 100),
+    point('github.copilot.code.lines_added', 'auto', 1791290060, 173),
+    point('github.copilot.code.lines_added', 'gpt-6-luna', 1791290060, 7),
+    point('github.copilot.code.lines_removed', 'auto', 1791290060, 20),
+  ].map(o => JSON.stringify(o)).join('\n');
+  const a = P.analyzeJsonl(text);
+  assert.equal(a.summary.linesAdded, 180);
+  assert.equal(a.summary.linesRemoved, 20);
+  const [lang] = a.edits.byLanguage;
+  assert.deepEqual([lang.added, lang.removed], [180, 20]);
+  assert.match(lang.language, /not reported/);
+});
+
 test('labels sessions with repo/branch from workspace metadata, falling back to session id', () => {
   const cli = { _rawAttributes: [['service.name', 'github-copilot'], ['service.version', '1.0.92']] };
   const noRepo = { _rawAttributes: [['service.name', 'copilot-chat'], ['session.id', '9c2d7767-aaaa-bbbb-cccc-1234567890ab1791790200000']] };

@@ -631,6 +631,8 @@
   }
 
   const NO_SESSION_ID = '(no session.id)';
+  /** byLanguage bucket for Copilot CLI line counters, which carry no language attribute. */
+  const CLI_LANGUAGE = '(not reported: Copilot CLI)';
 
   // ---------------------------------------------------------------------------
   // Copilot Fusion evidence
@@ -1602,6 +1604,10 @@
       if (a.name === 'copilot_chat.lines_of_code.count') {
         const L = langEntry(a.attributes['copilot_chat.language_id'] || 'unknown');
         if (a.attributes.type === 'removed') { edits.linesRemoved += v; L.removed += v; } else { edits.linesAdded += v; L.added += v; }
+      } else if (a.name === 'github.copilot.code.lines_added' || a.name === 'github.copilot.code.lines_removed') {
+        // Copilot CLI / agent host: process-wide counters per model, without language or session attributes
+        const L = langEntry(CLI_LANGUAGE);
+        if (a.name.endsWith('removed')) { edits.linesRemoved += v; L.removed += v; } else { edits.linesAdded += v; L.added += v; }
       } else if (a.name === 'copilot_chat.edit.acceptance.count') {
         const src = a.attributes['copilot_chat.edit.source'] || 'unknown';
         const S = edits.bySource[src] || (edits.bySource[src] = { source: src, accepted: 0, rejected: 0 });
