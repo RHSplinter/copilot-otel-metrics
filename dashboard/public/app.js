@@ -261,6 +261,7 @@
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
     const context = $('clientContext');
     const overview = $('clientOverview');
+    overview.hidden = !selected;
     if (selected) {
       context.textContent = 'Selected session';
       overview.innerHTML = tableHtml([
@@ -279,22 +280,17 @@
       return;
     }
 
-    context.textContent = 'Session counts by client';
+    context.textContent = 'Sessions per client';
     const sessions = (state.sessions || []).filter(s => !s.empty && s.id !== window.CopilotOtel.NO_SESSION_ID && s.client);
     const counts = {};
     for (const s of sessions) counts[s.client] = (counts[s.client] || 0) + 1;
-    const rows = Object.entries(counts)
-      .sort((a, b) => b[1] - a[1])
-      .map(([client, n]) => ({ client, sessions: n }));
-    overview.innerHTML = tableHtml([
-      { label: 'Client', value: r => r.client },
-      { label: 'Sessions', value: r => fmt(r.sessions), num: true },
-    ], rows, 'client-table');
-    renderClientTimeline(sessions, rows.map(r => r.client));
+    const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    renderClientTimeline(sessions, rows);
   }
 
   // Stacked columns of sessions started per day (or week for long ranges), one series per client
-  function renderClientTimeline(sessions, clients) {
+  function renderClientTimeline(sessions, rows) {
+    const clients = rows.map(r => r[0]);
     const started = sessions.filter(s => s.first);
     const min = Math.min(...started.map(s => s.first)), max = Math.max(...started.map(s => s.first));
     const weekly = started.length && max - min > 60 * 86400e3;
@@ -321,7 +317,7 @@
       }
     }
     const day = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    columns($('clientSide'), buckets, clients.map((c, i) => ({ key: keys[i], label: c })), {
+    columns($('clientSide'), buckets, clients.map((c, i) => ({ key: keys[i], label: c, legend: `${c} (${fmt(rows[i][1])})` })), {
       formatX: t => (weekly ? 'Week of ' : '') + day(t),
       formatTick: day,
       empty: 'No timestamped sessions',

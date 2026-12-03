@@ -19,7 +19,7 @@
   }
 
   function legend(series) {
-    return '<div class="legend">' + series.map((s, i) => `<span><i style="background:${s.color || COLORS[i % COLORS.length]}"></i>${esc(s.label)}</span>`).join('') + '</div>';
+    return '<div class="legend">' + series.map((s, i) => `<span><i style="background:${s.color || COLORS[i % COLORS.length]}"></i>${esc(s.legend || s.label)}</span>`).join('') + '</div>';
   }
 
   function none(text) {
