@@ -701,12 +701,62 @@
     return best;
   }
 
+  function parseJsonValue(v) {
+    if (typeof v !== 'string') return v;
+    try { return JSON.parse(v); } catch (_) { return undefined; }
+  }
+
+  /** First text part of the given role in a captured `gen_ai.input/output.messages` value. */
+  function messageText(raw, role) {
+    const msgs = parseJsonValue(raw);
+    if (!Array.isArray(msgs)) return undefined;
+    for (const m of msgs) {
+      if (!m || m.role !== role || !Array.isArray(m.parts)) continue;
+      for (const p of m.parts) if (p && p.type === 'text' && typeof p.content === 'string' && p.content.trim()) return p.content;
+    }
+    return undefined;
+  }
+
+  /** Drops injected `<tag>…</tag>` context blocks (e.g. `<current_datetime>`), `<|token|>` markers and extra whitespace. */
+  function promptTitle(text) {
+    const t = String(text).replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, ' ').replace(/<\|[^|]*\|>|<\/?[\w-]+[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const file = t.match(/^current_file_path:\s*(\S+)/);
+    if (file) return 'Editing ' + file[1].split(/[\\/]/).pop();
+    return t.length >= 4 ? t : undefined;
+  }
+
+  // Captured content (OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT / captureContent) that names a session.
+  function sessionTitleEvidence(r) {
+    const a = r.attributes;
+    const tool = a['gen_ai.tool.name'] || a['github.copilot.external_tool.name'];
+    if (tool === 'rename_session' && a['gen_ai.tool.call.arguments']) {
+      const args = parseJsonValue(a['gen_ai.tool.call.arguments']);
+      if (args && typeof args.title === 'string' && args.title.trim()) return { rename: args.title.trim() };
+    }
+    if (a['gen_ai.agent.name'] === 'title' && a['gen_ai.output.messages']) {
+      const title = messageText(a['gen_ai.output.messages'], 'assistant');
+      if (title) return { generated: title.trim().replace(/^["']|["']$/g, '') };
+    }
+    if (a['gen_ai.input.messages'] && (r.name === 'invoke_agent' || a['gen_ai.operation.name'] === 'invoke_agent')) {
+      const text = messageText(a['gen_ai.input.messages'], 'user');
+      const prompt = text && promptTitle(text);
+      if (prompt) return { prompt };
+    }
+    return undefined;
+  }
+
+  const DEFAULT_BRANCH = /^(main|master|trunk|develop)$/;
+
   /**
    * Lists distinct sessions: one per VS Code window (resource `session.id`) and one per Copilot CLI / agent host
    * session (`gen_ai.conversation.id`, see sessionResolver).
-   * OTel has no session title; `label` is the CLI session name from `options.sessionInfo` (local session store),
-   * else the workspace repo/branch that Copilot attaches to edit events (`copilot_chat.repo.remote_url`,
-   * `copilot_chat.repo.head_branch_name`), falling back to the (shortened) session id.
+   * OTel has no session title attribute. `label` is, in order: the CLI session name from `options.sessionInfo` (local
+   * session store, optional); from captured content, the latest `rename_session` title, the latest VS Code `title`
+   * agent output, or the first user prompt; the repo @ latest branch (`github.copilot.git.repository` /
+   * `github.copilot.git.branch` on CLI spans, `copilot_chat.repo.remote_url` / `copilot_chat.repo.head_branch_name`
+   * on VS Code events), plus the most-edited file (`copilot_chat.file.relative_path`); else the (shortened) session id
+   * with the most-used skill (`gen_ai.skill.name`).
+   * A branch renamed during one session (e.g. by `rename_branch`) relabels other sessions last seen on the old name.
    * `tags` is `['Fusion', ...legacy variants]` when the session matches the OTel Fusion signature (see fusionEvidence) or
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
    * `empty` is true for CLI sessions whose only records are `session.*` or `vscode.agent_host.session` lifecycle spans and no
@@ -722,7 +772,7 @@
       const id = sessionOf(r);
       let s = sessions.get(id);
       if (!s) {
-        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, tags: [], fusion: { signature: 0, legacy: [] } };
+        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, files: {}, skills: {}, titles: {}, tags: [], fusion: { signature: 0, legacy: [] } };
         sessions.set(id, s);
       }
       s.records++;
@@ -735,15 +785,39 @@
         const ev = id === NO_SESSION_ID ? undefined : fusionEvidence(r);
         if (ev?.signature) s.fusion.signature++;
         if (ev?.legacy) for (const variant of ev.legacy) if (!s.fusion.legacy.includes(variant)) s.fusion.legacy.push(variant);
-        const repo = repoNameFromUrl(a['copilot_chat.repo.remote_url']);
+        const repo = repoNameFromUrl(a['copilot_chat.repo.remote_url'] || a['github.copilot.git.repository']);
         if (repo) {
           s.repos[repo] = (s.repos[repo] || 0) + 1;
-          const branch = a['copilot_chat.repo.head_branch_name'];
-          if (branch) s.branches[repo + '\n' + branch] = (s.branches[repo + '\n' + branch] || 0) + 1;
+          const branch = a['copilot_chat.repo.head_branch_name'] || a['github.copilot.git.branch'];
+          // Latest sighting per branch: a renamed branch replaces the generated one.
+          if (branch) { const k = repo + '\n' + branch; s.branches[k] = Math.max(s.branches[k] ?? -Infinity, t ?? -Infinity); }
+        }
+        const file = a['copilot_chat.file.relative_path'];
+        if (typeof file === 'string' && file) s.files[file] = (s.files[file] || 0) + 1;
+        const skill = a['gen_ai.skill.name'];
+        if (typeof skill === 'string' && skill) s.skills[skill] = (s.skills[skill] || 0) + 1;
+        if (id !== NO_SESSION_ID && !s.titles.rename) {
+          const title = sessionTitleEvidence(r);
+          if (title?.rename || title?.generated) {
+            const key = title.rename ? 'rename' : 'generated';
+            if (!s.titles[key] || (t ?? -Infinity) >= s.titles[key].t) s.titles[key] = { t: t ?? -Infinity, text: title.rename || title.generated };
+          } else if (title?.prompt) {
+            if (!s.titles.prompt || (t ?? Infinity) < s.titles.prompt.t) s.titles.prompt = { t: t ?? Infinity, text: title.prompt };
+          }
         }
       }
     }
     const list = [...sessions.values()].sort((a, b) => (b.last ?? -Infinity) - (a.last ?? -Infinity));
+    // Old -> new branch name when one session saw a generated branch and then a different, later one.
+    const renamed = {};
+    for (const s of list) {
+      const seen = Object.entries(s.branches).sort((x, y) => x[1] - y[1]).map(([k]) => k);
+      for (let i = 0; i < seen.length - 1; i++) {
+        const [repo, from] = seen[i].split('\n');
+        const later = seen[seen.length - 1].split('\n');
+        if (later[0] === repo && !DEFAULT_BRANCH.test(from) && !DEFAULT_BRANCH.test(later[1])) renamed[seen[i]] = later[1];
+      }
+    }
     for (const s of list) {
       s.fusion.legacy.sort();
       s.empty = s.cli && !s.active;
@@ -752,24 +826,36 @@
       s.tags = s.fusion.detected ? [FUSION_TAG, ...s.fusion.legacy.map(legacyTag)] : [];
       const repos = Object.keys(s.repos).sort((x, y) => s.repos[y] - s.repos[x]);
       s.repo = repos[0];
-      const branchKey = s.repo && topKey(Object.fromEntries(Object.entries(s.branches).filter(([k]) => k.startsWith(s.repo + '\n'))));
-      s.branch = branchKey ? branchKey.split('\n')[1] : undefined;
+      const branchKey = s.repo && Object.keys(s.branches).filter(k => k.startsWith(s.repo + '\n'))
+        .sort((x, y) => s.branches[y] - s.branches[x])[0];
+      s.branch = branchKey ? renamed[branchKey] || branchKey.split('\n')[1] : undefined;
       s.repos = repos;
       delete s.branches;
+      const files = Object.keys(s.files).sort((x, y) => s.files[y] - s.files[x]);
+      delete s.files;
+      const skills = Object.keys(s.skills).sort((x, y) => s.skills[y] - s.skills[x]);
+      delete s.skills;
+      const titles = s.titles;
+      delete s.titles;
       const meta = info[s.id];
       if (meta && !s.repo && meta.repository) {
         s.repo = meta.repository;
         s.branch = meta.branch;
         s.repos = [meta.repository];
       }
-      if (meta && meta.name) {
-        s.label = meta.name;
+      const title = (meta && meta.name) || titles.rename?.text || titles.generated?.text || titles.prompt?.text;
+      if (title) {
+        s.label = title;
       } else if (s.repo) {
-        s.label = s.repo + (s.branch ? ' @ ' + s.branch : '') + (repos.length > 1 ? ` (+${repos.length - 1})` : '');
+        s.label = s.repo + (s.branch ? ' @ ' + s.branch : '') + (repos.length > 1 ? ` (+${repos.length - 1})` : '') +
+          (files.length ? ' · ' + files[0].split('/').pop() + (files.length > 1 ? ` (+${files.length - 1})` : '') : '');
+      } else if (files.length) {
+        s.label = files[0].split('/').pop() + (files.length > 1 ? ` (+${files.length - 1} files)` : '');
       } else if (s.id === NO_SESSION_ID) {
         s.label = s.serviceName ? `${s.serviceName} ${NO_SESSION_ID}` : NO_SESSION_ID;
       } else {
-        s.label = s.id.length > 16 ? `${s.id.slice(0, 8)}…${s.id.slice(-4)}` : s.id;
+        s.label = (s.id.length > 16 ? `${s.id.slice(0, 8)}…${s.id.slice(-4)}` : s.id) +
+          (skills.length ? ` · skill ${skills[0]}` + (skills.length > 1 ? ` (+${skills.length - 1})` : '') : '');
       }
     }
     return list;

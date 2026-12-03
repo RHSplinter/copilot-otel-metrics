@@ -217,6 +217,57 @@ test('splits Copilot CLI records per conversation, tags HydraFusion and uses CLI
   assert.equal(P.analyze(records, { sessionId: 'conv-a' }).summary.spans, 2);
 });
 
+test('labels CLI sessions from OTel git attributes, following branch renames to sibling sessions', () => {
+  const span = (conv, start, attributes) => ({
+    kind: 'span', name: 'invoke_agent', start, resource: { 'service.name': 'github-copilot' },
+    attributes: Object.assign({ 'gen_ai.conversation.id': conv, 'github.copilot.git.repository': 'octo/app' }, attributes),
+  });
+  const byId = Object.fromEntries(P.listSessions([
+    span('renamer', 1, { 'github.copilot.git.branch': 'octo-bookish-goggles' }),
+    span('renamer', 3, { 'github.copilot.git.branch': 'octo-otel-setup' }),
+    span('sibling', 2, { 'github.copilot.git.branch': 'octo-bookish-goggles' }),
+    span('switcher', 4, { 'github.copilot.git.branch': 'main' }),
+    span('switcher', 5, { 'github.copilot.git.branch': 'feature' }),
+    span('mainline', 6, { 'github.copilot.git.branch': 'main' }),
+  ]).map(s => [s.id, s]));
+  assert.equal(byId.renamer.label, 'octo/app @ octo-otel-setup');
+  assert.equal(byId.sibling.label, 'octo/app @ octo-otel-setup');
+  assert.equal(byId.switcher.label, 'octo/app @ feature');
+  assert.equal(byId.mainline.label, 'octo/app @ main', 'switching away from a default branch is not a rename');
+});
+
+test('labels sessions from captured content: rename_session, title agent, then first user prompt', () => {
+  const span = (conv, name, start, attributes) => ({
+    kind: 'span', name, start, resource: { 'service.name': 'github-copilot' },
+    attributes: Object.assign({ 'gen_ai.conversation.id': conv, 'github.copilot.git.repository': 'octo/app' }, attributes),
+  });
+  const input = text => JSON.stringify([{ role: 'user', parts: [{ type: 'text', content: text }] }]);
+  const output = text => JSON.stringify([{ role: 'assistant', parts: [{ type: 'text', content: text }] }]);
+  const byId = Object.fromEntries(P.listSessions([
+    span('prompt', 'chat gpt', 1, { 'gen_ai.operation.name': 'chat', 'gen_ai.input.messages': input('Summarize the following reasoning') }),
+    span('prompt', 'invoke_agent', 2, { 'gen_ai.input.messages': input('<current_datetime>2026-01-01</current_datetime>\n Fix the   login bug') }),
+    span('prompt', 'invoke_agent', 3, { 'gen_ai.input.messages': input('Now add tests') }),
+    span('titled', 'chat title', 1, { 'gen_ai.agent.name': 'title', 'gen_ai.output.messages': output('"GitLab migration analysis"') }),
+    span('titled', 'invoke_agent', 2, { 'gen_ai.input.messages': input('Analyze the GitLab repos') }),
+    span('renamed', 'invoke_agent', 1, { 'gen_ai.input.messages': input('Do the thing') }),
+    span('renamed', 'execute_tool rename_session', 2, { 'gen_ai.tool.name': 'rename_session', 'gen_ai.tool.call.arguments': '{"title":"JWT authentication"}' }),
+    span('inline', 'invoke_agent', 1, { 'gen_ai.input.messages': input('current_file_path: src/app/main.ts\nfunction x() {') }),
+  ]).map(s => [s.id, s]));
+  assert.equal(byId.prompt.label, 'Fix the login bug');
+  assert.equal(byId.prompt.repo, 'octo/app');
+  assert.equal(byId.titled.label, 'GitLab migration analysis');
+  assert.equal(byId.renamed.label, 'JWT authentication');
+  assert.equal(byId.inline.label, 'Editing main.ts');
+});
+
+test('labels sessions without repo info by most-edited file, else id plus most-used skill', () => {
+  const log = file => ({ kind: 'log', name: 'copilot_chat.edit', resource: { 'session.id': 'vs' }, attributes: { 'copilot_chat.file.relative_path': file } });
+  const skill = name => ({ kind: 'span', name: 'execute_tool skill', resource: {}, attributes: { 'gen_ai.conversation.id': '06641c5c-1336-4a8b-b872-d22bc8fb58eb', 'gen_ai.skill.name': name } });
+  const byId = Object.fromEntries(P.listSessions([log('src/a.js'), log('src/b.js'), log('src/b.js'), skill('graphify'), skill('pdf'), skill('pdf')]).map(s => [s.id, s]));
+  assert.equal(byId.vs.label, 'b.js (+1 files)');
+  assert.equal(byId['06641c5c-1336-4a8b-b872-d22bc8fb58eb'].label, '06641c5c…58eb · skill pdf (+1)');
+});
+
 // ---------------------------------------------------------------------------
 // Copilot Fusion (OTel signature)
 // ---------------------------------------------------------------------------

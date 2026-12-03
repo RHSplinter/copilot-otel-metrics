@@ -26,6 +26,8 @@ export COPILOT_OTEL_FILE_EXPORTER_PATH="$HOME/.copilot/otel/copilot-otel.jsonl" 
 
 These commands apply to the current shell and anything started from it, such as `copilot` or `code`. For apps launched another way, set the variables in your user environment and restart the app. Prompt and response content isn't captured by default. See the [GitHub OpenTelemetry reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference) for all options.
 
+OTel has no session title, so the dashboard labels sessions with the repo and branch when available. To label sessions by their title or first prompt instead, also set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT=SPAN_ONLY` (or `github.copilot.chat.otel.captureContent: true` in VS Code). This also exports prompts, responses, and code; see the privacy note below.
+
 ## VS Code settings (Copilot Chat Local harness)
 
 Run **Preferences: Open User Settings (JSON)** from the Command Palette and add these entries:
