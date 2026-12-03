@@ -811,7 +811,7 @@
       s.fusion.legacy.sort();
       s.empty = s.cli && !s.active;
       delete s.active;
-      s.client = [...s.clients].map(c => c === CLI_OR_APP ? (s.sdkHost ? CLIENTS.app : CLIENTS.cli) : c).filter((c, i, l) => l.indexOf(c) === i).join(' + ') || 'unknown';
+      s.client = [...s.clients].map(c => c === CLI_OR_APP ? (s.sdkHost ? CLIENTS.app : CLIENTS.cli) : c).filter((c, i, l) => l.indexOf(c) === i).join(' + ') || undefined;
       delete s.clients;
       delete s.sdkHost;
       delete s.renamedBranch;
@@ -1542,14 +1542,18 @@
         l.ttftCount += a.value.count; l.ttftSum += num(a.value.sum);
       }
     }
-    if (!aggregated.some(a => a.name === 'gen_ai.client.operation.duration')) {
-      for (const s of chatSpans) {
-        const l = latEntry(s.attributes[MODEL_RES] || s.attributes[MODEL_REQ] || 'unknown');
+    // Span fallback per service: only for services without the corresponding metric
+    const durationServices = new Set(aggregated.filter(a => a.name === 'gen_ai.client.operation.duration').map(a => a.service));
+    const ttftServices = new Set(aggregated.filter(isTtft).map(a => a.service));
+    for (const s of chatSpans) {
+      const svc = serviceOf(s);
+      const l = latEntry(s.attributes[MODEL_RES] || s.attributes[MODEL_REQ] || 'unknown');
+      if (!durationServices.has(svc)) {
         const d = num(s.durationMs) / 1000;
         l.durationCount++; l.durationSum += d; l.durationMax = Math.max(l.durationMax, d);
-        if (s.attributes['gen_ai.response.time_to_first_chunk'] !== undefined && !aggregated.some(isTtft)) {
-          l.ttftCount++; l.ttftSum += num(s.attributes['gen_ai.response.time_to_first_chunk']);
-        }
+      }
+      if (s.attributes['gen_ai.response.time_to_first_chunk'] !== undefined && !ttftServices.has(svc)) {
+        l.ttftCount++; l.ttftSum += num(s.attributes['gen_ai.response.time_to_first_chunk']);
       }
     }
     const latency = Object.values(latencyByModel).map(l => {

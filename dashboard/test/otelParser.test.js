@@ -338,6 +338,17 @@ test('identifies the client per session: VS Code, VS Code agent host, Copilot ap
   assert.deepEqual(client, { app: 'GitHub Copilot app', cli: 'Copilot CLI', host: 'VS Code (agent host)', custom: 'terminal', 'win-1': 'VS Code (Copilot Chat)' });
 });
 
+test('keeps CLI chat-span latency next to VS Code duration/TTFT metrics (fallback per service)', () => {
+  const hist = (name, attributes, value) => ({ type: 'metric', name, unit: 's', dataPoints: [{ attributes, startTime: [1791969000, 0], endTime: [1791969100, 0], value }], resource: { attributes: VSCODE } });
+  const lines = [
+    hist('gen_ai.client.operation.duration', { 'gen_ai.request.model': 'gpt-4o' }, { count: 1, sum: 4, max: 4 }),
+    hist('copilot_chat.time_to_first_token', { 'gen_ai.request.model': 'gpt-4o' }, { count: 1, sum: 2, max: 2 }),
+    otelSpan({ trace: 't1', id: 'c1', name: 'chat claude', at: 0, ms: 3000, attrs: { 'gen_ai.operation.name': 'chat', 'gen_ai.conversation.id': 'conv', 'gen_ai.request.model': 'claude', 'gen_ai.response.time_to_first_chunk': 0.5 } }),
+  ];
+  const lat = Object.fromEntries(P.analyzeJsonl(lines.map(o => JSON.stringify(o)).join('\n')).llm.latency.map(l => [l.model, l]));
+  assert.deepEqual([lat['gpt-4o'].avgDurationS, lat['gpt-4o'].avgTtftS, lat.claude.avgDurationS, lat.claude.avgTtftS], [4, 2, 3, 0.5]);
+});
+
 test('keeps CLI invoke_agent spans when the VS Code agent host (same service.name) exports invocation metrics', () => {
   const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
   const lines = [
