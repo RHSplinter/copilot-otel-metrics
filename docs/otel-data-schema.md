@@ -240,3 +240,6 @@ help validate which signals are specific to Fusion.
   and tool calls, MCP connection outcomes, permission requests and capability startup timings.
 - ❌ Span hierarchy (trace trees), per-request durations from spans
   for VS Code — these only exist on spans, which the VS Code file exporter writes as `{}`.
+
+See [session-vs-otel-data.md](./session-vs-otel-data.md) for data that exists in local Copilot session data but not in
+OTel.
