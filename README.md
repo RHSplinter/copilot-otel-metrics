@@ -70,7 +70,9 @@ start-up `session.*` and `vscode.agent_host.session` spans (such as background p
 hidden from the selector unless **Show empty** is checked; they are still included in **All sessions** totals. Copilot Fusion
 sessions are tagged `[Fusion]`; retired HydraFusion model names are tagged as legacy. When a CLI session is selected, the
 **Chat sessions**, **Lines added / removed** and **Edit acceptance** KPIs are hidden: the CLI reports none of them per
-session (its line counters have no session ID and count only towards **All sessions**).
+session (its line counters have no session ID and count only towards **All sessions**). A **Client** KPI shows which
+client produced the selected session (VS Code Copilot Chat, VS Code agent host, GitHub Copilot app or Copilot CLI), or
+the number of sessions per client for **All sessions**.
 
 ### Session details (Copilot Fusion)
 

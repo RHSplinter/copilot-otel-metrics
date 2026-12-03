@@ -174,7 +174,7 @@
     const shown = $('showEmptySessions').checked ? sessions : sessions.filter(s => !s.empty);
     sel.innerHTML = '<option value="">All sessions (' + shown.length + ')</option>' + shown.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
-      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? TAG_TIP.Fusion : ''].filter(Boolean).join('\n');
+      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.client, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? TAG_TIP.Fusion : ''].filter(Boolean).join('\n');
       const tags = s.tags.map(tag => `[${tag}] `).join('');
       const label = s.label.length > 80 ? s.label.slice(0, 79) + '…' : s.label;
       return `<option value="${esc(s.id)}" title="${esc(tip)}">${esc(tags)}${esc(label)}${s.first ? ' · ' + esc(dateTime(s.first)) : ''}</option>`;
@@ -244,7 +244,17 @@
     // Copilot CLI / agent host sessions emit no session-start events, edit outcomes or per-session line counts
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
     const cliSession = !!(selected && selected.cli);
+    let client;
+    if (selected) {
+      client = kpi('Client', selected.client || '–', [selected.serviceName, selected.serviceVersion].filter(Boolean).join(' '));
+    } else {
+      const counts = {};
+      for (const x of state.sessions || []) if (!x.empty && x.id !== window.CopilotOtel.NO_SESSION_ID && x.client) counts[x.client] = (counts[x.client] || 0) + 1;
+      const list = Object.entries(counts).sort((p, q) => q[1] - p[1]);
+      client = kpi(list.length === 1 ? 'Client' : 'Clients', list.length === 1 ? list[0][0] : fmt(list.length), list.map(([c, n]) => `${c}: ${fmt(n)}`).join(' · '));
+    }
     $('kpis').innerHTML = [
+      client,
       cliSession ? '' : kpi('Chat sessions', fmt(s.chatSessions), `${s.sessions} window/CLI session(s)`),
       kpi('Agent invocations', fmt(a.agent.invocations), a.agent.avgTurnsPerInvocation ? `${a.agent.avgTurnsPerInvocation.toFixed(1)} turns avg` : ''),
       kpi('LLM calls', fmt(s.llmCalls), `${Object.keys(a.llm.byModel).length} model(s)`),

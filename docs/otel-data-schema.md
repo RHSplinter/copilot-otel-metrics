@@ -123,6 +123,20 @@ extensions. Unresolved names are shown as a short hash.
 When a file contains both VS Code events and spans for the same service, only events are counted for LLM calls and
 tools (to avoid double counting); services that emit only spans (the CLI) are counted from spans.
 
+### Client detection
+
+Each session gets a client from its resource attributes:
+
+| Resource | Client |
+|---|---|
+| `service.name=copilot-chat` | VS Code (Copilot Chat) |
+| `service.namespace=vscode.agent-host` | VS Code (agent host) |
+| any other `service.namespace` (e.g. set via `OTEL_RESOURCE_ATTRIBUTES`) | the namespace as-is |
+| `service.name=github-copilot`, no namespace | GitHub Copilot app if the session has SDK-host spans (`session.provisioning`, `session.timing.host_callback`, `session.timing.canvas_registration`), otherwise Copilot CLI |
+
+The terminal CLI and the app share an identical resource; only the app (an SDK host) emits the SDK-host spans
+(verified with `copilot -p` 1.0.120, which emitted none of them).
+
 ## Copilot Fusion
 
 OTel has no explicit Fusion flag. The dashboard classifies sessions from the imported JSONL only; it never reads local

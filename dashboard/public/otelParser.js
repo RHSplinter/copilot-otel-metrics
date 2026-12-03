@@ -704,6 +704,22 @@
     return best;
   }
 
+  const CLIENTS = { vscode: 'VS Code (Copilot Chat)', agentHost: 'VS Code (agent host)', app: 'GitHub Copilot app', cli: 'Copilot CLI' };
+  const CLI_OR_APP = '\0cli-or-app';
+  // Only Copilot SDK hosts (the GitHub Copilot app, VS Code's agent host) emit these; the terminal CLI does not.
+  const SDK_HOST_SPANS = new Set(['session.provisioning', 'session.timing.host_callback', 'session.timing.canvas_registration']);
+
+  /** Client from resource attributes; a custom `service.namespace` (OTEL_RESOURCE_ATTRIBUTES) is shown as-is. */
+  function baseClient(res) {
+    const svc = res['service.name'];
+    const ns = res['service.namespace'];
+    if (ns === 'vscode.agent-host') return CLIENTS.agentHost;
+    if (ns) return ns;
+    if (svc === 'copilot-chat') return CLIENTS.vscode;
+    if (svc === 'github-copilot') return CLI_OR_APP;
+    return svc;
+  }
+
   /**
    * Lists distinct sessions: one per VS Code window (resource `session.id`) and one per Copilot CLI / agent host
    * session (`gen_ai.conversation.id`, see sessionResolver).
@@ -714,6 +730,8 @@
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
    * `empty` is true for CLI sessions whose only records are `session.*` or `vscode.agent_host.session` lifecycle spans and no
    * events, e.g. background processes the GitHub Copilot app spawns at startup without any user activity.
+   * `client` is the Copilot client that produced the session (see baseClient). A `github-copilot` session without a namespace is
+   * the GitHub Copilot app when it has SDK-host provisioning spans (SDK_HOST_SPANS), else the terminal Copilot CLI.
    * @param {{ sessionInfo?: Object<string, { name?: string, repository?: string, branch?: string }> }} [options]
    */
   function listSessions(records, options) {
@@ -725,10 +743,13 @@
       const id = sessionOf(r);
       let s = sessions.get(id);
       if (!s) {
-        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, tags: [], fusion: { signature: 0, legacy: [] } };
+        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, tags: [], fusion: { signature: 0, legacy: [] }, clients: new Set(), sdkHost: false };
         sessions.set(id, s);
       }
       s.records++;
+      const client = baseClient(r.resource || {});
+      if (client) s.clients.add(client);
+      if (r.kind === 'span' && SDK_HOST_SPANS.has(r.name)) s.sdkHost = true;
       if (!s.active && !(r.kind === 'span' && typeof r.name === 'string' &&
         (r.name.startsWith('session.') || r.name === 'vscode.agent_host.session'))) s.active = true;
       const t = r.time || r.start || r.end;
@@ -751,6 +772,9 @@
       s.fusion.legacy.sort();
       s.empty = s.cli && !s.active;
       delete s.active;
+      s.client = [...s.clients].map(c => c === CLI_OR_APP ? (s.sdkHost ? CLIENTS.app : CLIENTS.cli) : c).filter((c, i, l) => l.indexOf(c) === i).join(' + ') || 'unknown';
+      delete s.clients;
+      delete s.sdkHost;
       s.fusion.detected = s.fusion.signature > 0 || s.fusion.legacy.length > 0;
       s.tags = s.fusion.detected ? [FUSION_TAG, ...s.fusion.legacy.map(legacyTag)] : [];
       const repos = Object.keys(s.repos).sort((x, y) => s.repos[y] - s.repos[x]);
@@ -1719,5 +1743,5 @@
     return result;
   }
 
-  return { parseJsonl, parseJsonlStream, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex };
+  return { parseJsonl, parseJsonlStream, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex };
 });

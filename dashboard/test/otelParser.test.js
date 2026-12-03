@@ -271,6 +271,22 @@ const autoSpan = (id, parent, at, turn, trace = 't1', res = CLI) => otelSpan({ t
 const invoke = (id, at, conv, trace = 't1', attrs = {}) => otelSpan({ trace, id, name: 'invoke_agent copilot', at, ms: 60000,
   attrs: Object.assign({ 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': conv, 'gen_ai.usage.input_tokens': 999 }, attrs) });
 
+test('identifies the client per session: VS Code, VS Code agent host, Copilot app (SDK host spans), CLI, custom namespace', () => {
+  const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
+  const custom = Object.assign({}, CLI, { 'service.namespace': 'terminal' });
+  const records = [
+    invoke('i1', 0, 'app', 't1'),
+    otelSpan({ trace: 'p1', id: 'p1', name: 'session.provisioning', attrs: { 'gen_ai.conversation.id': 'app' } }),
+    invoke('i2', 1, 'cli', 't2'),
+    otelSpan({ trace: 't3', id: 'i3', name: 'invoke_agent', res: host, attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'host' } }),
+    otelSpan({ trace: 't4', id: 'i4', name: 'invoke_agent', res: custom, attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'custom' } }),
+    sdkLog('copilot_chat.session.start', {}),
+  ];
+  const sessions = P.listSessions(P.parseJsonl(records.map(o => JSON.stringify(o)).join('\n')).records);
+  const client = Object.fromEntries(sessions.map(s => [s.id, s.client]));
+  assert.deepEqual(client, { app: 'GitHub Copilot app', cli: 'Copilot CLI', host: 'VS Code (agent host)', custom: 'terminal', 'win-1': 'VS Code (Copilot Chat)' });
+});
+
 test('combines VS Code agent/TTFT metrics with Copilot CLI invoke_agent spans and time_to_first_chunk metrics', () => {
   const hist = (name, attributes, value, res) => ({ type: 'metric', name, unit: 's', dataPoints: [{ attributes, startTime: [1791969000, 0], endTime: [1791969100, 0], value }], resource: { attributes: res } });
   const lines = [

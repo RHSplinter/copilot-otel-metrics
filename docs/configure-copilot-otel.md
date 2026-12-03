@@ -26,6 +26,8 @@ export COPILOT_OTEL_FILE_EXPORTER_PATH="$HOME/.copilot/otel/copilot-otel.jsonl" 
 
 These commands apply to the current shell and anything started from it, such as `copilot` or `code`. For apps launched another way, set the variables in your user environment and restart the app. Prompt and response content isn't captured by default. See the [GitHub OpenTelemetry reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference) for all options.
 
+Optionally, tag a client explicitly with `OTEL_RESOURCE_ATTRIBUTES` (for example `$env:OTEL_RESOURCE_ATTRIBUTES = "service.namespace=terminal"`). The dashboard shows a custom `service.namespace` as the session's client; without it, the client is detected automatically (see [client detection](otel-data-schema.md#client-detection)).
+
 ## VS Code settings (Copilot Chat Local harness)
 
 Run **Preferences: Open User Settings (JSON)** from the Command Palette and add these entries:
