@@ -531,8 +531,8 @@
   /**
    * Cumulative metrics are re-exported as running totals on every export interval, so we keep only the
    * latest point per series (resource + metric + attributes + startTime) and sum delta points. Series
-   * that share metric name + attributes are then merged across resources (VS Code windows / restarts).
-   * @returns {Map<string, {name, unit, description, type, attributes, value}>}
+   * that share metric name + `service.name` + attributes are then merged across resources (VS Code windows / restarts).
+   * @returns {Map<string, {name, unit, description, type, service, attributes, value}>}
    */
   function aggregateMetrics(metricRecords) {
     const latest = new Map();
@@ -545,10 +545,11 @@
     }
     const merged = new Map();
     for (const m of [...latest.values(), ...deltas]) {
-      const key = m.name + '|' + stableKey(m.attributes);
+      const service = m.resource && m.resource['service.name'];
+      const key = m.name + '|' + (service || '') + '|' + stableKey(m.attributes);
       let agg = merged.get(key);
       if (!agg) {
-        agg = { name: m.name, unit: m.unit, description: m.description, type: m.type, attributes: m.attributes, value: undefined };
+        agg = { name: m.name, unit: m.unit, description: m.description, type: m.type, service, attributes: m.attributes, value: undefined };
         merged.set(key, agg);
       }
       agg.value = mergeValue(agg.value, m.value, m.type);
@@ -1458,16 +1459,20 @@
       }
     }
 
-    // Latency per model (gen_ai.client.operation.duration in s, copilot_chat.time_to_first_token)
+    // Latency per model (gen_ai.client.operation.duration in s; TTFT from VS Code's copilot_chat.time_to_first_token,
+    // else the CLI's gen_ai.client.{operation,inference}.time_to_first_chunk, never both for one service)
     const latencyByModel = {};
     const latEntry = model => latencyByModel[model] || (latencyByModel[model] = { model, durationCount: 0, durationSum: 0, durationMax: 0, ttftCount: 0, ttftSum: 0 });
+    const ttftTokenServices = new Set(aggregated.filter(a => a.name === 'copilot_chat.time_to_first_token').map(a => a.service));
+    const isTtft = a => a.name === 'copilot_chat.time_to_first_token' ||
+      ((a.name === 'gen_ai.client.operation.time_to_first_chunk' || a.name === 'gen_ai.client.inference.time_to_first_chunk') && !ttftTokenServices.has(a.service));
     for (const a of aggregated) {
       const model = a.attributes[MODEL_RES] || a.attributes[MODEL_REQ];
       if (!model || !isObject(a.value)) continue;
       if (a.name === 'gen_ai.client.operation.duration') {
         const l = latEntry(model);
         l.durationCount += a.value.count; l.durationSum += num(a.value.sum); l.durationMax = Math.max(l.durationMax, num(a.value.max));
-      } else if (a.name === 'copilot_chat.time_to_first_token') {
+      } else if (isTtft(a)) {
         const l = latEntry(model);
         l.ttftCount += a.value.count; l.ttftSum += num(a.value.sum);
       }
@@ -1477,6 +1482,9 @@
         const l = latEntry(s.attributes[MODEL_RES] || s.attributes[MODEL_REQ] || 'unknown');
         const d = num(s.durationMs) / 1000;
         l.durationCount++; l.durationSum += d; l.durationMax = Math.max(l.durationMax, d);
+        if (s.attributes['gen_ai.response.time_to_first_chunk'] !== undefined && !aggregated.some(isTtft)) {
+          l.ttftCount++; l.ttftSum += num(s.attributes['gen_ai.response.time_to_first_chunk']);
+        }
       }
     }
     const latency = Object.values(latencyByModel).map(l => {
@@ -1549,21 +1557,31 @@
     const toolCalls = toolList.reduce((s, t) => s + t.calls, 0);
     const toolFailures = toolList.reduce((s, t) => s + t.failures, 0);
 
-    // --- agent
+    // --- agent (per service: VS Code's invocation/turn metrics, else invoke_agent spans, else the CLI turn metric)
     const turnEvents = logs.filter(l => l.name === 'copilot_chat.agent.turn');
-    const invokeSpans = spans.filter(s => s.attributes[OP] === 'invoke_agent');
     const invMetric = aggregated.filter(a => a.name === 'copilot_chat.agent.invocation.duration');
-    const turnsH = histTotals(aggregated.filter(a => a.name === 'copilot_chat.agent.turn.count'));
+    const invMetricServices = new Set(invMetric.map(a => a.service));
+    const invokeSpans = spans.filter(s => s.attributes[OP] === 'invoke_agent' && !invMetricServices.has(serviceOf(s)));
+    const vsTurnMetric = aggregated.filter(a => a.name === 'copilot_chat.agent.turn.count');
+    const vsTurnServices = new Set(vsTurnMetric.map(a => a.service));
+    const turnSpans = invokeSpans.filter(s => s.attributes['github.copilot.turn_count'] !== undefined && !vsTurnServices.has(serviceOf(s)));
+    const spanTurnServices = new Set(turnSpans.map(serviceOf));
+    const cliTurnMetric = aggregated.filter(a => a.name === 'github.copilot.agent.turn.count' && !vsTurnServices.has(a.service) && !spanTurnServices.has(a.service));
+    const turnsH = histTotals([...vsTurnMetric, ...cliTurnMetric]);
+    turnsH.count += turnSpans.length;
+    turnsH.sum += turnSpans.reduce((s, x) => s + num(x.attributes['github.copilot.turn_count']), 0);
     const invH = histTotals(invMetric);
+    const spanInvS = invokeSpans.map(s => num(s.durationMs) / 1000);
+    const invCount = invH.count + invokeSpans.length;
     const toolCallsPerTurn = {};
     for (const t of turnEvents) inc(toolCallsPerTurn, String(num(t.attributes.tool_call_count)));
     const byAgent = {};
     for (const a of invMetric) inc(byAgent, a.attributes['gen_ai.agent.name'] || 'unknown', num(a.value && a.value.count));
-    if (!invMetric.length) for (const s of invokeSpans) inc(byAgent, s.attributes['gen_ai.agent.name'] || 'unknown');
+    for (const s of invokeSpans) inc(byAgent, s.attributes['gen_ai.agent.name'] || (serviceOf(s) === 'github-copilot' ? 'Copilot CLI' : 'unknown'));
     const agent = {
-      invocations: invH.count || invokeSpans.length,
-      avgInvocationS: invH.count ? invH.sum / invH.count : invokeSpans.length ? invokeSpans.reduce((s, x) => s + num(x.durationMs), 0) / invokeSpans.length / 1000 : undefined,
-      maxInvocationS: invH.max || undefined,
+      invocations: invCount,
+      avgInvocationS: invCount ? (invH.sum + spanInvS.reduce((s, x) => s + x, 0)) / invCount : undefined,
+      maxInvocationS: spanInvS.reduce((m, x) => Math.max(m, x), invH.max) || undefined,
       avgTurnsPerInvocation: turnsH.count ? turnsH.sum / turnsH.count : undefined,
       turnEvents: turnEvents.length,
       avgInputTokensPerTurn: turnEvents.length ? turnEvents.reduce((s, t) => s + num(t.attributes[IN_TOK]), 0) / turnEvents.length : undefined,

@@ -271,6 +271,29 @@ const autoSpan = (id, parent, at, turn, trace = 't1', res = CLI) => otelSpan({ t
 const invoke = (id, at, conv, trace = 't1', attrs = {}) => otelSpan({ trace, id, name: 'invoke_agent copilot', at, ms: 60000,
   attrs: Object.assign({ 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': conv, 'gen_ai.usage.input_tokens': 999 }, attrs) });
 
+test('combines VS Code agent/TTFT metrics with Copilot CLI invoke_agent spans and time_to_first_chunk metrics', () => {
+  const hist = (name, attributes, value, res) => ({ type: 'metric', name, unit: 's', dataPoints: [{ attributes, startTime: [1791969000, 0], endTime: [1791969100, 0], value }], resource: { attributes: res } });
+  const lines = [
+    hist('copilot_chat.agent.invocation.duration', { 'gen_ai.agent.name': 'editAgent' }, { count: 2, sum: 30, max: 20 }, VSCODE),
+    hist('copilot_chat.agent.turn.count', {}, { count: 2, sum: 6, max: 4 }, VSCODE),
+    hist('copilot_chat.time_to_first_token', { 'gen_ai.request.model': 'gpt-4o' }, { count: 1, sum: 2, max: 2 }, VSCODE),
+    hist('gen_ai.client.operation.time_to_first_chunk', { 'gen_ai.request.model': 'gpt-4o' }, { count: 1, sum: 10, max: 10 }, VSCODE), // VS Code's duplicate TTFT, ignored
+    hist('gen_ai.client.inference.time_to_first_chunk', { 'gen_ai.request.model': 'claude' }, { count: 2, sum: 3, max: 2 }, CLI),
+    hist('github.copilot.agent.turn.count', { 'gen_ai.operation.name': 'invoke_agent' }, { count: 2, sum: 99, max: 98 }, CLI), // spans win
+    invoke('i1', 0, 'conv-a', 't1', { 'github.copilot.turn_count': 3 }),
+    invoke('i2', 100, 'conv-b', 't2', { 'github.copilot.turn_count': 5 }),
+  ];
+  const a = P.analyzeJsonl(lines.map(o => JSON.stringify(o)).join('\n'));
+  assert.equal(a.agent.invocations, 4);
+  assert.equal(a.agent.avgInvocationS, (30 + 120) / 4);
+  assert.equal(a.agent.maxInvocationS, 60);
+  assert.equal(a.agent.avgTurnsPerInvocation, (6 + 8) / 4);
+  assert.equal(a.agent.byAgent.editAgent, 2);
+  assert.equal(a.agent.byAgent['Copilot CLI'], 2);
+  const lat = Object.fromEntries(a.llm.latency.map(l => [l.model, l]));
+  assert.deepEqual([lat['gpt-4o'].avgTtftS, lat.claude.avgTtftS], [2, 1.5]);
+});
+
 test('combines VS Code events with CLI spans without double-counting VS Code metrics', () => {
   const sdk = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');
   const cli = [

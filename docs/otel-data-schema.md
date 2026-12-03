@@ -78,12 +78,16 @@ from the source code. `recordMetric` → histogram, `incrementCounter` → count
 | `copilot_chat.edit.survival.four_gram` / `.no_revert` | histogram (0–1) | `copilot_chat.edit.source`, `copilot_chat.time_delay_ms` |
 | `copilot_chat.lines_of_code.count` | counter | `type` (added/removed), `copilot_chat.language_id` |
 | `github.copilot.code.lines_added` / `.lines_removed` (Copilot CLI / agent host) | counter, lines | `gen_ai.request.model` only: no language and no session, so the dashboard counts them in **All sessions** (and the `(no session.id)` bucket) under the language `(not reported: Copilot CLI)` |
+| `gen_ai.client.inference.time_to_first_chunk` (CLI 1.0.100+) / `gen_ai.client.operation.time_to_first_chunk` | histogram, s | model. Used as TTFT only for services that don't emit `copilot_chat.time_to_first_token` (VS Code emits both, so it would double count). Without metrics (e.g. a CLI session is selected), the chat span attribute `gen_ai.response.time_to_first_chunk` is used. |
+| `github.copilot.agent.turn.count` (CLI) | histogram | `gen_ai.operation.name`. Turns per invocation fallback when the CLI's `invoke_agent` spans (`github.copilot.turn_count`) are absent. |
 | `copilot_chat.user.action.count`, `copilot_chat.user.feedback.count` | counter | `action` / `rating` |
 | `copilot_chat.agent.edit_response.count`, `copilot_chat.agent.summarization.count` | counter | `outcome` |
 | `copilot_chat.pull_request.count`, `copilot_chat.cloud.session.count`, `copilot_chat.cloud.pr_ready.count` | counter | `partner_agent` (cloud session) |
 
 Metrics use **cumulative** temporality (SDK enum `aggregationTemporality: 1`). To get totals the parser keeps the
-latest point per *(resource, metric, attributes, startTime)* and sums across resources (windows/restarts).
+latest point per *(resource, metric, attributes, startTime)* and sums across resources (windows/restarts) of the same
+`service.name`. Agent invocations combine `copilot_chat.agent.invocation.duration` (services that emit it) with
+`invoke_agent` spans from other services (the CLI); unnamed main-agent CLI spans are listed as `Copilot CLI`.
 Delta-temporality points, if present, are summed directly.
 
 ## Copilot CLI and VS Code agent host
