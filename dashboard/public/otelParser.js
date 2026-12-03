@@ -750,8 +750,8 @@
   /**
    * Lists distinct sessions: one per VS Code window (resource `session.id`) and one per Copilot CLI / agent host
    * session (`gen_ai.conversation.id`, see sessionResolver).
-   * OTel has no session title attribute. `label` is, in order: the CLI session name from `options.sessionInfo` (local
-   * session store, optional); from captured content, the latest `rename_session` title, the latest VS Code `title`
+   * OTel has no session title attribute, and labels come from the OTel records only. `label` is, in order: from captured
+   * content, the latest `rename_session` title, the latest VS Code `title`
    * agent output, or the first user prompt; the repo @ latest branch (`github.copilot.git.repository` /
    * `github.copilot.git.branch` on CLI spans, `copilot_chat.repo.remote_url` / `copilot_chat.repo.head_branch_name`
    * on VS Code events), plus the most-edited file (`copilot_chat.file.relative_path`); else the (shortened) session id
@@ -761,10 +761,8 @@
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
    * `empty` is true for CLI sessions whose only records are `session.*` or `vscode.agent_host.session` lifecycle spans and no
    * events, e.g. background processes the GitHub Copilot app spawns at startup without any user activity.
-   * @param {{ sessionInfo?: Object<string, { name?: string, repository?: string, branch?: string }> }} [options]
    */
-  function listSessions(records, options) {
-    const info = (options && options.sessionInfo) || {};
+  function listSessions(records) {
     const sessionOf = sessionResolver(records);
     const sessions = new Map();
     for (const r of records) {
@@ -837,13 +835,7 @@
       delete s.skills;
       const titles = s.titles;
       delete s.titles;
-      const meta = info[s.id];
-      if (meta && !s.repo && meta.repository) {
-        s.repo = meta.repository;
-        s.branch = meta.branch;
-        s.repos = [meta.repository];
-      }
-      const title = (meta && meta.name) || titles.rename?.text || titles.generated?.text || titles.prompt?.text;
+      const title = titles.rename?.text || titles.generated?.text || titles.prompt?.text;
       if (title) {
         s.label = title;
       } else if (s.repo) {

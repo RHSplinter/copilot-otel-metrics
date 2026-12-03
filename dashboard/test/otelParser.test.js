@@ -194,7 +194,7 @@ test('orders sessions by latest activity first, with undated sessions last', () 
   assert.deepEqual(P.listSessions([...records].reverse()).map(s => s.id), ['resumed', 'newer-start', 'undated']);
 });
 
-test('splits Copilot CLI records per conversation, tags HydraFusion and uses CLI session titles', () => {
+test('splits Copilot CLI records per conversation and tags HydraFusion', () => {
   const res = { attributes: { 'service.name': 'github-copilot', 'service.version': '1.0.95' } };
   const span = (traceId, name, attributes) => ({ type: 'span', traceId, spanId: name + traceId, name, startTime: [1791969299, 0], endTime: [1791969300, 0], attributes, resource: res });
   const records = P.parseJsonl([
@@ -204,13 +204,10 @@ test('splits Copilot CLI records per conversation, tags HydraFusion and uses CLI
     span('t3', 'chat gpt', { 'gen_ai.conversation.id': 'conv-c', 'gen_ai.request.model': 'gpt-5.3-codex' }),
     { type: 'metric', name: 'gen_ai.client.operation.duration', dataPoints: [{ attributes: { 'gen_ai.request.model': 'hydrafusion' }, startTime: [1791969299, 0], endTime: [1791969300, 0], value: 1 }], resource: res },
   ].map(o => JSON.stringify(o)).join('\n')).records;
-  const sessionInfo = { 'conv-a': { name: 'Copilot otel dashboard', repository: 'octo/app', branch: 'main' } };
-  const byId = Object.fromEntries(P.listSessions(records, { sessionInfo }).map(s => [s.id, s]));
+  const byId = Object.fromEntries(P.listSessions(records).map(s => [s.id, s]));
   assert.deepEqual(Object.keys(byId).sort(), ['(no session.id)', 'conv-a', 'conv-b', 'conv-c']);
   assert.deepEqual(byId['conv-a'].tags, ['Fusion', 'HydraFusion (legacy)']);
   assert.equal(byId['conv-a'].records, 2, 'child span inherits the conversation through its trace');
-  assert.equal(byId['conv-a'].label, 'Copilot otel dashboard');
-  assert.equal(byId['conv-a'].repo, 'octo/app');
   assert.deepEqual(byId['conv-b'].tags, ['Fusion', 'HydraFusion Max (legacy)']);
   assert.deepEqual(byId['conv-c'].tags, []);
   assert.deepEqual(byId['(no session.id)'].tags, []);
