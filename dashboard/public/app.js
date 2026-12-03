@@ -241,15 +241,18 @@
     const s = a.summary;
     const editsAcc = a.edits.bySource.reduce((t, x) => t + x.accepted, 0);
     const editsRej = a.edits.bySource.reduce((t, x) => t + x.rejected, 0);
+    // Copilot CLI / agent host sessions emit no session-start events, edit outcomes or per-session line counts
+    const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
+    const cliSession = !!(selected && selected.cli);
     $('kpis').innerHTML = [
-      kpi('Chat sessions', fmt(s.chatSessions), `${s.sessions} window/CLI session(s)`),
+      cliSession ? '' : kpi('Chat sessions', fmt(s.chatSessions), `${s.sessions} window/CLI session(s)`),
       kpi('Agent invocations', fmt(a.agent.invocations), a.agent.avgTurnsPerInvocation ? `${a.agent.avgTurnsPerInvocation.toFixed(1)} turns avg` : ''),
       kpi('LLM calls', fmt(s.llmCalls), `${Object.keys(a.llm.byModel).length} model(s)`),
       kpi('Input tokens', fmt(s.inputTokens), s.llmCalls ? `${fmt(s.inputTokens / s.llmCalls, 0)} per call` : ''),
       kpi('Output tokens', fmt(s.outputTokens), s.llmCalls ? `${fmt(s.outputTokens / s.llmCalls, 0)} per call` : ''),
       kpi('Tool calls', fmt(s.toolCalls), s.toolCalls ? `${pct((s.toolCalls - s.toolFailures) / s.toolCalls)} success` : ''),
-      kpi('Lines added / removed', `+${fmt(s.linesAdded)} / −${fmt(s.linesRemoved)}`, 'accepted agent edits'),
-      kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
+      cliSession ? '' : kpi('Lines added / removed', `+${fmt(s.linesAdded)} / −${fmt(s.linesRemoved)}`, 'accepted agent edits'),
+      cliSession ? '' : kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
     ].join('');
   }
 
