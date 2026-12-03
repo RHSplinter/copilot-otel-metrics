@@ -45,10 +45,19 @@ the first of the following. It never uses captured prompt/response content.
 2. The most-edited file, else the shortened session ID with the most-used `gen_ai.skill.name`.
 
 Older CLI sessions (before 1.0.115) often have only the ID.
-Metrics are aggregated across sessions and stay under `(no session.id)`.
+Metrics are aggregated across sessions and stay under the internal key `(no session.id)`. The selector shows these
+records separately as **Unassigned telemetry (across sessions)**, without a session date, and excludes this bucket from
+session counts. It remains selectable for inspecting aggregate metrics and is included in **All sessions**. Its coverage
+can span months because cumulative metric start times are collection epochs, not session creation dates.
 
 Sessions are ordered by their latest recorded activity, newest first; sessions without timestamps appear last.
-CLI sessions whose records are all `session.*` or `vscode.agent_host.session` spans (start-up only, such as idle background processes) are marked
+Span completion times count towards latest activity, not just span starts. The dropdown date and sessions-per-day chart
+use the first non-lifecycle activity (`firstActivity`), falling back to the earliest telemetry timestamp (`first`) for
+startup-only sessions. `session.first_turn` counts as activity; other `session.*` and `vscode.agent_host.session` spans
+do not. Metrics with a window ID use their observation/end time for first activity, not their cumulative start epoch.
+The selected session shows **First seen** and **First activity** separately; **Activity span** runs from first activity
+to last recorded activity and does not imply continuous work.
+CLI sessions whose records are all lifecycle spans (start-up only, such as idle background processes) are marked
 empty and hidden from the selector unless **Show empty** is checked; they still count towards **All sessions**.
 
 The session dropdown adds a `[Fusion]` tag (and pill badges for the selected session) for Copilot Fusion
@@ -167,6 +176,11 @@ In a labelled validation set (112 sessions), the `chat auto` span or a legacy na
 with real Fusion turns, with no false positives among plain Auto, fixed-model and VS Code sessions. It is a
 high-precision signal for the tested harness, not proof of every Fusion run. Sessions where Fusion only selected a
 single model look like plain Auto in OTel and are not tagged. Detection checks `service.name` before applying the rule.
+
+A VS Code agent-host session (`service.namespace=vscode.agent-host`) can run as plain Auto even when Fusion is expected.
+In a checked 1.0.119 session, all `chat` spans used one concrete model with no Auto placeholder; the local session data
+recorded `session.auto_mode_resolved` with tier `balance` and no `session.fusion_*` events. The missing `[Fusion]` tag
+was therefore correct: Fusion did not run in that agent-host session.
 
 **Relationships.** Model calls (`chat` spans, or inference events where a service emits them) are grouped under their
 nearest `invoke_agent` ancestor using trace ID + span ID, regardless of file order (parents are usually written after

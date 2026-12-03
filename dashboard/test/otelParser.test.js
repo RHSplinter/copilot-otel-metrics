@@ -170,7 +170,7 @@ test('labels sessions with repo/branch from workspace metadata, falling back to 
   const sessions = P.listSessions(P.parseJsonl(text).records);
   const byId = Object.fromEntries(sessions.map(s => [s.id, s]));
   assert.equal(byId['win-1'].label, 'octo/app @ dev');
-  assert.equal(byId['(no session.id)'].label, 'github-copilot (no session.id)');
+  assert.equal(byId['(no session.id)'].label, 'Unassigned telemetry (across sessions)');
   assert.equal(byId['9c2d7767-aaaa-bbbb-cccc-1234567890ab1791790200000'].label, '9c2d7767…0000');
 });
 
@@ -209,6 +209,64 @@ test('orders sessions by latest activity first, with undated sessions last', () 
   ];
   assert.deepEqual(P.listSessions(records).map(s => s.id), ['resumed', 'newer-start', 'undated']);
   assert.deepEqual(P.listSessions([...records].reverse()).map(s => s.id), ['resumed', 'newer-start', 'undated']);
+});
+
+test('distinguishes provisioning from first activity and orders spans by completion', () => {
+  const span = (id, name, start, end = start, resource = {}) => ({
+    kind: 'span', name, start, end, resource, attributes: { 'gen_ai.conversation.id': id },
+  });
+  const records = [
+    span('resumed', 'vscode.agent_host.session', 100),
+    span('resumed', 'session.provisioning', 101, 102, {
+      'service.name': 'github-copilot', 'service.version': '1.0.119', 'service.namespace': 'vscode.agent-host',
+    }),
+    span('resumed', 'session.first_turn', 200, 201),
+    span('resumed', 'invoke_agent', 202, 400),
+    span('other', 'invoke_agent', 250, 300),
+    span('empty', 'session.provisioning', 500, 501),
+    span('undated', 'invoke_agent'),
+  ];
+  for (const input of [records, [...records].reverse()]) {
+    const sessions = P.listSessions(input);
+    assert.deepEqual(sessions.map(s => s.id), ['empty', 'resumed', 'other', 'undated']);
+    const resumed = sessions.find(s => s.id === 'resumed');
+    assert.equal(resumed.first, 100);
+    assert.equal(resumed.firstActivity, 200);
+    assert.equal(resumed.last, 400);
+    assert.equal(resumed.serviceName, 'github-copilot');
+    assert.equal(resumed.serviceVersion, '1.0.119');
+    assert.equal(resumed.client, 'VS Code (agent host)');
+    assert.equal(sessions.find(s => s.id === 'empty').firstActivity, undefined);
+  }
+  assert.equal(P.listSessions([span('first-turn-only', 'session.first_turn', 0)])[0].empty, false);
+  assert.equal(P.listSessions([span('first-turn-only', 'session.first_turn', 0)])[0].firstActivity, 0);
+});
+
+test('sessionless metrics remain available without counting as a session', () => {
+  const records = [
+    { kind: 'metric', name: 'github.copilot.code.lines_added', type: 'sum', value: 17,
+      resource: { 'service.name': 'github-copilot' }, attributes: {}, start: 100, end: 500 },
+    { kind: 'log', name: 'copilot_chat.session.start', time: 200,
+      resource: { 'service.name': 'copilot-chat', 'session.id': 'window' }, attributes: {} },
+  ];
+  const a = P.analyze(records);
+  assert.equal(a.summary.sessions, 1);
+  assert.equal(a.summary.linesAdded, 17);
+  const unassigned = a.sessions.find(s => s.id === P.NO_SESSION_ID);
+  assert.equal(unassigned.label, 'Unassigned telemetry (across sessions)');
+  assert.equal(unassigned.last, 500);
+  const filtered = P.analyze(records, { sessionId: P.NO_SESSION_ID });
+  assert.equal(filtered.summary.sessions, 0);
+  assert.equal(filtered.summary.linesAdded, 17);
+});
+
+test('window metric observations do not use the cumulative collection epoch as first activity', () => {
+  const [session] = P.listSessions([{
+    kind: 'metric', resource: { 'session.id': 'window' }, attributes: {}, start: 100, end: 500,
+  }]);
+  assert.equal(session.first, 100);
+  assert.equal(session.firstActivity, 500);
+  assert.equal(session.last, 500);
 });
 
 test('splits Copilot CLI records per conversation and tags HydraFusion', () => {

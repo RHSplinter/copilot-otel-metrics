@@ -751,8 +751,8 @@
    * relabels other sessions last seen on the old name.
    * `tags` is `['Fusion', ...legacy variants]` when the session matches the OTel Fusion signature (see fusionEvidence) or
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
-   * `empty` is true for CLI sessions whose only records are `session.*` or `vscode.agent_host.session` lifecycle spans and no
-   * events, e.g. background processes the GitHub Copilot app spawns at startup without any user activity.
+   * `first` is the earliest telemetry timestamp; `firstActivity` excludes startup/lifecycle spans except `session.first_turn`.
+   * `empty` is true for CLI sessions with only lifecycle spans and no events, e.g. idle background processes.
    * `client` is the Copilot client that produced the session (see baseClient). A `github-copilot` session without a namespace is
    * the GitHub Copilot app when it has SDK-host provisioning spans (SDK_HOST_SPANS), else the terminal Copilot CLI.
    */
@@ -764,17 +764,27 @@
       const id = sessionOf(r);
       let s = sessions.get(id);
       if (!s) {
-        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, files: {}, skills: {}, tags: [], fusion: { signature: 0, legacy: [] }, clients: new Set(), sdkHost: false };
+        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, firstActivity: undefined, last: undefined, records: 0, active: false, repos: {}, branches: {}, files: {}, skills: {}, tags: [], fusion: { signature: 0, legacy: [] }, clients: new Set(), sdkHost: false };
         sessions.set(id, s);
       }
       s.records++;
       const client = baseClient(r.resource || {});
       if (client) s.clients.add(client);
+      if (!s.serviceName) s.serviceName = r.resource['service.name'];
+      if (!s.serviceVersion) s.serviceVersion = r.resource['service.version'];
       if (r.kind === 'span' && SDK_HOST_SPANS.has(r.name)) s.sdkHost = true;
-      if (!s.active && !(r.kind === 'span' && typeof r.name === 'string' &&
-        (r.name.startsWith('session.') || r.name === 'vscode.agent_host.session'))) s.active = true;
-      const t = r.time || r.start || r.end;
-      if (t) { s.first = s.first === undefined ? t : Math.min(s.first, t); s.last = s.last === undefined ? t : Math.max(s.last, t); }
+      const lifecycle = r.kind === 'span' && typeof r.name === 'string' &&
+        ((r.name.startsWith('session.') && r.name !== 'session.first_turn') || r.name === 'vscode.agent_host.session');
+      if (!lifecycle) s.active = true;
+      const t = r.time ?? r.start ?? r.end;
+      const end = r.time ?? r.end ?? r.start;
+      if (Number.isFinite(t)) s.first = s.first === undefined ? t : Math.min(s.first, t);
+      if (Number.isFinite(end)) s.last = s.last === undefined ? end : Math.max(s.last, end);
+      // A cumulative metric's start is its collection epoch, not the time of this observation.
+      const activity = r.kind === 'metric' ? end : t;
+      if (!lifecycle && id !== NO_SESSION_ID && Number.isFinite(activity)) {
+        s.firstActivity = s.firstActivity === undefined ? activity : Math.min(s.firstActivity, activity);
+      }
       const a = r.attributes;
       if ((r.kind === 'log' || r.kind === 'span') && a) {
         const ev = id === NO_SESSION_ID ? undefined : fusionEvidence(r);
@@ -828,13 +838,13 @@
       delete s.files;
       const skills = Object.keys(s.skills).sort((x, y) => s.skills[y] - s.skills[x]);
       delete s.skills;
-      if (s.repo) {
+      if (s.id === NO_SESSION_ID) {
+        s.label = 'Unassigned telemetry (across sessions)';
+      } else if (s.repo) {
         s.label = s.repo + (s.branch ? ' @ ' + s.branch : '') + (repos.length > 1 ? ` (+${repos.length - 1})` : '') +
           (files.length ? ' · ' + files[0].split('/').pop() + (files.length > 1 ? ` (+${files.length - 1})` : '') : '');
       } else if (files.length) {
         s.label = files[0].split('/').pop() + (files.length > 1 ? ` (+${files.length - 1} files)` : '');
-      } else if (s.id === NO_SESSION_ID) {
-        s.label = s.serviceName ? `${s.serviceName} ${NO_SESSION_ID}` : NO_SESSION_ID;
       } else {
         s.label = (s.id.length > 16 ? `${s.id.slice(0, 8)}…${s.id.slice(-4)}` : s.id) +
           (skills.length ? ` · skill ${skills[0]}` + (skills.length > 1 ? ` (+${skills.length - 1})` : '') : '');
@@ -1745,7 +1755,7 @@
         metricPoints: metricPoints.length,
         unknown,
         timeRange: hasTime ? { start: minT, end: maxT } : undefined,
-        sessions: sessions.length,
+        sessions: sessions.filter(s => s.id !== NO_SESSION_ID).length,
         chatSessions: sessionStarts.length || (sessionCountMetric ? num(sessionCountMetric.value) : 0),
         llmCalls: llmItems.length || Object.values(byModel).reduce((s, m) => s + m.calls, 0),
         inputTokens: inTok,
