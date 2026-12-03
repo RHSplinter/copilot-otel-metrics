@@ -323,6 +323,9 @@
     const hasCredits = models.some(m => m.nanoAiu !== undefined);
     $('fusionUsageTitle').textContent = hasCredits ? 'Tokens and AI credits per model' : 'Tokens per model';
     $('fusionCreditsNote').hidden = !hasCredits;
+    const sessionId = $('sessionFilter').value;
+    $('fusionSessionId').hidden = !sessionId;
+    $('fusionSessionIdValue').textContent = sessionId;
 
     // Only shown when the telemetry actually carries it
     $('fusionPattern').innerHTML = f.pattern ? `<div class="muted">Pattern: ${esc(f.pattern.join(', '))}${f.roles ? ' · Roles: ' + esc(f.roles.join(', ')) : ''}</div>` : '';

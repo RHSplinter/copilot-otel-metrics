@@ -26,7 +26,7 @@ contents from the selected file. The dashboard does not watch the file continuou
   details. See the [data schema](../docs/otel-data-schema.md) for what is available and how records are interpreted.
 - CLI sessions with only start-up spans are hidden from the session selector by default. Check **Show empty** to include
   them; they are still included in **All sessions**.
-- Selecting a single session may show **Session details** with model usage, routing, and chat-turn timelines when those
+- Selecting a single session may show **Session details** with model usage, routing, chat-turn timelines and the session ID when those
   records are available. The **Copilot Fusion** label is a telemetry classification, not an assessment of answer quality or
   a record of whether a model's answer was accepted.
 - AI credits are Copilot's usage units. Any USD cost shown is an estimate based on `$0.01` per credit, not the amount
