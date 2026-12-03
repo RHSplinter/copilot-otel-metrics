@@ -531,9 +531,17 @@
   /**
    * Cumulative metrics are re-exported as running totals on every export interval, so we keep only the
    * latest point per series (resource + metric + attributes + startTime) and sum delta points. Series
-   * that share metric name + attributes are then merged across resources (VS Code windows / restarts).
-   * @returns {Map<string, {name, unit, description, type, attributes, value}>}
+   * that share metric name + service (serviceKey) + attributes are then merged across resources (VS Code windows / restarts).
+   * @returns {Map<string, {name, unit, description, type, service, attributes, value}>}
    */
+  /** Service identity for per-service source selection: `service.name`, plus `service.namespace` when set, so the
+   * terminal CLI and VS Code's agent host (both `github-copilot`) stay separate. */
+  function serviceKey(res) {
+    const name = res && res['service.name'];
+    const ns = res && res['service.namespace'];
+    return name && ns ? name + '/' + ns : name;
+  }
+
   function aggregateMetrics(metricRecords) {
     const latest = new Map();
     const deltas = [];
@@ -545,10 +553,11 @@
     }
     const merged = new Map();
     for (const m of [...latest.values(), ...deltas]) {
-      const key = m.name + '|' + stableKey(m.attributes);
+      const service = serviceKey(m.resource);
+      const key = m.name + '|' + (service || '') + '|' + stableKey(m.attributes);
       let agg = merged.get(key);
       if (!agg) {
-        agg = { name: m.name, unit: m.unit, description: m.description, type: m.type, attributes: m.attributes, value: undefined };
+        agg = { name: m.name, unit: m.unit, description: m.description, type: m.type, service, attributes: m.attributes, value: undefined };
         merged.set(key, agg);
       }
       agg.value = mergeValue(agg.value, m.value, m.type);
@@ -631,6 +640,8 @@
   }
 
   const NO_SESSION_ID = '(no session.id)';
+  /** byLanguage bucket for Copilot CLI line counters, which carry no language attribute. */
+  const CLI_LANGUAGE = '(not reported: Copilot CLI)';
 
   // ---------------------------------------------------------------------------
   // Copilot Fusion evidence
@@ -701,6 +712,23 @@
     return best;
   }
 
+  const CLIENTS = { vscode: 'VS Code (Copilot Chat)', agentHost: 'VS Code (agent host)', app: 'GitHub Copilot app', cli: 'Copilot CLI' };
+  const CLI_OR_APP = '\0cli-or-app';
+  // Only Copilot SDK hosts (the GitHub Copilot app, VS Code's agent host) emit these; the terminal CLI does not.
+  const SDK_HOST_SPANS = new Set(['session.provisioning', 'session.timing.host_callback', 'session.timing.canvas_registration']);
+
+  /** Client from resource attributes; a custom `service.namespace` (OTEL_RESOURCE_ATTRIBUTES) is shown as-is. */
+  function baseClient(res) {
+    const svc = res['service.name'];
+    if (!svc) return undefined;
+    const ns = res['service.namespace'];
+    if (ns === 'vscode.agent-host') return CLIENTS.agentHost;
+    if (ns) return ns;
+    if (svc === 'copilot-chat') return CLIENTS.vscode;
+    if (svc === 'github-copilot') return CLI_OR_APP;
+    return svc;
+  }
+
   const DEFAULT_BRANCH = /^(main|master|trunk|develop)$/;
   // Copilot CLI reports app tool names as sha256(name); this is sha256('rename_branch').
   const RENAME_BRANCH_TOOL = new Set(['rename_branch', '91a7f4196598fe2bc70c8910b88b9f7133a421fc7a0ebdb77d15cb9c867c4f84']);
@@ -725,6 +753,8 @@
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
    * `empty` is true for CLI sessions whose only records are `session.*` or `vscode.agent_host.session` lifecycle spans and no
    * events, e.g. background processes the GitHub Copilot app spawns at startup without any user activity.
+   * `client` is the Copilot client that produced the session (see baseClient). A `github-copilot` session without a namespace is
+   * the GitHub Copilot app when it has SDK-host provisioning spans (SDK_HOST_SPANS), else the terminal Copilot CLI.
    */
   function listSessions(records) {
     const sessionOf = sessionResolver(records);
@@ -734,10 +764,13 @@
       const id = sessionOf(r);
       let s = sessions.get(id);
       if (!s) {
-        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, files: {}, skills: {}, tags: [], fusion: { signature: 0, legacy: [] } };
+        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, files: {}, skills: {}, tags: [], fusion: { signature: 0, legacy: [] }, clients: new Set(), sdkHost: false };
         sessions.set(id, s);
       }
       s.records++;
+      const client = baseClient(r.resource || {});
+      if (client) s.clients.add(client);
+      if (r.kind === 'span' && SDK_HOST_SPANS.has(r.name)) s.sdkHost = true;
       if (!s.active && !(r.kind === 'span' && typeof r.name === 'string' &&
         (r.name.startsWith('session.') || r.name === 'vscode.agent_host.session'))) s.active = true;
       const t = r.time || r.start || r.end;
@@ -778,6 +811,9 @@
       s.fusion.legacy.sort();
       s.empty = s.cli && !s.active;
       delete s.active;
+      s.client = [...s.clients].map(c => c === CLI_OR_APP ? (s.sdkHost ? CLIENTS.app : CLIENTS.cli) : c).filter((c, i, l) => l.indexOf(c) === i).join(' + ') || undefined;
+      delete s.clients;
+      delete s.sdkHost;
       delete s.renamedBranch;
       s.fusion.detected = s.fusion.signature > 0 || s.fusion.legacy.length > 0;
       s.tags = s.fusion.detected ? [FUSION_TAG, ...s.fusion.legacy.map(legacyTag)] : [];
@@ -1226,7 +1262,7 @@
     };
 
     // Concrete calls: same events-over-spans rule per service as the global LLM usage
-    const serviceOf = r => r.resource && r.resource['service.name'];
+    const serviceOf = r => serviceKey(r.resource);
     const inferenceEvents = logs.filter(l => l.name === 'gen_ai.client.inference.operation.details');
     const eventServices = new Set(inferenceEvents.map(serviceOf));
 
@@ -1454,7 +1490,7 @@
 
     // --- LLM usage (prefer per-call events, then spans, then aggregate metrics). Services that emit events also emit
     // spans for the same calls, so spans are only used for services without events (e.g. Copilot CLI next to VS Code).
-    const serviceOf = r => r.resource && r.resource['service.name'];
+    const serviceOf = r => serviceKey(r.resource);
     const inferenceEvents = logs.filter(l => l.name === 'gen_ai.client.inference.operation.details');
     const llmEventServices = new Set(inferenceEvents.map(serviceOf));
     const chatSpans = spans.filter(s => s.attributes[OP] === 'chat' && !llmEventServices.has(serviceOf(s)));
@@ -1488,25 +1524,36 @@
       }
     }
 
-    // Latency per model (gen_ai.client.operation.duration in s, copilot_chat.time_to_first_token)
+    // Latency per model (gen_ai.client.operation.duration in s; TTFT from VS Code's copilot_chat.time_to_first_token,
+    // else the CLI's gen_ai.client.{operation,inference}.time_to_first_chunk, never both for one service)
     const latencyByModel = {};
     const latEntry = model => latencyByModel[model] || (latencyByModel[model] = { model, durationCount: 0, durationSum: 0, durationMax: 0, ttftCount: 0, ttftSum: 0 });
+    const ttftTokenServices = new Set(aggregated.filter(a => a.name === 'copilot_chat.time_to_first_token').map(a => a.service));
+    const isTtft = a => a.name === 'copilot_chat.time_to_first_token' ||
+      ((a.name === 'gen_ai.client.operation.time_to_first_chunk' || a.name === 'gen_ai.client.inference.time_to_first_chunk') && !ttftTokenServices.has(a.service));
     for (const a of aggregated) {
       const model = a.attributes[MODEL_RES] || a.attributes[MODEL_REQ];
       if (!model || !isObject(a.value)) continue;
       if (a.name === 'gen_ai.client.operation.duration') {
         const l = latEntry(model);
         l.durationCount += a.value.count; l.durationSum += num(a.value.sum); l.durationMax = Math.max(l.durationMax, num(a.value.max));
-      } else if (a.name === 'copilot_chat.time_to_first_token') {
+      } else if (isTtft(a)) {
         const l = latEntry(model);
         l.ttftCount += a.value.count; l.ttftSum += num(a.value.sum);
       }
     }
-    if (!aggregated.some(a => a.name === 'gen_ai.client.operation.duration')) {
-      for (const s of chatSpans) {
-        const l = latEntry(s.attributes[MODEL_RES] || s.attributes[MODEL_REQ] || 'unknown');
+    // Span fallback per service: only for services without the corresponding metric
+    const durationServices = new Set(aggregated.filter(a => a.name === 'gen_ai.client.operation.duration').map(a => a.service));
+    const ttftServices = new Set(aggregated.filter(isTtft).map(a => a.service));
+    for (const s of chatSpans) {
+      const svc = serviceOf(s);
+      const l = latEntry(s.attributes[MODEL_RES] || s.attributes[MODEL_REQ] || 'unknown');
+      if (!durationServices.has(svc)) {
         const d = num(s.durationMs) / 1000;
         l.durationCount++; l.durationSum += d; l.durationMax = Math.max(l.durationMax, d);
+      }
+      if (s.attributes['gen_ai.response.time_to_first_chunk'] !== undefined && !ttftServices.has(svc)) {
+        l.ttftCount++; l.ttftSum += num(s.attributes['gen_ai.response.time_to_first_chunk']);
       }
     }
     const latency = Object.values(latencyByModel).map(l => {
@@ -1579,21 +1626,31 @@
     const toolCalls = toolList.reduce((s, t) => s + t.calls, 0);
     const toolFailures = toolList.reduce((s, t) => s + t.failures, 0);
 
-    // --- agent
+    // --- agent (per service: VS Code's invocation/turn metrics, else invoke_agent spans, else the CLI turn metric)
     const turnEvents = logs.filter(l => l.name === 'copilot_chat.agent.turn');
-    const invokeSpans = spans.filter(s => s.attributes[OP] === 'invoke_agent');
     const invMetric = aggregated.filter(a => a.name === 'copilot_chat.agent.invocation.duration');
-    const turnsH = histTotals(aggregated.filter(a => a.name === 'copilot_chat.agent.turn.count'));
+    const invMetricServices = new Set(invMetric.map(a => a.service));
+    const invokeSpans = spans.filter(s => s.attributes[OP] === 'invoke_agent' && !invMetricServices.has(serviceOf(s)));
+    const vsTurnMetric = aggregated.filter(a => a.name === 'copilot_chat.agent.turn.count');
+    const vsTurnServices = new Set(vsTurnMetric.map(a => a.service));
+    const turnSpans = invokeSpans.filter(s => s.attributes['github.copilot.turn_count'] !== undefined && !vsTurnServices.has(serviceOf(s)));
+    const spanTurnServices = new Set(turnSpans.map(serviceOf));
+    const cliTurnMetric = aggregated.filter(a => a.name === 'github.copilot.agent.turn.count' && !vsTurnServices.has(a.service) && !spanTurnServices.has(a.service));
+    const turnsH = histTotals([...vsTurnMetric, ...cliTurnMetric]);
+    turnsH.count += turnSpans.length;
+    turnsH.sum += turnSpans.reduce((s, x) => s + num(x.attributes['github.copilot.turn_count']), 0);
     const invH = histTotals(invMetric);
+    const spanInvS = invokeSpans.map(s => num(s.durationMs) / 1000);
+    const invCount = invH.count + invokeSpans.length;
     const toolCallsPerTurn = {};
     for (const t of turnEvents) inc(toolCallsPerTurn, String(num(t.attributes.tool_call_count)));
     const byAgent = {};
     for (const a of invMetric) inc(byAgent, a.attributes['gen_ai.agent.name'] || 'unknown', num(a.value && a.value.count));
-    if (!invMetric.length) for (const s of invokeSpans) inc(byAgent, s.attributes['gen_ai.agent.name'] || 'unknown');
+    for (const s of invokeSpans) inc(byAgent, s.attributes['gen_ai.agent.name'] || (s.resource?.['service.name'] === 'github-copilot' ? 'Copilot CLI' : 'unknown'));
     const agent = {
-      invocations: invH.count || invokeSpans.length,
-      avgInvocationS: invH.count ? invH.sum / invH.count : invokeSpans.length ? invokeSpans.reduce((s, x) => s + num(x.durationMs), 0) / invokeSpans.length / 1000 : undefined,
-      maxInvocationS: invH.max || undefined,
+      invocations: invCount,
+      avgInvocationS: invCount ? (invH.sum + spanInvS.reduce((s, x) => s + x, 0)) / invCount : undefined,
+      maxInvocationS: spanInvS.reduce((m, x) => Math.max(m, x), invH.max) || undefined,
       avgTurnsPerInvocation: turnsH.count ? turnsH.sum / turnsH.count : undefined,
       turnEvents: turnEvents.length,
       avgInputTokensPerTurn: turnEvents.length ? turnEvents.reduce((s, t) => s + num(t.attributes[IN_TOK]), 0) / turnEvents.length : undefined,
@@ -1634,6 +1691,10 @@
       if (a.name === 'copilot_chat.lines_of_code.count') {
         const L = langEntry(a.attributes['copilot_chat.language_id'] || 'unknown');
         if (a.attributes.type === 'removed') { edits.linesRemoved += v; L.removed += v; } else { edits.linesAdded += v; L.added += v; }
+      } else if (a.name === 'github.copilot.code.lines_added' || a.name === 'github.copilot.code.lines_removed') {
+        // Copilot CLI / agent host: process-wide counters per model, without language or session attributes
+        const L = langEntry(CLI_LANGUAGE);
+        if (a.name.endsWith('removed')) { edits.linesRemoved += v; L.removed += v; } else { edits.linesAdded += v; L.added += v; }
       } else if (a.name === 'copilot_chat.edit.acceptance.count') {
         const src = a.attributes['copilot_chat.edit.source'] || 'unknown';
         const S = edits.bySource[src] || (edits.bySource[src] = { source: src, accepted: 0, rejected: 0 });
@@ -1726,5 +1787,5 @@
     return result;
   }
 
-  return { parseJsonl, parseJsonlStream, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex };
+  return { parseJsonl, parseJsonlStream, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex };
 });

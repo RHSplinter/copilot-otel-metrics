@@ -68,6 +68,8 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .kpi .label { color: var(--muted); font-size: 12px; }
 .kpi .value { font-size: 24px; font-weight: 600; margin-top: 4px; }
 .kpi .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+#clientSideTitle { margin-top: 0; }
+#clientOverview[hidden] + div { grid-column: 1 / -1; }
 
 /* Horizontal bars */
 .hbar { display: grid; grid-template-columns: minmax(70px, 200px) minmax(40px, 1fr) auto; gap: 6px 10px; align-items: center; }

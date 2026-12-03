@@ -68,7 +68,12 @@ attribute found) and a raw record explorer. Filter by VS Code window (`session.i
 (`gen_ai.conversation.id`, labeled using telemetry rather than the local CLI session store). CLI sessions containing only
 start-up `session.*` and `vscode.agent_host.session` spans (such as background processes the GitHub Copilot app launches without user activity) are
 hidden from the selector unless **Show empty** is checked; they are still included in **All sessions** totals. Copilot Fusion
-sessions are tagged `[Fusion]`; retired HydraFusion model names are tagged as legacy.
+sessions are tagged `[Fusion]`; retired HydraFusion model names are tagged as legacy. When a CLI session is selected, the
+**Chat sessions**, **Lines added / removed** and **Edit acceptance** KPIs are hidden: the CLI reports none of them per
+session (its line counters have no session ID and count only towards **All sessions**). A separate **Clients** section
+shows a chart of sessions started per day (or week) by client (VS Code Copilot Chat, VS Code agent host, GitHub Copilot
+app or Copilot CLI), including startup-only sessions, with each client's total session count in the legend; for a selected session it shows its client,
+service, version and start, last activity and duration.
 
 ### Session details (Copilot Fusion)
 

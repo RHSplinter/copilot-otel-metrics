@@ -141,6 +141,23 @@ test('parses real SDK file-exporter output (fixture produced with Copilot export
   assert.equal(dur.value.sum, 6.5);
 });
 
+test('counts Copilot CLI github.copilot.code.lines_added/removed metrics without double counting cumulative exports', () => {
+  const res = { attributes: { 'service.name': 'github-copilot', 'service.version': '1.0.115' } };
+  const point = (name, model, end, value) => ({ type: 'metric', name, unit: '{line}', dataPoints: [{ attributes: { 'gen_ai.provider.name': 'github', 'gen_ai.request.model': model }, startTime: [1791289975, 0], endTime: [end, 0], value }], resource: res });
+  const text = [
+    point('github.copilot.code.lines_added', 'auto', 1791290000, 100),
+    point('github.copilot.code.lines_added', 'auto', 1791290060, 173),
+    point('github.copilot.code.lines_added', 'gpt-6-luna', 1791290060, 7),
+    point('github.copilot.code.lines_removed', 'auto', 1791290060, 20),
+  ].map(o => JSON.stringify(o)).join('\n');
+  const a = P.analyzeJsonl(text);
+  assert.equal(a.summary.linesAdded, 180);
+  assert.equal(a.summary.linesRemoved, 20);
+  const [lang] = a.edits.byLanguage;
+  assert.deepEqual([lang.added, lang.removed], [180, 20]);
+  assert.match(lang.language, /not reported/);
+});
+
 test('labels sessions with repo/branch from workspace metadata, falling back to session id', () => {
   const cli = { _rawAttributes: [['service.name', 'github-copilot'], ['service.version', '1.0.92']] };
   const noRepo = { _rawAttributes: [['service.name', 'copilot-chat'], ['session.id', '9c2d7767-aaaa-bbbb-cccc-1234567890ab1791790200000']] };
@@ -303,6 +320,68 @@ const autoSpan = (id, parent, at, turn, trace = 't1', res = CLI) => otelSpan({ t
 } });
 const invoke = (id, at, conv, trace = 't1', attrs = {}) => otelSpan({ trace, id, name: 'invoke_agent copilot', at, ms: 60000,
   attrs: Object.assign({ 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': conv, 'gen_ai.usage.input_tokens': 999 }, attrs) });
+
+test('identifies the client per session: VS Code, VS Code agent host, Copilot app (SDK host spans), CLI, custom namespace', () => {
+  const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
+  const custom = Object.assign({}, CLI, { 'service.namespace': 'terminal' });
+  const records = [
+    invoke('i1', 0, 'app', 't1'),
+    otelSpan({ trace: 'p1', id: 'p1', name: 'session.provisioning', attrs: { 'gen_ai.conversation.id': 'app' } }),
+    invoke('i2', 1, 'cli', 't2'),
+    otelSpan({ trace: 't3', id: 'i3', name: 'invoke_agent', res: host, attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'host' } }),
+    otelSpan({ trace: 't4', id: 'i4', name: 'invoke_agent', res: custom, attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'custom' } }),
+    sdkLog('copilot_chat.session.start', {}),
+    otelSpan({ trace: 't5', id: 'i5', name: 'invoke_agent', res: { 'service.namespace': 'terminal' }, attrs: { 'gen_ai.conversation.id': 'cli' } }),
+  ];
+  const sessions = P.listSessions(P.parseJsonl(records.map(o => JSON.stringify(o)).join('\n')).records);
+  const client = Object.fromEntries(sessions.map(s => [s.id, s.client]));
+  assert.deepEqual(client, { app: 'GitHub Copilot app', cli: 'Copilot CLI', host: 'VS Code (agent host)', custom: 'terminal', 'win-1': 'VS Code (Copilot Chat)' });
+});
+
+test('keeps CLI chat-span latency next to VS Code duration/TTFT metrics (fallback per service)', () => {
+  const hist = (name, attributes, value) => ({ type: 'metric', name, unit: 's', dataPoints: [{ attributes, startTime: [1791969000, 0], endTime: [1791969100, 0], value }], resource: { attributes: VSCODE } });
+  const lines = [
+    hist('gen_ai.client.operation.duration', { 'gen_ai.request.model': 'gpt-4o' }, { count: 1, sum: 4, max: 4 }),
+    hist('copilot_chat.time_to_first_token', { 'gen_ai.request.model': 'gpt-4o' }, { count: 1, sum: 2, max: 2 }),
+    otelSpan({ trace: 't1', id: 'c1', name: 'chat claude', at: 0, ms: 3000, attrs: { 'gen_ai.operation.name': 'chat', 'gen_ai.conversation.id': 'conv', 'gen_ai.request.model': 'claude', 'gen_ai.response.time_to_first_chunk': 0.5 } }),
+  ];
+  const lat = Object.fromEntries(P.analyzeJsonl(lines.map(o => JSON.stringify(o)).join('\n')).llm.latency.map(l => [l.model, l]));
+  assert.deepEqual([lat['gpt-4o'].avgDurationS, lat['gpt-4o'].avgTtftS, lat.claude.avgDurationS, lat.claude.avgTtftS], [4, 2, 3, 0.5]);
+});
+
+test('keeps CLI invoke_agent spans when the VS Code agent host (same service.name) exports invocation metrics', () => {
+  const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
+  const lines = [
+    { type: 'metric', name: 'copilot_chat.agent.invocation.duration', unit: 's', dataPoints: [{ attributes: { 'gen_ai.agent.name': 'hostAgent' }, startTime: [1791969000, 0], endTime: [1791969100, 0], value: { count: 2, sum: 30, max: 20 } }], resource: { attributes: host } },
+    invoke('i1', 0, 'conv-a', 't1'),
+  ];
+  const a = P.analyzeJsonl(lines.map(o => JSON.stringify(o)).join('\n'));
+  assert.equal(a.agent.invocations, 3);
+  assert.equal(a.agent.byAgent['Copilot CLI'], 1);
+});
+
+test('combines VS Code agent/TTFT metrics with Copilot CLI invoke_agent spans and time_to_first_chunk metrics', () => {
+  const hist = (name, attributes, value, res) => ({ type: 'metric', name, unit: 's', dataPoints: [{ attributes, startTime: [1791969000, 0], endTime: [1791969100, 0], value }], resource: { attributes: res } });
+  const lines = [
+    hist('copilot_chat.agent.invocation.duration', { 'gen_ai.agent.name': 'editAgent' }, { count: 2, sum: 30, max: 20 }, VSCODE),
+    hist('copilot_chat.agent.turn.count', {}, { count: 2, sum: 6, max: 4 }, VSCODE),
+    hist('copilot_chat.time_to_first_token', { 'gen_ai.request.model': 'gpt-4o' }, { count: 1, sum: 2, max: 2 }, VSCODE),
+    hist('gen_ai.client.operation.time_to_first_chunk', { 'gen_ai.request.model': 'gpt-4o' }, { count: 1, sum: 10, max: 10 }, VSCODE), // VS Code's duplicate TTFT, ignored
+    hist('gen_ai.client.inference.time_to_first_chunk', { 'gen_ai.request.model': 'claude' }, { count: 2, sum: 3, max: 2 }, CLI),
+    hist('github.copilot.agent.turn.count', { 'gen_ai.operation.name': 'invoke_agent' }, { count: 2, sum: 99, max: 98 }, CLI), // spans win
+    invoke('i1', 0, 'conv-a', 't1', { 'github.copilot.turn_count': 3 }),
+    invoke('i2', 100, 'conv-b', 't2', { 'github.copilot.turn_count': 5 }),
+  ];
+  const a = P.analyzeJsonl(lines.map(o => JSON.stringify(o)).join('\n'));
+  assert.equal(a.agent.invocations, 4);
+  assert.equal(a.agent.avgInvocationS, (30 + 120) / 4);
+  assert.equal(a.agent.maxInvocationS, 60);
+  assert.equal(a.agent.avgTurnsPerInvocation, (6 + 8) / 4);
+  assert.equal(a.agent.byAgent.editAgent, 2);
+  assert.equal(a.agent.byAgent['Copilot CLI'], 2);
+  const lat = Object.fromEntries(a.llm.latency.map(l => [l.model, l]));
+  assert.deepEqual([lat['gpt-4o'].avgTtftS, lat.claude.avgTtftS], [2, 1.5]);
+});
 
 test('combines VS Code events with CLI spans without double-counting VS Code metrics', () => {
   const sdk = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');

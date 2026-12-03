@@ -28,6 +28,8 @@ These commands apply to the current shell and anything started from it, such as 
 
 OTel has no session title, so the dashboard labels sessions with the repo and branch when available.
 
+Optionally, tag a client explicitly with `OTEL_RESOURCE_ATTRIBUTES` (for example `$env:OTEL_RESOURCE_ATTRIBUTES = "service.namespace=terminal"`). The dashboard shows a custom `service.namespace` as the session's client; without it, the client is detected automatically (see [client detection](otel-data-schema.md#client-detection)).
+
 ## VS Code settings (Copilot Chat Local harness)
 
 Run **Preferences: Open User Settings (JSON)** from the Command Palette and add these entries:

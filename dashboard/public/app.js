@@ -174,7 +174,7 @@
     const shown = $('showEmptySessions').checked ? sessions : sessions.filter(s => !s.empty);
     sel.innerHTML = '<option value="">All sessions (' + shown.length + ')</option>' + shown.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
-      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? TAG_TIP.Fusion : ''].filter(Boolean).join('\n');
+      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.client, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? TAG_TIP.Fusion : ''].filter(Boolean).join('\n');
       const tags = s.tags.map(tag => `[${tag}] `).join('');
       const label = s.label.length > 80 ? s.label.slice(0, 79) + '…' : s.label;
       return `<option value="${esc(s.id)}" title="${esc(tip)}">${esc(tags)}${esc(label)}${s.first ? ' · ' + esc(dateTime(s.first)) : ''}</option>`;
@@ -210,6 +210,7 @@
 
     renderNotices(a);
     renderKpis(a);
+    renderClients();
     renderFusion(a);
     renderTimeline(a);
     renderLlm(a);
@@ -240,16 +241,86 @@
     const s = a.summary;
     const editsAcc = a.edits.bySource.reduce((t, x) => t + x.accepted, 0);
     const editsRej = a.edits.bySource.reduce((t, x) => t + x.rejected, 0);
+    // Copilot CLI / agent host sessions emit no session-start events, edit outcomes or per-session line counts
+    const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
+    const cliSession = !!(selected && selected.cli);
     $('kpis').innerHTML = [
-      kpi('Chat sessions', fmt(s.chatSessions), `${s.sessions} window/CLI session(s)`),
+      cliSession ? '' : kpi('Chat sessions', fmt(s.chatSessions), `${s.sessions} window/CLI session(s)`),
       kpi('Agent invocations', fmt(a.agent.invocations), a.agent.avgTurnsPerInvocation ? `${a.agent.avgTurnsPerInvocation.toFixed(1)} turns avg` : ''),
       kpi('LLM calls', fmt(s.llmCalls), `${Object.keys(a.llm.byModel).length} model(s)`),
       kpi('Input tokens', fmt(s.inputTokens), s.llmCalls ? `${fmt(s.inputTokens / s.llmCalls, 0)} per call` : ''),
       kpi('Output tokens', fmt(s.outputTokens), s.llmCalls ? `${fmt(s.outputTokens / s.llmCalls, 0)} per call` : ''),
       kpi('Tool calls', fmt(s.toolCalls), s.toolCalls ? `${pct((s.toolCalls - s.toolFailures) / s.toolCalls)} success` : ''),
-      kpi('Lines added / removed', `+${fmt(s.linesAdded)} / −${fmt(s.linesRemoved)}`, 'accepted agent edits'),
-      kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
+      cliSession ? '' : kpi('Lines added / removed', `+${fmt(s.linesAdded)} / −${fmt(s.linesRemoved)}`, 'accepted agent edits'),
+      cliSession ? '' : kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
     ].join('');
+  }
+
+  function renderClients() {
+    const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
+    const context = $('clientContext');
+    const overview = $('clientOverview');
+    overview.hidden = !selected;
+    if (selected) {
+      context.textContent = 'Selected session';
+      overview.innerHTML = tableHtml([
+        { label: 'Client', value: r => r.client || '–' },
+        { label: 'Service', value: r => r.serviceName || '–' },
+        { label: 'Version', value: r => r.serviceVersion || '–' },
+      ], [selected], 'client-table');
+      $('clientSideTitle').textContent = 'Session activity';
+      const dur = selected.first && selected.last ? selected.last - selected.first : undefined;
+      statList($('clientSide'), [
+        ['Started', selected.first ? dateTime(selected.first) : '–'],
+        ['Last activity', selected.last ? dateTime(selected.last) : '–'],
+        ['Duration', dur === undefined ? '–' : chatTurnDuration(dur)],
+        ['Records', fmt(selected.records)],
+      ]);
+      return;
+    }
+
+    context.textContent = 'Sessions per client';
+    const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && s.client);
+    const counts = {};
+    for (const s of sessions) counts[s.client] = (counts[s.client] || 0) + 1;
+    const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    renderClientTimeline(sessions, rows);
+  }
+
+  // Stacked columns of sessions started per day (or week for long ranges), one series per client
+  function renderClientTimeline(sessions, rows) {
+    const clients = rows.map(r => r[0]);
+    const started = sessions.filter(s => s.first);
+    const min = Math.min(...started.map(s => s.first)), max = Math.max(...started.map(s => s.first));
+    const weekly = started.length && max - min > 60 * 86400e3;
+    $('clientSideTitle').textContent = `Sessions started per ${weekly ? 'week' : 'day'}`;
+    const bucketOf = t => {
+      const d = new Date(t);
+      d.setHours(0, 0, 0, 0);
+      if (weekly) d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+      return d.getTime();
+    };
+    const keys = clients.map((c, i) => 'c' + i);
+    const map = new Map();
+    for (const s of started) {
+      const t = bucketOf(s.first);
+      if (!map.has(t)) map.set(t, { t });
+      const b = map.get(t), k = keys[clients.indexOf(s.client)];
+      b[k] = (b[k] || 0) + 1;
+    }
+    // Fill empty buckets so gaps in usage stay visible
+    const buckets = [];
+    if (started.length) {
+      for (let d = new Date(bucketOf(min)); d.getTime() <= max; d.setDate(d.getDate() + (weekly ? 7 : 1))) {
+        buckets.push(map.get(d.getTime()) || { t: d.getTime() });
+      }
+    }
+    const day = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    columns($('clientSide'), buckets, clients.map((c, i) => ({ key: keys[i], label: c, legend: `${c} (${fmt(rows[i][1])})` })), {
+      formatX: t => (weekly ? 'Week of ' : '') + day(t),
+      formatTick: day,
+      empty: 'No timestamped sessions',
+    });
   }
 
   // ---------------------------------------------------------------------------

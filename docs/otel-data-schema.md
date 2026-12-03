@@ -89,12 +89,18 @@ from the source code. `recordMetric` → histogram, `incrementCounter` → count
 | `copilot_chat.edit.acceptance.count`, `copilot_chat.chat_edit.outcome.count` | counter | `copilot_chat.edit.source`, `copilot_chat.edit.outcome`, `copilot_chat.language_id` |
 | `copilot_chat.edit.survival.four_gram` / `.no_revert` | histogram (0–1) | `copilot_chat.edit.source`, `copilot_chat.time_delay_ms` |
 | `copilot_chat.lines_of_code.count` | counter | `type` (added/removed), `copilot_chat.language_id` |
+| `github.copilot.code.lines_added` / `.lines_removed` (Copilot CLI / agent host) | counter, lines | `gen_ai.request.model` only: no language and no session, so the dashboard counts them in **All sessions** (and the `(no session.id)` bucket) under the language `(not reported: Copilot CLI)` |
+| `gen_ai.client.inference.time_to_first_chunk` (CLI 1.0.100+) / `gen_ai.client.operation.time_to_first_chunk` | histogram, s | model. Used as TTFT only for services that don't emit `copilot_chat.time_to_first_token` (VS Code emits both, so it would double count). Without metrics (e.g. a CLI session is selected), the chat span attribute `gen_ai.response.time_to_first_chunk` is used. |
+| `github.copilot.agent.turn.count` (CLI) | histogram | `gen_ai.operation.name`. Turns per invocation fallback when the CLI's `invoke_agent` spans (`github.copilot.turn_count`) are absent. |
 | `copilot_chat.user.action.count`, `copilot_chat.user.feedback.count` | counter | `action` / `rating` |
 | `copilot_chat.agent.edit_response.count`, `copilot_chat.agent.summarization.count` | counter | `outcome` |
 | `copilot_chat.pull_request.count`, `copilot_chat.cloud.session.count`, `copilot_chat.cloud.pr_ready.count` | counter | `partner_agent` (cloud session) |
 
 Metrics use **cumulative** temporality (SDK enum `aggregationTemporality: 1`). To get totals the parser keeps the
-latest point per *(resource, metric, attributes, startTime)* and sums across resources (windows/restarts).
+latest point per *(resource, metric, attributes, startTime)* and sums across resources (windows/restarts) of the same
+service: `service.name` plus `service.namespace` when set, so the CLI and the VS Code agent host (both
+`github-copilot`) stay separate. Agent invocations combine `copilot_chat.agent.invocation.duration` (services that emit it) with
+`invoke_agent` spans from other services (the CLI); unnamed main-agent CLI spans are listed as `Copilot CLI`.
 Delta-temporality points, if present, are summed directly.
 
 ## Copilot CLI and VS Code agent host
@@ -129,6 +135,20 @@ extensions. Unresolved names are shown as a short hash.
 
 When a file contains both VS Code events and spans for the same service, only events are counted for LLM calls and
 tools (to avoid double counting); services that emit only spans (the CLI) are counted from spans.
+
+### Client detection
+
+Each session gets a client from its resource attributes:
+
+| Resource | Client |
+|---|---|
+| `service.name=copilot-chat` | VS Code (Copilot Chat) |
+| `service.namespace=vscode.agent-host` | VS Code (agent host) |
+| any other `service.namespace` (e.g. set via `OTEL_RESOURCE_ATTRIBUTES`) | the namespace as-is |
+| `service.name=github-copilot`, no namespace | GitHub Copilot app if the session has SDK-host spans (`session.provisioning`, `session.timing.host_callback`, `session.timing.canvas_registration`), otherwise Copilot CLI |
+
+The terminal CLI and the app share an identical resource; only the app (an SDK host) emits the SDK-host spans
+(verified with `copilot -p` 1.0.120, which emitted none of them).
 
 ## Copilot Fusion
 
@@ -221,3 +241,6 @@ help validate which signals are specific to Fusion.
   and tool calls, MCP connection outcomes, permission requests and capability startup timings.
 - ❌ Span hierarchy (trace trees), per-request durations from spans
   for VS Code — these only exist on spans, which the VS Code file exporter writes as `{}`.
+
+See [session-vs-otel-data.md](./session-vs-otel-data.md) for data that exists in local Copilot session data but not in
+OTel.
