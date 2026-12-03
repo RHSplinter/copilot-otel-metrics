@@ -328,6 +328,61 @@ test('CLI sessions with only session lifecycle spans are hidden unless "Show emp
   assert.equal(ui.window.__analysis.summary.sessions, 2, 'analysis still counts every session');
 });
 
+test('unassigned telemetry is separate from dated sessions and never shown as session activity', async () => {
+  const ui = dashboard({ charts: new Proxy({
+    fmt: String, esc: String,
+    statList(el, rows) { el.innerHTML = JSON.stringify(rows); },
+  }, { get: (target, key) => target[key] || (() => '') }) });
+  const data = [
+    { type: 'metric', name: 'github.copilot.code.lines_added',
+      resource: { attributes: { 'service.name': 'github-copilot' } },
+      dataPoints: [{ attributes: {}, startTime: '2026-10-06T12:27:37Z', endTime: '2026-12-03T11:00:00Z', value: 17 }] },
+    { type: 'span', name: 'invoke_agent', spanId: 'inv', traceId: 't',
+      resource: { attributes: { 'service.name': 'github-copilot' } },
+      attributes: { 'gen_ai.conversation.id': 'real', 'gen_ai.operation.name': 'invoke_agent' },
+      startTime: '2026-12-03T10:00:00Z', endTime: '2026-12-03T10:30:00Z' },
+  ].map(JSON.stringify).join('\n');
+  await select(ui, localFile('metrics.jsonl', data));
+  const sel = ui.get('sessionFilter');
+  assert.match(sel.innerHTML, /All sessions \(1\)/);
+  assert.match(sel.innerHTML, /value="real"[\s\S]*<optgroup label="Other telemetry">/);
+  assert.match(sel.innerHTML, /<option value="\(no session.id\)"[^>]*>Unassigned telemetry \(across sessions\)<\/option>/);
+  assert.equal(ui.window.__analysis.summary.linesAdded, 17);
+  sel.value = parser.NO_SESSION_ID; sel.change();
+  assert.equal(ui.get('clientOverview').hidden, true);
+  assert.equal(ui.get('clientSideTitle').textContent, 'Telemetry coverage');
+  assert.doesNotMatch(ui.get('clientSide').innerHTML, /Duration|Started/);
+  assert.equal(ui.window.__analysis.summary.sessions, 0);
+  assert.equal(ui.window.__analysis.summary.linesAdded, 17);
+  ui.get('showEmptySessions').checked = true; ui.get('showEmptySessions').change();
+  assert.equal(sel.value, parser.NO_SESSION_ID, 'repopulating preserves the unassigned selection');
+});
+
+test('session dates use first activity while retaining provisioning time separately', async () => {
+  const ui = dashboard({ charts: new Proxy({
+    fmt: String, esc: String,
+    statList(el, rows) { el.innerHTML = JSON.stringify(rows); },
+  }, { get: (target, key) => target[key] || (() => '') }) });
+  const span = (name, startTime, endTime = startTime) => ({
+    type: 'span', name, startTime, endTime, traceId: 't', spanId: name,
+    resource: { attributes: { 'service.name': 'github-copilot', 'service.namespace': 'vscode.agent-host' } },
+    attributes: { 'gen_ai.conversation.id': 'resumed' },
+  });
+  const first = '2026-12-02T14:12:42Z', active = '2026-12-03T10:15:57Z', last = '2026-12-03T10:30:00Z';
+  await select(ui, localFile('resumed.jsonl', [
+    span('session.provisioning', first), span('session.first_turn', active), span('invoke_agent', active, last),
+  ].map(JSON.stringify).join('\n')));
+  const format = value => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const sel = ui.get('sessionFilter');
+  assert.ok(sel.innerHTML.includes('resumed · ' + format(active)));
+  sel.value = 'resumed'; sel.change();
+  const rows = new Map(JSON.parse(ui.get('clientSide').innerHTML));
+  assert.equal(rows.get('First seen'), format(first));
+  assert.equal(rows.get('First activity'), format(active));
+  assert.equal(rows.get('Last activity'), format(last));
+  assert.equal(rows.get('Activity span'), '14m 3s');
+});
+
 test('static entry point contains all scripts and styles within the deployable directory', () => {
   const publicDir = path.join(root, 'public');
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');

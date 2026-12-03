@@ -12,7 +12,7 @@ For the OTel formats and attributes themselves, see [otel-data-schema.md](./otel
 | Data | Session data | OTel | Dashboard behavior |
 |---|---|---|---|
 | **Session title** | Session name/summary in the session's `workspace.yaml` | No title attribute | Labels sessions with repo @ branch, then the most-edited file, then the shortened ID plus the most-used skill (see [sessions](./otel-data-schema.md#line-types)) |
-| **Lines added/removed per session** | Derivable from the edit/create tool calls in the session's events | CLI and agent-host counters `github.copilot.code.lines_added` / `.lines_removed` carry only `gen_ai.request.model`: no session, no language | Counted in **All sessions** (and the `(no session.id)` bucket) under the language `(not reported: Copilot CLI)`; the **Lines added / removed** KPI is hidden for a selected CLI session |
+| **Lines added/removed per session** | Derivable from the edit/create tool calls in the session's events | CLI and agent-host counters `github.copilot.code.lines_added` / `.lines_removed` carry only `gen_ai.request.model`: no session, no language | Counted in **All sessions** and **Unassigned telemetry (across sessions)** under the language `(not reported: Copilot CLI)`; the **Lines added / removed** KPI is hidden for a selected CLI session |
 | **Lines per tool or file** | Tool calls with their file arguments | No tool or file attribute on CLI line counters; VS Code's `copilot_chat.lines_of_code.count` has only `type` and `copilot_chat.language_id` | Not shown |
 | **Accepted lines/edits** (CLI, Copilot app, agent host) | Edits are applied by tool calls; there is no accept/reject step to record | Only VS Code reports edit acceptance (`copilot_chat.edit.*`, `copilot_chat.chat_edit.outcome.count`) | **Edit acceptance** KPI is hidden for a selected CLI session; **All sessions** reflects VS Code only |
 | **Copilot Fusion routing and execution patterns** | `session.fusion_resolved` (pattern `single` / `cascade` / `critique`), `assistant.fusion_phase_completed` (phase, role, verdict), `session.fusion_handoff`, `session.fusion_completed` (`finalSourceModel`) in `events.jsonl` | No Fusion flag, pattern, participant role, verdict, winner, final source model or routing score | Sessions are tagged `[Fusion]` from a telemetry signature, and model switches are derived from recorded calls only; a switch is not an accept, reject or escalate decision (see [Copilot Fusion](./otel-data-schema.md#copilot-fusion)) |
@@ -24,8 +24,18 @@ For the OTel formats and attributes themselves, see [otel-data-schema.md](./otel
 - **Session boundaries.** VS Code records have a resource `session.id` per **window**, not per chat, so several chats in
   one window are one dashboard session. CLI, app and agent-host records have no `session.id`. Their sessions come from
   `gen_ai.conversation.id`, which matches the `session-state/<id>` folder name.
+- **Provisioning vs. first activity.** An agent-host session can emit provisioning spans a day before its first turn,
+  then provision again before that turn. This proves earlier initialization, not that the VS Code window stayed open
+  continuously. The dashboard retains that timestamp as **First seen**, but uses non-lifecycle records (including
+  `session.first_turn`) for **First activity** and the selector date. A session's first-ever user turn is only known
+  if it is in the imported export.
 - **Metrics are not per session.** Cumulative and delta metrics (tokens, durations, lines, turns) are aggregated per
-  service. Except for VS Code's window `session.id`, they can't be attributed to one session.
+  service. Except for VS Code's window `session.id`, they can't be attributed to one session. Sessionless records are
+  shown as **Unassigned telemetry (across sessions)** rather than counted as a session. An old cumulative metric
+  collection epoch can make its coverage start much earlier than any recent chat.
+- **Auto tier is not in OTel.** The selected Auto tier (`balance`, or a Fusion tier) is only in the local
+  `session.model_change` / `session.auto_mode_resolved` events. A VS Code agent-host session can resolve to plain Auto
+  `balance`, so Fusion does not run even if it was expected; OTel then shows only the concrete model's `chat` spans.
 - **Chat sessions.** Only VS Code reports a chat session count. The **Chat sessions** KPI is hidden for a selected CLI
   session.
 - **Repository and branch.** These come only from OTel attributes (`github.copilot.git.*` on CLI 1.0.115+, and

@@ -26,6 +26,10 @@ line must fit in memory.
 
 - **All sessions** combines the available session data. Use **Window / session** to filter to one VS Code window or Copilot
   CLI conversation. Some metrics have no session identifier and remain aggregated across sessions.
+- **Unassigned telemetry (across sessions)** is a separate selector option for records without a session identifier, not
+  an additional session. Its coverage can span the whole export; these records remain included in **All sessions**.
+- Session dates use the first recorded activity, excluding provisioning/startup spans. **First seen** retains the earliest
+  telemetry timestamp, which can precede the first turn. **Activity span** is elapsed time, not continuous working time.
 - The KPIs and charts summarize recorded activity: activity over time, tokens and calls by model, latency, finish reasons,
   errors, tools, agents, skills, MCP servers, permissions, edits, and feedback. These reflect what the selected harness
   exported, not necessarily every action in a Copilot session.
