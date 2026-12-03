@@ -302,8 +302,14 @@ test('CLI sessions with only session lifecycle spans are hidden unless "Show emp
     attributes: { ...(conv && { 'gen_ai.conversation.id': conv }), ...attrs },
   });
   const data = [
+    JSON.stringify({
+      type: 'span', traceId: 't1', spanId: 'host', name: 'vscode.agent_host.session',
+      startTime: [1796198392, 0], endTime: [1796198392, 0], resource: {},
+      attributes: { 'gen_ai.conversation.id': 'probe', 'service.name': 'vscode.agent_host' },
+    }),
     span('t1', 'probe', 'session.provisioning'),
     span('t1', undefined, 'session.timing.construction_input'),
+    span('t2', 'real', 'vscode.agent_host.session'),
     span('t2', 'real', 'session.provisioning'),
     span('t2', 'real', 'chat gpt-4o', { 'gen_ai.operation.name': 'chat' }),
   ].join('\n');

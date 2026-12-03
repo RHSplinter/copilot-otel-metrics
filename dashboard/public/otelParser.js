@@ -709,7 +709,7 @@
    * `copilot_chat.repo.head_branch_name`), falling back to the (shortened) session id.
    * `tags` is `['Fusion', ...legacy variants]` when the session matches the OTel Fusion signature (see fusionEvidence) or
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
-   * `empty` is true for CLI sessions whose only records are `session.*` lifecycle spans (provisioning/timing) and no
+   * `empty` is true for CLI sessions whose only records are `session.*` or `vscode.agent_host.session` lifecycle spans and no
    * events, e.g. background processes the GitHub Copilot app spawns at startup without any user activity.
    * @param {{ sessionInfo?: Object<string, { name?: string, repository?: string, branch?: string }> }} [options]
    */
@@ -726,7 +726,8 @@
         sessions.set(id, s);
       }
       s.records++;
-              if (!s.active && !(r.kind === 'span' && typeof r.name === 'string' && r.name.startsWith('session.'))) s.active = true;
+      if (!s.active && !(r.kind === 'span' && typeof r.name === 'string' &&
+        (r.name.startsWith('session.') || r.name === 'vscode.agent_host.session'))) s.active = true;
       const t = r.time || r.start || r.end;
       if (t) { s.first = s.first === undefined ? t : Math.min(s.first, t); s.last = s.last === undefined ? t : Math.max(s.last, t); }
       const a = r.attributes;
