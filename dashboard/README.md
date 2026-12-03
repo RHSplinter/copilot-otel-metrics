@@ -26,7 +26,7 @@ contents from the selected file. The dashboard does not watch the file continuou
   details. See the [data schema](../docs/otel-data-schema.md) for what is available and how records are interpreted.
 - CLI sessions with only start-up spans are hidden from the session selector by default. Check **Show empty** to include
   them; they are still included in **All sessions**.
-- Selecting a single session may show **Session details** with model usage, routing, and chat-turn timelines when those
+- Selecting a single session may show **Session details** with model usage, routing, chat-turn timelines and the session ID when those
   records are available. The **Copilot Fusion** label is a telemetry classification, not an assessment of answer quality or
   a record of whether a model's answer was accepted.
 - AI credits are Copilot's usage units. Any USD cost shown is an estimate based on `$0.01` per credit, not the amount
@@ -35,7 +35,7 @@ contents from the selected file. The dashboard does not watch the file continuou
 - **Data inventory** lists the telemetry found in the file. **Record explorer** lets you filter and inspect individual
   records. MCP names may appear as short hashes when the export does not contain enough information to resolve them.
 
-Exports can contain sensitive metadata. Keep content capture disabled unless needed, and do not commit or share raw export files. 
+Exports can contain sensitive metadata; the dashboard does not need prompt or response content. Do not commit or share raw export files. 
 Only the selected file handle is stored by supported browsers; the telemetry itself stays in the browser.
 
 ## Development

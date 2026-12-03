@@ -211,7 +211,7 @@ test('orders sessions by latest activity first, with undated sessions last', () 
   assert.deepEqual(P.listSessions([...records].reverse()).map(s => s.id), ['resumed', 'newer-start', 'undated']);
 });
 
-test('splits Copilot CLI records per conversation, tags HydraFusion and uses CLI session titles', () => {
+test('splits Copilot CLI records per conversation and tags HydraFusion', () => {
   const res = { attributes: { 'service.name': 'github-copilot', 'service.version': '1.0.95' } };
   const span = (traceId, name, attributes) => ({ type: 'span', traceId, spanId: name + traceId, name, startTime: [1791969299, 0], endTime: [1791969300, 0], attributes, resource: res });
   const records = P.parseJsonl([
@@ -221,17 +221,67 @@ test('splits Copilot CLI records per conversation, tags HydraFusion and uses CLI
     span('t3', 'chat gpt', { 'gen_ai.conversation.id': 'conv-c', 'gen_ai.request.model': 'gpt-5.3-codex' }),
     { type: 'metric', name: 'gen_ai.client.operation.duration', dataPoints: [{ attributes: { 'gen_ai.request.model': 'hydrafusion' }, startTime: [1791969299, 0], endTime: [1791969300, 0], value: 1 }], resource: res },
   ].map(o => JSON.stringify(o)).join('\n')).records;
-  const sessionInfo = { 'conv-a': { name: 'Copilot otel dashboard', repository: 'octo/app', branch: 'main' } };
-  const byId = Object.fromEntries(P.listSessions(records, { sessionInfo }).map(s => [s.id, s]));
+  const byId = Object.fromEntries(P.listSessions(records).map(s => [s.id, s]));
   assert.deepEqual(Object.keys(byId).sort(), ['(no session.id)', 'conv-a', 'conv-b', 'conv-c']);
   assert.deepEqual(byId['conv-a'].tags, ['Fusion', 'HydraFusion (legacy)']);
   assert.equal(byId['conv-a'].records, 2, 'child span inherits the conversation through its trace');
-  assert.equal(byId['conv-a'].label, 'Copilot otel dashboard');
-  assert.equal(byId['conv-a'].repo, 'octo/app');
   assert.deepEqual(byId['conv-b'].tags, ['Fusion', 'HydraFusion Max (legacy)']);
   assert.deepEqual(byId['conv-c'].tags, []);
   assert.deepEqual(byId['(no session.id)'].tags, []);
   assert.equal(P.analyze(records, { sessionId: 'conv-a' }).summary.spans, 2);
+});
+
+test('labels CLI sessions from OTel git attributes, following branch renames to sibling sessions', () => {
+  const span = (conv, start, attributes) => ({
+    kind: 'span', name: 'invoke_agent', start, resource: { 'service.name': 'github-copilot' },
+    attributes: Object.assign({ 'gen_ai.conversation.id': conv, 'github.copilot.git.repository': 'octo/app' }, attributes),
+  });
+  const byId = Object.fromEntries(P.listSessions([
+    span('renamer', 1, { 'github.copilot.git.branch': 'octo-bookish-goggles' }),
+    span('renamer', 2.5, { 'github.copilot.git.branch': 'octo-bookish-goggles', 'gen_ai.tool.name': '91a7f4196598fe2bc70c8910b88b9f7133a421fc7a0ebdb77d15cb9c867c4f84' }),
+    span('renamer', 3, { 'github.copilot.git.branch': 'otel-setup' }),
+    span('sibling', 2, { 'github.copilot.git.branch': 'octo-bookish-goggles' }),
+    span('switcher', 4, { 'github.copilot.git.branch': 'main' }),
+    span('switcher', 5, { 'github.copilot.git.branch': 'feature' }),
+    span('mainline', 6, { 'github.copilot.git.branch': 'main' }),
+    span('hopper', 7, { 'github.copilot.git.branch': 'feature-a' }),
+    span('hopper', 8, { 'github.copilot.git.branch': 'feature-b' }),
+    span('onA', 6.5, { 'github.copilot.git.branch': 'feature-a' }),
+    span('undated', undefined, { 'github.copilot.git.branch': 'feature-c', 'gen_ai.tool.name': 'rename_branch' }),
+    span('undated', undefined, { 'github.copilot.git.branch': 'feature-d' }),
+    span('onC', 9, { 'github.copilot.git.branch': 'feature-c' }),
+    span('appRenamer', 10, { 'github.copilot.git.branch': 'octo-sleepy-panda' }),
+    span('appRenamer', 11, { 'github.copilot.git.branch': 'octo-fix-login' }),
+    span('onPanda', 10.5, { 'github.copilot.git.branch': 'octo-sleepy-panda' }),
+  ]).map(s => [s.id, s]));
+  assert.equal(byId.renamer.label, 'octo/app @ otel-setup');
+  assert.equal(byId.sibling.label, 'octo/app @ otel-setup');
+  assert.equal(byId.switcher.label, 'octo/app @ feature');
+  assert.equal(byId.mainline.label, 'octo/app @ main', 'switching away from a default branch is not a rename');
+  assert.equal(byId.onA.label, 'octo/app @ feature-a', 'switching branches without rename_branch is not a rename');
+  assert.equal(byId.onC.label, 'octo/app @ feature-c', 'undated branch sightings are not a rename');
+  assert.equal(byId.onPanda.label, 'octo/app @ octo-fix-login', 'app renames of generated worktree branches propagate');
+});
+
+test('never labels sessions from captured prompt/response content', () => {
+  const span = (name, attributes) => ({
+    kind: 'span', name, start: 1, resource: { 'service.name': 'github-copilot' },
+    attributes: Object.assign({ 'gen_ai.conversation.id': 'c', 'github.copilot.git.repository': 'octo/app', 'github.copilot.git.branch': 'feature' }, attributes),
+  });
+  const input = JSON.stringify([{ role: 'user', parts: [{ type: 'text', content: 'Secret prompt' }] }]);
+  const [s] = P.listSessions([
+    span('invoke_agent', { 'gen_ai.input.messages': input }),
+    span('execute_tool rename_session', { 'gen_ai.tool.name': 'rename_session', 'gen_ai.tool.call.arguments': '{"title":"Secret title"}' }),
+  ]);
+  assert.equal(s.label, 'octo/app @ feature');
+});
+
+test('labels sessions without repo info by most-edited file, else id plus most-used skill', () => {
+  const log = file => ({ kind: 'log', name: 'copilot_chat.edit', resource: { 'session.id': 'vs' }, attributes: { 'copilot_chat.file.relative_path': file } });
+  const skill = name => ({ kind: 'span', name: 'execute_tool skill', resource: {}, attributes: { 'gen_ai.conversation.id': '06641c5c-1336-4a8b-b872-d22bc8fb58eb', 'gen_ai.skill.name': name } });
+  const byId = Object.fromEntries(P.listSessions([log('src/a.js'), log('src/b.js'), log('src/b.js'), skill('graphify'), skill('pdf'), skill('pdf')]).map(s => [s.id, s]));
+  assert.equal(byId.vs.label, 'b.js (+1 files)');
+  assert.equal(byId['06641c5c-1336-4a8b-b872-d22bc8fb58eb'].label, '06641c5c…58eb · skill pdf (+1)');
 });
 
 // ---------------------------------------------------------------------------

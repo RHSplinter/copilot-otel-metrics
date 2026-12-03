@@ -720,22 +720,34 @@
     return svc;
   }
 
+  const DEFAULT_BRANCH = /^(main|master|trunk|develop)$/;
+  // Copilot CLI reports app tool names as sha256(name); this is sha256('rename_branch').
+  const RENAME_BRANCH_TOOL = new Set(['rename_branch', '91a7f4196598fe2bc70c8910b88b9f7133a421fc7a0ebdb77d15cb9c867c4f84']);
+  // GitHub Copilot app worktree branches start as `<prefix>-<word>-<word>` (e.g. `octo-bookish-goggles`) and keep the
+  // prefix when the app renames them.
+  const isGeneratedRename = (from, to) => {
+    const m = /^([a-z0-9]+)-[a-z]+-[a-z]+$/.exec(from);
+    return !!m && to.startsWith(m[1] + '-');
+  };
+
   /**
    * Lists distinct sessions: one per VS Code window (resource `session.id`) and one per Copilot CLI / agent host
    * session (`gen_ai.conversation.id`, see sessionResolver).
-   * OTel has no session title; `label` is the CLI session name from `options.sessionInfo` (local session store),
-   * else the workspace repo/branch that Copilot attaches to edit events (`copilot_chat.repo.remote_url`,
-   * `copilot_chat.repo.head_branch_name`), falling back to the (shortened) session id.
+   * OTel has no session title attribute. `label` comes from OTel metadata only, never from captured prompt/response
+   * content, and is, in order: the repo @ latest branch (`github.copilot.git.repository` /
+   * `github.copilot.git.branch` on CLI spans, `copilot_chat.repo.remote_url` / `copilot_chat.repo.head_branch_name`
+   * on VS Code events), plus the most-edited file (`copilot_chat.file.relative_path`); else the (shortened) session id
+   * with the most-used skill (`gen_ai.skill.name`).
+   * A branch renamed during one session (by the `rename_branch` tool, or the app renaming a generated worktree branch)
+   * relabels other sessions last seen on the old name.
    * `tags` is `['Fusion', ...legacy variants]` when the session matches the OTel Fusion signature (see fusionEvidence) or
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
    * `empty` is true for CLI sessions whose only records are `session.*` or `vscode.agent_host.session` lifecycle spans and no
    * events, e.g. background processes the GitHub Copilot app spawns at startup without any user activity.
    * `client` is the Copilot client that produced the session (see baseClient). A `github-copilot` session without a namespace is
    * the GitHub Copilot app when it has SDK-host provisioning spans (SDK_HOST_SPANS), else the terminal Copilot CLI.
-   * @param {{ sessionInfo?: Object<string, { name?: string, repository?: string, branch?: string }> }} [options]
    */
-  function listSessions(records, options) {
-    const info = (options && options.sessionInfo) || {};
+  function listSessions(records) {
     const sessionOf = sessionResolver(records);
     const sessions = new Map();
     for (const r of records) {
@@ -743,7 +755,7 @@
       const id = sessionOf(r);
       let s = sessions.get(id);
       if (!s) {
-        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, tags: [], fusion: { signature: 0, legacy: [] }, clients: new Set(), sdkHost: false };
+        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, files: {}, skills: {}, tags: [], fusion: { signature: 0, legacy: [] }, clients: new Set(), sdkHost: false };
         sessions.set(id, s);
       }
       s.records++;
@@ -759,15 +771,33 @@
         const ev = id === NO_SESSION_ID ? undefined : fusionEvidence(r);
         if (ev?.signature) s.fusion.signature++;
         if (ev?.legacy) for (const variant of ev.legacy) if (!s.fusion.legacy.includes(variant)) s.fusion.legacy.push(variant);
-        const repo = repoNameFromUrl(a['copilot_chat.repo.remote_url']);
+        const repo = repoNameFromUrl(a['copilot_chat.repo.remote_url'] || a['github.copilot.git.repository']);
         if (repo) {
           s.repos[repo] = (s.repos[repo] || 0) + 1;
-          const branch = a['copilot_chat.repo.head_branch_name'];
-          if (branch) s.branches[repo + '\n' + branch] = (s.branches[repo + '\n' + branch] || 0) + 1;
+          const branch = a['copilot_chat.repo.head_branch_name'] || a['github.copilot.git.branch'];
+          // Latest sighting per branch: a renamed branch replaces the generated one.
+          if (branch) { const k = repo + '\n' + branch; s.branches[k] = Math.max(s.branches[k] ?? -Infinity, t ?? -Infinity); }
         }
+        const file = a['copilot_chat.file.relative_path'];
+        if (typeof file === 'string' && file) s.files[file] = (s.files[file] || 0) + 1;
+        if (RENAME_BRANCH_TOOL.has(a['gen_ai.tool.name'])) s.renamedBranch = true;
+        const skill = a['gen_ai.skill.name'];
+        if (typeof skill === 'string' && skill) s.skills[skill] = (s.skills[skill] || 0) + 1;
       }
     }
     const list = [...sessions.values()].sort((a, b) => (b.last ?? -Infinity) - (a.last ?? -Infinity));
+    // Old -> new branch name, only when dated sightings show the old branch directly before the new one and either the
+    // session called the `rename_branch` tool (name only, never its arguments) or the old name is a generated worktree
+    // branch the app renamed. Ordinary branch switches are not renames.
+    const renamed = {};
+    for (const s of list) {
+      const seen = Object.entries(s.branches).filter(([, t]) => Number.isFinite(t)).sort((x, y) => x[1] - y[1]).map(([k]) => k);
+      if (seen.length < 2) continue;
+      const [repo, from] = seen[seen.length - 2].split('\n');
+      const [laterRepo, to] = seen[seen.length - 1].split('\n');
+      if (laterRepo === repo && !DEFAULT_BRANCH.test(from) && !DEFAULT_BRANCH.test(to) &&
+        (s.renamedBranch || isGeneratedRename(from, to))) renamed[seen[seen.length - 2]] = to;
+    }
     for (const s of list) {
       s.fusion.legacy.sort();
       s.empty = s.cli && !s.active;
@@ -775,28 +805,30 @@
       s.client = [...s.clients].map(c => c === CLI_OR_APP ? (s.sdkHost ? CLIENTS.app : CLIENTS.cli) : c).filter((c, i, l) => l.indexOf(c) === i).join(' + ') || 'unknown';
       delete s.clients;
       delete s.sdkHost;
+      delete s.renamedBranch;
       s.fusion.detected = s.fusion.signature > 0 || s.fusion.legacy.length > 0;
       s.tags = s.fusion.detected ? [FUSION_TAG, ...s.fusion.legacy.map(legacyTag)] : [];
       const repos = Object.keys(s.repos).sort((x, y) => s.repos[y] - s.repos[x]);
       s.repo = repos[0];
-      const branchKey = s.repo && topKey(Object.fromEntries(Object.entries(s.branches).filter(([k]) => k.startsWith(s.repo + '\n'))));
-      s.branch = branchKey ? branchKey.split('\n')[1] : undefined;
+      const branchKey = s.repo && Object.keys(s.branches).filter(k => k.startsWith(s.repo + '\n'))
+        .sort((x, y) => s.branches[y] - s.branches[x])[0];
+      s.branch = branchKey ? renamed[branchKey] || branchKey.split('\n')[1] : undefined;
       s.repos = repos;
       delete s.branches;
-      const meta = info[s.id];
-      if (meta && !s.repo && meta.repository) {
-        s.repo = meta.repository;
-        s.branch = meta.branch;
-        s.repos = [meta.repository];
-      }
-      if (meta && meta.name) {
-        s.label = meta.name;
-      } else if (s.repo) {
-        s.label = s.repo + (s.branch ? ' @ ' + s.branch : '') + (repos.length > 1 ? ` (+${repos.length - 1})` : '');
+      const files = Object.keys(s.files).sort((x, y) => s.files[y] - s.files[x]);
+      delete s.files;
+      const skills = Object.keys(s.skills).sort((x, y) => s.skills[y] - s.skills[x]);
+      delete s.skills;
+      if (s.repo) {
+        s.label = s.repo + (s.branch ? ' @ ' + s.branch : '') + (repos.length > 1 ? ` (+${repos.length - 1})` : '') +
+          (files.length ? ' · ' + files[0].split('/').pop() + (files.length > 1 ? ` (+${files.length - 1})` : '') : '');
+      } else if (files.length) {
+        s.label = files[0].split('/').pop() + (files.length > 1 ? ` (+${files.length - 1} files)` : '');
       } else if (s.id === NO_SESSION_ID) {
         s.label = s.serviceName ? `${s.serviceName} ${NO_SESSION_ID}` : NO_SESSION_ID;
       } else {
-        s.label = s.id.length > 16 ? `${s.id.slice(0, 8)}…${s.id.slice(-4)}` : s.id;
+        s.label = (s.id.length > 16 ? `${s.id.slice(0, 8)}…${s.id.slice(-4)}` : s.id) +
+          (skills.length ? ` · skill ${skills[0]}` + (skills.length > 1 ? ` (+${skills.length - 1})` : '') : '');
       }
     }
     return list;
@@ -1709,7 +1741,6 @@
         toolFailures,
         linesAdded: edits.linesAdded,
         linesRemoved: edits.linesRemoved,
-        contentCaptured: logs.some(l => 'gen_ai.input.messages' in l.attributes) || spans.some(s => 'gen_ai.input.messages' in s.attributes),
         versions,
       },
       sources: { llm: llmSource, tools: toolSource },

@@ -604,6 +604,8 @@ test('the shared timeline shows compact chat-turn durations at unit boundaries',
   await select(ui, localFile('fit.jsonl', lines.map(o => JSON.stringify(o)).join('\n')));
   const sel = ui.get('sessionFilter');
   sel.value = 'conv-fit'; sel.change();
+  assert.equal(ui.get('fusionSessionId').hidden, false);
+  assert.equal(ui.get('fusionSessionIdValue').textContent, 'conv-fit');
   const timeline = ui.get('fusionRequestOverview').innerHTML;
   assert.match(timeline, /Local time/);
   const labels = [...timeline.matchAll(/class="fusion-turn-duration">([^<]+)<\/span>/g)].map(([, value]) => value);
