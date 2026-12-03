@@ -36,7 +36,7 @@ using telemetry attributes or the session ID. The static app cannot read that fo
 Metrics are aggregated across sessions and stay under `(no session.id)`.
 
 Sessions are ordered by their latest recorded activity, newest first; sessions without timestamps appear last.
-CLI sessions whose records are all `session.*` spans (start-up only, such as idle background processes) are marked
+CLI sessions whose records are all `session.*` or `vscode.agent_host.session` spans (start-up only, such as idle background processes) are marked
 empty and hidden from the selector unless **Show empty** is checked; they still count towards **All sessions**.
 
 The session dropdown adds a `[Fusion]` tag (and pill badges for the selected session) for Copilot Fusion

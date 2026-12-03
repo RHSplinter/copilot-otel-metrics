@@ -221,6 +221,21 @@ test('splits Copilot CLI records per conversation, tags HydraFusion and uses CLI
 // Copilot Fusion (OTel signature)
 // ---------------------------------------------------------------------------
 
+test('agent-host startup spans are empty only for CLI sessions without other activity', () => {
+  const span = (id, resource, name = 'vscode.agent_host.session') => ({
+    kind: 'span', name, resource, attributes: { 'gen_ai.conversation.id': id },
+  });
+  const sessions = P.listSessions([
+    span('host-only', {}),
+    span('active', {}),
+    span('active', {}, 'invoke_agent'),
+    span('window', { 'session.id': 'window' }),
+  ]);
+  assert.deepEqual(sessions.map(s => [s.id, s.empty]), [
+    ['host-only', true], ['active', false], ['window', false],
+  ]);
+});
+
 const CLI = { 'service.name': 'github-copilot', 'service.version': '1.0.116' };
 const VSCODE = { 'service.name': 'copilot-chat', 'session.id': 'vs-1' };
 function otelSpan({ trace = 't1', id, parent, name, at = 0, ms = 1000, attrs = {}, res = CLI }) {
