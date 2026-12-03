@@ -531,9 +531,17 @@
   /**
    * Cumulative metrics are re-exported as running totals on every export interval, so we keep only the
    * latest point per series (resource + metric + attributes + startTime) and sum delta points. Series
-   * that share metric name + `service.name` + attributes are then merged across resources (VS Code windows / restarts).
+   * that share metric name + service (serviceKey) + attributes are then merged across resources (VS Code windows / restarts).
    * @returns {Map<string, {name, unit, description, type, service, attributes, value}>}
    */
+  /** Service identity for per-service source selection: `service.name`, plus `service.namespace` when set, so the
+   * terminal CLI and VS Code's agent host (both `github-copilot`) stay separate. */
+  function serviceKey(res) {
+    const name = res && res['service.name'];
+    const ns = res && res['service.namespace'];
+    return name && ns ? name + '/' + ns : name;
+  }
+
   function aggregateMetrics(metricRecords) {
     const latest = new Map();
     const deltas = [];
@@ -545,7 +553,7 @@
     }
     const merged = new Map();
     for (const m of [...latest.values(), ...deltas]) {
-      const service = m.resource && m.resource['service.name'];
+      const service = serviceKey(m.resource);
       const key = m.name + '|' + (service || '') + '|' + stableKey(m.attributes);
       let agg = merged.get(key);
       if (!agg) {
@@ -712,6 +720,7 @@
   /** Client from resource attributes; a custom `service.namespace` (OTEL_RESOURCE_ATTRIBUTES) is shown as-is. */
   function baseClient(res) {
     const svc = res['service.name'];
+    if (!svc) return undefined;
     const ns = res['service.namespace'];
     if (ns === 'vscode.agent-host') return CLIENTS.agentHost;
     if (ns) return ns;
@@ -1253,7 +1262,7 @@
     };
 
     // Concrete calls: same events-over-spans rule per service as the global LLM usage
-    const serviceOf = r => r.resource && r.resource['service.name'];
+    const serviceOf = r => serviceKey(r.resource);
     const inferenceEvents = logs.filter(l => l.name === 'gen_ai.client.inference.operation.details');
     const eventServices = new Set(inferenceEvents.map(serviceOf));
 
@@ -1481,7 +1490,7 @@
 
     // --- LLM usage (prefer per-call events, then spans, then aggregate metrics). Services that emit events also emit
     // spans for the same calls, so spans are only used for services without events (e.g. Copilot CLI next to VS Code).
-    const serviceOf = r => r.resource && r.resource['service.name'];
+    const serviceOf = r => serviceKey(r.resource);
     const inferenceEvents = logs.filter(l => l.name === 'gen_ai.client.inference.operation.details');
     const llmEventServices = new Set(inferenceEvents.map(serviceOf));
     const chatSpans = spans.filter(s => s.attributes[OP] === 'chat' && !llmEventServices.has(serviceOf(s)));
@@ -1633,7 +1642,7 @@
     for (const t of turnEvents) inc(toolCallsPerTurn, String(num(t.attributes.tool_call_count)));
     const byAgent = {};
     for (const a of invMetric) inc(byAgent, a.attributes['gen_ai.agent.name'] || 'unknown', num(a.value && a.value.count));
-    for (const s of invokeSpans) inc(byAgent, s.attributes['gen_ai.agent.name'] || (serviceOf(s) === 'github-copilot' ? 'Copilot CLI' : 'unknown'));
+    for (const s of invokeSpans) inc(byAgent, s.attributes['gen_ai.agent.name'] || (s.resource?.['service.name'] === 'github-copilot' ? 'Copilot CLI' : 'unknown'));
     const agent = {
       invocations: invCount,
       avgInvocationS: invCount ? (invH.sum + spanInvS.reduce((s, x) => s + x, 0)) / invCount : undefined,

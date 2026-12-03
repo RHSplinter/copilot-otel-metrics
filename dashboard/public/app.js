@@ -280,7 +280,7 @@
     }
 
     context.textContent = 'Sessions per client';
-    const sessions = (state.sessions || []).filter(s => !s.empty && s.id !== window.CopilotOtel.NO_SESSION_ID && s.client);
+    const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && s.client);
     const counts = {};
     for (const s of sessions) counts[s.client] = (counts[s.client] || 0) + 1;
     const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);

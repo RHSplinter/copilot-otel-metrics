@@ -331,10 +331,22 @@ test('identifies the client per session: VS Code, VS Code agent host, Copilot ap
     otelSpan({ trace: 't3', id: 'i3', name: 'invoke_agent', res: host, attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'host' } }),
     otelSpan({ trace: 't4', id: 'i4', name: 'invoke_agent', res: custom, attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'custom' } }),
     sdkLog('copilot_chat.session.start', {}),
+    otelSpan({ trace: 't5', id: 'i5', name: 'invoke_agent', res: { 'service.namespace': 'terminal' }, attrs: { 'gen_ai.conversation.id': 'cli' } }),
   ];
   const sessions = P.listSessions(P.parseJsonl(records.map(o => JSON.stringify(o)).join('\n')).records);
   const client = Object.fromEntries(sessions.map(s => [s.id, s.client]));
   assert.deepEqual(client, { app: 'GitHub Copilot app', cli: 'Copilot CLI', host: 'VS Code (agent host)', custom: 'terminal', 'win-1': 'VS Code (Copilot Chat)' });
+});
+
+test('keeps CLI invoke_agent spans when the VS Code agent host (same service.name) exports invocation metrics', () => {
+  const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
+  const lines = [
+    { type: 'metric', name: 'copilot_chat.agent.invocation.duration', unit: 's', dataPoints: [{ attributes: { 'gen_ai.agent.name': 'hostAgent' }, startTime: [1791969000, 0], endTime: [1791969100, 0], value: { count: 2, sum: 30, max: 20 } }], resource: { attributes: host } },
+    invoke('i1', 0, 'conv-a', 't1'),
+  ];
+  const a = P.analyzeJsonl(lines.map(o => JSON.stringify(o)).join('\n'));
+  assert.equal(a.agent.invocations, 3);
+  assert.equal(a.agent.byAgent['Copilot CLI'], 1);
 });
 
 test('combines VS Code agent/TTFT metrics with Copilot CLI invoke_agent spans and time_to_first_chunk metrics', () => {
