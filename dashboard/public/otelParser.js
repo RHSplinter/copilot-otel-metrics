@@ -701,58 +701,13 @@
     return best;
   }
 
-  function parseJsonValue(v) {
-    if (typeof v !== 'string') return v;
-    try { return JSON.parse(v); } catch (_) { return undefined; }
-  }
-
-  /** First text part of the given role in a captured `gen_ai.input/output.messages` value. */
-  function messageText(raw, role) {
-    const msgs = parseJsonValue(raw);
-    if (!Array.isArray(msgs)) return undefined;
-    for (const m of msgs) {
-      if (!m || m.role !== role || !Array.isArray(m.parts)) continue;
-      for (const p of m.parts) if (p && p.type === 'text' && typeof p.content === 'string' && p.content.trim()) return p.content;
-    }
-    return undefined;
-  }
-
-  /** Drops injected `<tag>…</tag>` context blocks (e.g. `<current_datetime>`), `<|token|>` markers and extra whitespace. */
-  function promptTitle(text) {
-    const t = String(text).replace(/<([\w-]+)[^>]*>[\s\S]*?<\/\1>/g, ' ').replace(/<\|[^|]*\|>|<\/?[\w-]+[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-    const file = t.match(/^current_file_path:\s*(\S+)/);
-    if (file) return 'Editing ' + file[1].split(/[\\/]/).pop();
-    return t.length >= 4 ? t : undefined;
-  }
-
-  // Captured content (OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT / captureContent) that names a session.
-  function sessionTitleEvidence(r) {
-    const a = r.attributes;
-    const tool = a['gen_ai.tool.name'] || a['github.copilot.external_tool.name'];
-    if (tool === 'rename_session' && a['gen_ai.tool.call.arguments']) {
-      const args = parseJsonValue(a['gen_ai.tool.call.arguments']);
-      if (args && typeof args.title === 'string' && args.title.trim()) return { rename: args.title.trim() };
-    }
-    if (a['gen_ai.agent.name'] === 'title' && a['gen_ai.output.messages']) {
-      const title = messageText(a['gen_ai.output.messages'], 'assistant');
-      if (title) return { generated: title.trim().replace(/^["']|["']$/g, '') };
-    }
-    if (a['gen_ai.input.messages'] && (r.name === 'invoke_agent' || a['gen_ai.operation.name'] === 'invoke_agent')) {
-      const text = messageText(a['gen_ai.input.messages'], 'user');
-      const prompt = text && promptTitle(text);
-      if (prompt) return { prompt };
-    }
-    return undefined;
-  }
-
   const DEFAULT_BRANCH = /^(main|master|trunk|develop)$/;
 
   /**
    * Lists distinct sessions: one per VS Code window (resource `session.id`) and one per Copilot CLI / agent host
    * session (`gen_ai.conversation.id`, see sessionResolver).
-   * OTel has no session title attribute, and labels come from the OTel records only. `label` is, in order: from captured
-   * content, the latest `rename_session` title, the latest VS Code `title`
-   * agent output, or the first user prompt; the repo @ latest branch (`github.copilot.git.repository` /
+   * OTel has no session title attribute. `label` comes from OTel metadata only, never from captured prompt/response
+   * content, and is, in order: the repo @ latest branch (`github.copilot.git.repository` /
    * `github.copilot.git.branch` on CLI spans, `copilot_chat.repo.remote_url` / `copilot_chat.repo.head_branch_name`
    * on VS Code events), plus the most-edited file (`copilot_chat.file.relative_path`); else the (shortened) session id
    * with the most-used skill (`gen_ai.skill.name`).
@@ -770,7 +725,7 @@
       const id = sessionOf(r);
       let s = sessions.get(id);
       if (!s) {
-        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, files: {}, skills: {}, titles: {}, tags: [], fusion: { signature: 0, legacy: [] } };
+        s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, last: undefined,         records: 0, active: false, repos: {}, branches: {}, files: {}, skills: {}, tags: [], fusion: { signature: 0, legacy: [] } };
         sessions.set(id, s);
       }
       s.records++;
@@ -794,15 +749,6 @@
         if (typeof file === 'string' && file) s.files[file] = (s.files[file] || 0) + 1;
         const skill = a['gen_ai.skill.name'];
         if (typeof skill === 'string' && skill) s.skills[skill] = (s.skills[skill] || 0) + 1;
-        if (id !== NO_SESSION_ID && !s.titles.rename) {
-          const title = sessionTitleEvidence(r);
-          if (title?.rename || title?.generated) {
-            const key = title.rename ? 'rename' : 'generated';
-            if (!s.titles[key] || (t ?? -Infinity) >= s.titles[key].t) s.titles[key] = { t: t ?? -Infinity, text: title.rename || title.generated };
-          } else if (title?.prompt) {
-            if (!s.titles.prompt || (t ?? Infinity) < s.titles.prompt.t) s.titles.prompt = { t: t ?? Infinity, text: title.prompt };
-          }
-        }
       }
     }
     const list = [...sessions.values()].sort((a, b) => (b.last ?? -Infinity) - (a.last ?? -Infinity));
@@ -833,12 +779,7 @@
       delete s.files;
       const skills = Object.keys(s.skills).sort((x, y) => s.skills[y] - s.skills[x]);
       delete s.skills;
-      const titles = s.titles;
-      delete s.titles;
-      const title = titles.rename?.text || titles.generated?.text || titles.prompt?.text;
-      if (title) {
-        s.label = title;
-      } else if (s.repo) {
+      if (s.repo) {
         s.label = s.repo + (s.branch ? ' @ ' + s.branch : '') + (repos.length > 1 ? ` (+${repos.length - 1})` : '') +
           (files.length ? ' · ' + files[0].split('/').pop() + (files.length > 1 ? ` (+${files.length - 1})` : '') : '');
       } else if (files.length) {
@@ -1739,7 +1680,6 @@
         toolFailures,
         linesAdded: edits.linesAdded,
         linesRemoved: edits.linesRemoved,
-        contentCaptured: logs.some(l => 'gen_ai.input.messages' in l.attributes) || spans.some(s => 'gen_ai.input.messages' in s.attributes),
         versions,
       },
       sources: { llm: llmSource, tools: toolSource },

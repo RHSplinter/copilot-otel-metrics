@@ -225,11 +225,10 @@
     const s = a.summary;
     const notes = [];
     if (s.lostSpans && !s.spans) {
-      notes.push(`<div class="notice"><b>${fmt(s.lostSpans)} span records are empty <code>{}</code>.</b> The Copilot Chat file exporter cannot serialize SDK spans (circular reference — <a href="https://github.com/microsoft/vscode/issues/319993" target="_blank" rel="noopener">microsoft/vscode#319993</a>), so per-span trace trees, durations and captured content are unavailable. This dashboard uses log events and metrics instead. Enable <code>github.copilot.chat.otel.dbSpanExporter.enabled</code> or an OTLP exporter for full traces.</div>`);
+      notes.push(`<div class="notice"><b>${fmt(s.lostSpans)} span records are empty <code>{}</code>.</b> The Copilot Chat file exporter cannot serialize SDK spans (circular reference — <a href="https://github.com/microsoft/vscode/issues/319993" target="_blank" rel="noopener">microsoft/vscode#319993</a>), so per-span trace trees and durations are unavailable. This dashboard uses log events and metrics instead. Enable <code>github.copilot.chat.otel.dbSpanExporter.enabled</code> or an OTLP exporter for full traces.</div>`);
     }
     if (s.parseErrors) notes.push(`<div class="notice">${s.parseErrors} line(s) could not be parsed as JSON.</div>`);
     if (s.unknown) notes.push(`<div class="notice info">${s.unknown} record(s) have an unrecognized shape; see the record explorer.</div>`);
-    if (!s.contentCaptured) notes.push('<div class="notice info">Prompt/response content is not present (<code>captureContent</code> off or lost with spans). Only metadata is shown.</div>');
     $('notices').innerHTML = notes.join('');
   }
 

@@ -233,28 +233,17 @@ test('labels CLI sessions from OTel git attributes, following branch renames to 
   assert.equal(byId.mainline.label, 'octo/app @ main', 'switching away from a default branch is not a rename');
 });
 
-test('labels sessions from captured content: rename_session, title agent, then first user prompt', () => {
-  const span = (conv, name, start, attributes) => ({
-    kind: 'span', name, start, resource: { 'service.name': 'github-copilot' },
-    attributes: Object.assign({ 'gen_ai.conversation.id': conv, 'github.copilot.git.repository': 'octo/app' }, attributes),
+test('never labels sessions from captured prompt/response content', () => {
+  const span = (name, attributes) => ({
+    kind: 'span', name, start: 1, resource: { 'service.name': 'github-copilot' },
+    attributes: Object.assign({ 'gen_ai.conversation.id': 'c', 'github.copilot.git.repository': 'octo/app', 'github.copilot.git.branch': 'feature' }, attributes),
   });
-  const input = text => JSON.stringify([{ role: 'user', parts: [{ type: 'text', content: text }] }]);
-  const output = text => JSON.stringify([{ role: 'assistant', parts: [{ type: 'text', content: text }] }]);
-  const byId = Object.fromEntries(P.listSessions([
-    span('prompt', 'chat gpt', 1, { 'gen_ai.operation.name': 'chat', 'gen_ai.input.messages': input('Summarize the following reasoning') }),
-    span('prompt', 'invoke_agent', 2, { 'gen_ai.input.messages': input('<current_datetime>2026-01-01</current_datetime>\n Fix the   login bug') }),
-    span('prompt', 'invoke_agent', 3, { 'gen_ai.input.messages': input('Now add tests') }),
-    span('titled', 'chat title', 1, { 'gen_ai.agent.name': 'title', 'gen_ai.output.messages': output('"GitLab migration analysis"') }),
-    span('titled', 'invoke_agent', 2, { 'gen_ai.input.messages': input('Analyze the GitLab repos') }),
-    span('renamed', 'invoke_agent', 1, { 'gen_ai.input.messages': input('Do the thing') }),
-    span('renamed', 'execute_tool rename_session', 2, { 'gen_ai.tool.name': 'rename_session', 'gen_ai.tool.call.arguments': '{"title":"JWT authentication"}' }),
-    span('inline', 'invoke_agent', 1, { 'gen_ai.input.messages': input('current_file_path: src/app/main.ts\nfunction x() {') }),
-  ]).map(s => [s.id, s]));
-  assert.equal(byId.prompt.label, 'Fix the login bug');
-  assert.equal(byId.prompt.repo, 'octo/app');
-  assert.equal(byId.titled.label, 'GitLab migration analysis');
-  assert.equal(byId.renamed.label, 'JWT authentication');
-  assert.equal(byId.inline.label, 'Editing main.ts');
+  const input = JSON.stringify([{ role: 'user', parts: [{ type: 'text', content: 'Secret prompt' }] }]);
+  const [s] = P.listSessions([
+    span('invoke_agent', { 'gen_ai.input.messages': input }),
+    span('execute_tool rename_session', { 'gen_ai.tool.name': 'rename_session', 'gen_ai.tool.call.arguments': '{"title":"Secret title"}' }),
+  ]);
+  assert.equal(s.label, 'octo/app @ feature');
 });
 
 test('labels sessions without repo info by most-edited file, else id plus most-used skill', () => {

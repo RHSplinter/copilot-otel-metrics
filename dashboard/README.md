@@ -35,7 +35,7 @@ contents from the selected file. The dashboard does not watch the file continuou
 - **Data inventory** lists the telemetry found in the file. **Record explorer** lets you filter and inspect individual
   records. MCP names may appear as short hashes when the export does not contain enough information to resolve them.
 
-Exports can contain sensitive metadata. Keep content capture disabled unless needed, and do not commit or share raw export files. 
+Exports can contain sensitive metadata; the dashboard does not need prompt or response content. Do not commit or share raw export files. 
 Only the selected file handle is stored by supported browsers; the telemetry itself stays in the browser.
 
 ## Development
