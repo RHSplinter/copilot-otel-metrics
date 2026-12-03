@@ -8,11 +8,19 @@ export. It is a static app: there is no installation, build, server, or telemetr
 
 Open [`public/index.html`](public/index.html) in a browser, or use the [deployed GitHub Pages dashboard](https://rhsplinter.github.io/copilot-otel-metrics). Drop a `.jsonl` export onto the page or choose `Open JSONL…`. 
 To create an export, follow the [Copilot OTel setup guide](../docs/configure-copilot-otel.md). 
-The default file path is `~/.copilot/otel/copilot-otel.jsonl` on macOS/Linux and `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows.
+The setup guide's example file path is `~/.copilot/otel/copilot-otel.jsonl` on macOS/Linux and
+`%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows. For VS Code settings or a custom path, select the location
+you configured.
 
 The dashboard processes the selected file locally. In browsers that support file handles, it can remember the selected file
 and reload it later; otherwise, select or drop the file again when you want to refresh the data. **Reload** reads the latest
 contents from the selected file. The dashboard does not watch the file continuously.
+
+### Large exports
+
+The dashboard streams and decodes JSONL incrementally instead of buffering the entire raw file. Normalized records still
+remain in memory for analysis; a 1 GB export can require roughly 650–800 MB of JavaScript heap. Each individual JSONL
+line must fit in memory.
 
 ## Read the dashboard
 

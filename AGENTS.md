@@ -2,9 +2,13 @@
 
 Top-level guidance for AI agents in this repository.
 
+This repository explores GitHub Copilot telemetry emitted through OpenTelemetry (OTel), including metrics, events, and
+spans. Dashboard features and findings must be based on OTel exports; local session files are for comparison only and
+must not drive implementations.
+
 ## Repository Structure
 
-Run \`la -a\` for the live top level
+Review the top-level entries when updating this diagram.
 
 ```markdown
 /
@@ -31,3 +35,8 @@ Adding or removing a top-level directory, or renaming the product, updates this 
 
 - **Close the whole class, not just the cited instance.** When review flags one case (one race, one edge case, one unguarded call site), enumerate every case of that kind and fix them all in the same pass.
 - **Batch a full round into one push.** Address every open review comment, then push once, not one commit per comment.
+
+### Documentation
+
+Document useful findings about Copilot OTel in `docs/`. Record known limitations and differences between OTel exports
+and local Copilot session data in [session-vs-otel-data.md](./docs/session-vs-otel-data.md).
