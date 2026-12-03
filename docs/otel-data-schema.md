@@ -31,8 +31,20 @@ anything from `OTEL_RESOURCE_ATTRIBUTES`.
 
 Copilot CLI / VS Code agent host records (`service.name` `github-copilot`) have no resource `session.id`. Their spans
 carry `gen_ai.conversation.id` (the CLI session id, also the `~/.copilot/session-state/<id>` folder name); child spans
-without it inherit it through their `traceId`. The dashboard lists each conversation as its own session, labeled
-using telemetry attributes or the session ID. The static app cannot read that folder's `workspace.yaml`.
+without it inherit it through their `traceId`. The dashboard lists each conversation as its own session. The static
+app cannot read that folder's `workspace.yaml`, so OTel has no session title. The dashboard labels each session with
+the first of the following. It never uses captured prompt/response content.
+
+1. Repo @ latest branch, from `github.copilot.git.repository` / `github.copilot.git.branch` (CLI 1.0.115+) or
+   `copilot_chat.repo.remote_url` / `copilot_chat.repo.head_branch_name` (VS Code edit events), plus the most-edited
+   `copilot_chat.file.relative_path`. When timestamped spans show one session's old branch directly before a new one,
+   other sessions last seen on the old name get the new one. This applies only if the session called the
+   `rename_branch` tool (`gen_ai.tool.name` only, not its arguments) or the old name is a generated worktree branch
+   (`<prefix>-<word>-<word>`) and the new name keeps its prefix. Other branch switches, undated sightings, and
+   switches away from `main`, `master`, `trunk` or `develop` are not treated as renames.
+2. The most-edited file, else the shortened session ID with the most-used `gen_ai.skill.name`.
+
+Older CLI sessions (before 1.0.115) often have only the ID.
 Metrics are aggregated across sessions and stay under `(no session.id)`.
 
 Sessions are ordered by their latest recorded activity, newest first; sessions without timestamps appear last.
@@ -207,5 +219,5 @@ help validate which signals are specific to Fusion.
   edit acceptance, lines of code by language, edit survival, user feedback, versions and windows.
 - ✅ From Copilot CLI / agent host spans: agents and subagents, custom agents, skills (loaded vs. invoked), MCP servers
   and tool calls, MCP connection outcomes, permission requests and capability startup timings.
-- ❌ Span hierarchy (trace trees), per-request durations from spans and prompt/response content (`captureContent`)
+- ❌ Span hierarchy (trace trees), per-request durations from spans
   for VS Code — these only exist on spans, which the VS Code file exporter writes as `{}`.

@@ -26,6 +26,8 @@ export COPILOT_OTEL_FILE_EXPORTER_PATH="$HOME/.copilot/otel/copilot-otel.jsonl" 
 
 These commands apply to the current shell and anything started from it, such as `copilot` or `code`. For apps launched another way, set the variables in your user environment and restart the app. Prompt and response content isn't captured by default. See the [GitHub OpenTelemetry reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference) for all options.
 
+OTel has no session title, so the dashboard labels sessions with the repo and branch when available.
+
 ## VS Code settings (Copilot Chat Local harness)
 
 Run **Preferences: Open User Settings (JSON)** from the Command Palette and add these entries:
@@ -34,8 +36,7 @@ Run **Preferences: Open User Settings (JSON)** from the Command Palette and add 
 {
   "github.copilot.chat.otel.enabled": true,
   "github.copilot.chat.otel.exporterType": "file",
-  "github.copilot.chat.otel.outfile": "/absolute/path/copilot-otel.jsonl",
-  "github.copilot.chat.otel.captureContent": false
+  "github.copilot.chat.otel.outfile": "/absolute/path/copilot-otel.jsonl"
 }
 ```
 
@@ -46,4 +47,4 @@ Replace the example path with an absolute path in an existing directory, such as
 1. Send a prompt in a new Copilot session and wait for the response. If the file hasn't appeared yet, give the exporter time to write. For the CLI, exit the session to let it flush.
 2. Drag `copilot-otel.jsonl` onto the dashboard or choose **Open JSONL…**. The shell commands write to `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows and `~/.copilot/otel/copilot-otel.jsonl` on macOS and Linux. If you configured another path, select that file instead. You may need to show hidden folders in the file picker.
 
-The dashboard processes the file locally. Keep content capture disabled unless you need it: exports can contain sensitive metadata, and enabling content capture can also include prompts, responses, and code. Don't commit or share the raw file. See [the data schema](otel-data-schema.md) for what the dashboard reads.
+The dashboard processes the file locally and doesn't need prompt or response content. Exports can contain sensitive metadata. Don't commit or share the raw file. See [the data schema](otel-data-schema.md) for what the dashboard reads.
