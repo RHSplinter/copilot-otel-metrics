@@ -7,6 +7,86 @@ const P = require('../public/otelParser.js');
 
 const resource = { _rawAttributes: [['service.name', 'copilot-chat'], ['service.version', '0.30.0'], ['session.id', 'win-1']], _asyncAttributesPending: false };
 
+async function exportSession(objects, sessionId) {
+  const text = objects.map(JSON.stringify).join('\n');
+  const original = P.parseJsonl(text);
+  const parts = await P.exportSessionJsonl(original.records, sessionId);
+  return { records: P.parseJsonl(parts.join('')).records };
+}
+
+const withoutLineNumbers = records => JSON.parse(JSON.stringify(records.map(({ line, ...record }) => record)));
+
+test('session JSONL export preserves normalized SDK logs, spans and histogram summaries and omits unattributed records', async () => {
+  const log = sdkLog('test', { custom: 'kept' });
+  const span = { name: 'chat', startTime: [1750000000, 0], endTime: [1750000001, 0], kind: 1, resource };
+  const metric = sdkSum('histogram', { count: 2, sum: 3, min: 1, max: 2, buckets: { boundaries: [1], counts: [1, 1] } }, {}, 1750000001);
+  const cliMetric = { type: 'metric', name: 'shared', dataPoints: [{ value: 10, attributes: {} }] };
+  const other = { ...log, resource: { attributes: { 'session.id': 'other' } } };
+  const result = await exportSession([log, span, metric, other, cliMetric, {}, { unrecognized: true }], 'win-1');
+  assert.deepEqual(withoutLineNumbers(result.records),
+    withoutLineNumbers(P.parseJsonl([log, span, metric].map(JSON.stringify).join('\n')).records));
+});
+
+test('session JSONL export prunes mixed OTLP envelopes and includes trace-inherited CLI spans and logs', async () => {
+  const attributes = id => [{ key: 'gen_ai.conversation.id', value: { stringValue: id } }];
+  const root = { name: 'invoke_agent', traceId: 'trace-one', spanId: 'root', startTimeUnixNano: '1750000000000000000', attributes: attributes('one') };
+  const child = { name: 'tool', traceId: 'trace-one', spanId: 'child', startTimeUnixNano: '1750000000000000000' };
+  const other = { ...root, traceId: 'trace-two', attributes: attributes('two') };
+  const log = { body: { stringValue: 'test' }, traceId: 'trace-one' };
+  const envelope = {
+    resourceSpans: [{ resource: {}, scopeSpans: [{ scope: { name: 'test' }, spans: [root, other, child] }] }],
+    resourceLogs: [{ resource: {}, scopeLogs: [{ logRecords: [log, { ...log, traceId: 'trace-two' }] }] }],
+    resourceMetrics: [{ resource: {}, scopeMetrics: [{ metrics: [{ name: 'shared', sum: { dataPoints: [{ asInt: '4' }] } }] }] }],
+  };
+  const result = await exportSession([envelope], 'one');
+  assert.equal(result.records.length, 3);
+  const sessionOf = P.sessionResolver(result.records);
+  assert.ok(result.records.every(record => sessionOf(record) === 'one'));
+  const original = P.parseJsonl(JSON.stringify(envelope)).records;
+  assert.deepEqual(withoutLineNumbers(result.records),
+    withoutLineNumbers(original.filter(record => P.sessionResolver(original)(record) === 'one')));
+});
+
+test('session JSONL export preserves normalized OTLP metrics while removing other resource sessions', async () => {
+  const resourceMetric = id => ({
+    resource: { attributes: [{ key: 'session.id', value: { stringValue: id } }] },
+    scopeMetrics: [{ metrics: [{ name: 'tokens', histogram: {
+      aggregationTemporality: 2,
+      dataPoints: [{ count: '2', sum: 3, explicitBounds: [1], bucketCounts: ['1', '1'], exemplars: [{ asInt: '1' }] }],
+    } }] }],
+  });
+  const selected = resourceMetric('one');
+  const result = await exportSession([{ resourceMetrics: [resourceMetric('two'), selected] }], 'one');
+  assert.deepEqual(withoutLineNumbers(result.records), withoutLineNumbers(P.normalizeObject({ resourceMetrics: [selected] }, 1)));
+  assert.equal(result.records[0].kind, 'metric');
+});
+
+test('session JSONL export round-trips the loaded SDK fixture and all normalized metric types', async () => {
+  const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');
+  const parsed = P.parseJsonl(fixture);
+  const sessionId = P.listSessions(parsed.records).find(session => session.id !== P.NO_SESSION_ID).id;
+  const sessionOf = P.sessionResolver(parsed.records);
+  const parts = await P.exportSessionJsonl(parsed.records, sessionId);
+  const exported = P.parseJsonl(parts.join(''));
+  assert.deepEqual(exported.errors, []);
+  assert.deepEqual(withoutLineNumbers(exported.records),
+    withoutLineNumbers(parsed.records.filter(record => !['unknown', 'lostSpan'].includes(record.kind) && sessionOf(record) === sessionId)));
+
+  const metrics = Object.entries({ histogram: 0, exponentialHistogram: 1, gauge: 2, sum: 3 }).map(([type, dataPointType]) => ({
+    type: 'metric', name: type, resource, dataPointType, aggregationTemporality: 0,
+    dataPoints: [{ attributes: {}, value: dataPointType < 2 ? { count: 2, sum: 3 } : 3 }],
+  }));
+  metrics.push({ ...metrics[1], name: 'string-exponential-histogram', dataPointType: 'exponentialHistogram' });
+  const result = await exportSession(metrics, 'win-1');
+  assert.deepEqual(withoutLineNumbers(result.records), withoutLineNumbers(P.parseJsonl(metrics.map(JSON.stringify).join('\n')).records));
+});
+
+test('session JSONL export rejects aggregate selections and sessions with no matching data', async () => {
+  for (const id of ['', P.NO_SESSION_ID, 'missing']) {
+    await assert.rejects(() => exportSession([sdkLog('test', {})], id), /Select a specific session|No telemetry/);
+  }
+});
+
 function sdkLog(eventName, attributes, sec = 1750000000) {
   return { hrTime: [sec, 500000000], hrTimeObserved: [sec, 500000000], resource, instrumentationScope: { name: 'copilot-chat' }, attributes: Object.assign({ 'event.name': eventName }, attributes), _body: eventName };
 }
