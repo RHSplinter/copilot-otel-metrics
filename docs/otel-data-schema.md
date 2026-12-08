@@ -132,13 +132,19 @@ Agents, skills, MCP servers and related data only exist in these spans:
 
 | Span | Key attributes |
 |---|---|
-| `invoke_agent` / `invoke_agent <name>` | `gen_ai.agent.name` (absent for the main CLI agent), `github.copilot.agent.type`, `gen_ai.conversation.id`, token usage, `github.copilot.turn_count`, `github.copilot.cost`; a parent `invoke_agent` span marks a **subagent** (e.g. `explore`). Capability snapshot: `github.copilot.context.skills`, `.custom_agent_names`, `.mcp_server_names` (JSON string arrays). The VS Code agent host can report opaque `vscode-agent-*` IDs in `.custom_agent_names`, which the dashboard groups under **VS Code agents**. Names prefixed `VS Code Synced Data:` come from a plugin that VS Code generates to sync customizations to the agent host. It can include extension-contributed agents, and their presence in the snapshot does not mean they appear in the agent picker. |
+| `invoke_agent` / `invoke_agent <name>` | `gen_ai.agent.name` (absent for the main CLI agent), `github.copilot.agent.type`, `gen_ai.conversation.id`, token usage, `github.copilot.turn_count`, `github.copilot.cost`; a parent `invoke_agent` span marks a **subagent** (e.g. `explore`). Capability snapshot: `github.copilot.context.skills`, `.custom_agent_names`, `.mcp_server_names` (JSON string arrays). |
 | `execute_tool skill <name>` | `gen_ai.skill.name` — a skill invocation. |
 | `execute_tool <hash>/<hash>` | MCP tool call. `gen_ai.tool.name` is `sha256(server)/sha256(tool)`, `github.copilot.tool.parameters.mcp_server_name_hash` is the server hash. |
 | `execute_tool <hash>`, `external_tool <hash>` | Host-provided (external) tool, name hashed. |
 | `permission` | `github.copilot.permission.kind` (read/shell/write/url/custom-tool), `github.copilot.permission.result` (`approved`, `denied-…`). |
 | `session.timing.<phase>` | Startup phases, e.g. `mcp_startup_wait`, `skills_loading`, `custom_agent_loading`. |
 | metric `github.copilot.mcp.server.connection.count` | `outcome` (success/failure). |
+
+**VS Code host entries.** In **Custom agents**, the dashboard groups opaque `vscode-agent-<hex>` IDs and
+`VS Code Synced Data:` names from the capability snapshots. The latter come from a plugin VS Code generates
+to sync customizations to the agent host, which can include extension-contributed agents. The number in
+parentheses counts distinct reported entries, not all VS Code agents or the agents available in the picker.
+**Loaded in** counts each conversation only once for the group.
 
 VS Code (`copilot-chat`) chat spans can also carry `gen_ai.agent.name` (e.g. `panel/editAgent`, `XtabProvider`).
 Affected historical file exporters lose these spans as `{}`; observed fixed exports preserve them. VS Code MCP

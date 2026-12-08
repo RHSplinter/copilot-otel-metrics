@@ -63,7 +63,7 @@ test('analyzes agents, skills, custom agents, hashed MCP servers and permissions
   assert.equal(skills.review.availableIn, 2);
   assert.equal(skills['unused-skill'].count, 0);
   assert.deepEqual(c.customAgents.map(x => [x.name, x.invocations, x.availableIn]), [
-    ['docs-writer', 1, 2], ['VS Code agents (2)', 0, 2],
+    ['docs-writer', 1, 2], ['VS Code host entries (2)', 0, 2],
   ]);
 
   const gh = c.mcp.servers.find(s => s.name === 'github-mcp-server');
@@ -82,6 +82,28 @@ test('analyzes agents, skills, custom agents, hashed MCP servers and permissions
   const priv2 = resolved.mcp.servers.find(s => s.id === sha('my-private-server'));
   assert.equal(priv2.name, 'my-private-server');
   assert.equal(priv2.resolved, true);
+});
+
+test('groups opaque and synced VS Code host entries without double counting conversations', () => {
+  const opaque = `vscode-agent-${'a'.repeat(40)}`;
+  const synced = 'VS Code Synced Data:docs-review';
+  const otherSynced = 'VS Code Synced Data:tests';
+  const named = 'vscode-agent-review';
+  const invoke = (agent, conversation, names) => span('invoke_agent', {
+    'gen_ai.agent.name': agent,
+    'gen_ai.conversation.id': conversation,
+    'github.copilot.context.custom_agent_names': JSON.stringify(names),
+  });
+  const { customAgents } = P.analyzeJsonl(jsonl([
+    invoke(opaque, 'c1', [opaque, synced, named]),
+    invoke(synced, 'c1', [opaque, synced]),
+    invoke(otherSynced, 'c2', [synced, otherSynced]),
+  ])).capabilities;
+
+  assert.deepEqual(customAgents, [
+    { name: 'VS Code host entries (3)', availableIn: 2, invocations: 3 },
+    { name: named, availableIn: 1, invocations: 0 },
+  ]);
 });
 
 test('counts CLI spans alongside VS Code events without double counting VS Code spans', () => {

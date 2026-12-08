@@ -1063,21 +1063,19 @@
       name, availableIn: avail.skills.has(name) ? avail.skills.get(name).size : 0,
     })).sort((x, y) => y.count - x.count || y.availableIn - x.availableIn || x.name.localeCompare(y.name));
 
-    // The VS Code agent host lists its own agents under opaque `vscode-agent-<hex>` IDs (~20 per conversation, rotating
-    // across VS Code versions), so they are collapsed into one row instead of one row per ID.
     const customAgentList = [];
-    const opaque = { ids: 0, convs: new Set(), invocations: 0 };
+    const vscodeHost = { entries: 0, convs: new Set(), invocations: 0 };
     for (const [name, convs] of avail.customAgents) {
       const invocations = agents[name] ? agents[name].count : 0;
-      if (OPAQUE_VSCODE_AGENT_RE.test(name)) {
-        opaque.ids++; opaque.invocations += invocations;
-        for (const c of convs) opaque.convs.add(c);
+      if (OPAQUE_VSCODE_AGENT_RE.test(name) || name.startsWith('VS Code Synced Data:')) {
+        vscodeHost.entries++; vscodeHost.invocations += invocations;
+        for (const c of convs) vscodeHost.convs.add(c);
       } else customAgentList.push({ name, availableIn: convs.size, invocations });
     }
-    if (opaque.ids) {
+    if (vscodeHost.entries) {
       customAgentList.push({
-        name: `VS Code agents (${opaque.ids})`, availableIn: opaque.convs.size,
-        invocations: opaque.invocations, opaqueIds: opaque.ids,
+        name: `VS Code host entries (${vscodeHost.entries})`, availableIn: vscodeHost.convs.size,
+        invocations: vscodeHost.invocations,
       });
     }
     customAgentList.sort((x, y) => y.invocations - x.invocations || x.name.localeCompare(y.name));
