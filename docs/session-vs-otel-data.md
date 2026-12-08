@@ -10,8 +10,10 @@ For the OTel formats and attributes themselves, see [otel-data-schema.md](./otel
 ## Metrics, traces, and session records are different layers
 
 OTel **metrics** are aggregated counters and histograms; OTel **spans and span events** retain operation-level
-measurements and relationships. A metric without a conversation dimension cannot be assigned to a session, even
-when spans from that session are available. The dashboard reads both kinds of OTel evidence.
+measurements and relationships. A metric without a conversation dimension cannot be assigned to a conversation, even
+when spans from that conversation are available. VS Code metrics carry the window's resource `session.id`, so the
+dashboard can assign them to that window but not to a chat within it. CLI and app metrics have no session identifier
+and remain unassigned. The dashboard reads both kinds of OTel evidence.
 
 Local session events are also more than a transcript. `session.usage_record.usage` can contain input/output,
 cache-read/write and reasoning tokens, credits, API duration, reasoning effort, request identifiers, and streaming
@@ -22,7 +24,7 @@ and timing definitions can differ.
 |---|---|---|
 | Usage and credits | Standard instruments and session-linked span values | Per-provider-call accounting identities, price components and checkpoints |
 | Latency | Trace start/end times, overlap, parentage and detailed startup timings | Per-call API/first-token/output/inter-token measurements, sometimes with better field coverage |
-| Tools | Trace context, status and elapsed time | Persisted arguments/results, exact edit requests and change summaries |
+| Tools | Trace context, status and elapsed time; arguments/results only as opt-in content capture, where the client supports it | Persisted arguments/results, exact edit requests and change summaries |
 | Context and compaction | Context span events and separately tagged compaction calls | Compaction checkpoints, detailed token estimates and completion state |
 | Fusion | Observed orchestration and a detection heuristic | Explicit plans, phases, roles, verdicts, handoffs, scores and final source |
 | Editor outcomes | VS Code Local acceptance, survival and feedback instrumentation | Not established by an app/CLI transcript of applied edits |
