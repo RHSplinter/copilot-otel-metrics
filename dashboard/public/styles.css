@@ -104,6 +104,25 @@ svg text { fill: var(--muted); font-size: 10px; font-family: var(--font); }
 svg .grid-line { stroke: var(--border); stroke-width: 1; }
 .donut-wrap { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
 .donut-wrap svg { width: 140px; height: 140px; flex: none; }
+svg .col-dot { opacity: 0; pointer-events: none; stroke: var(--card); stroke-width: 2; }
+svg .col:hover .col-dot { opacity: 1; }
+
+/* Chart tooltip */
+.chart-tip { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 360px;
+  background: var(--vscode-editorHoverWidget-background, #1c2128); color: var(--fg);
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--border)); border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); padding: 8px 10px; font-size: 12px; line-height: 1.4; }
+.chart-tip .tip-title { font-weight: 600; margin-bottom: 4px; }
+.chart-tip .tip-title:only-child { margin-bottom: 0; }
+.chart-tip .tip-rows { display: grid; grid-template-columns: auto auto; gap: 2px 0; }
+.chart-tip .tip-key { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 16px; }
+.chart-tip .tip-key i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: -0.5px; }
+.chart-tip .tip-val { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.chart-tip .strong { color: var(--fg); font-weight: 600; }
+.chart-tip .tip-key.strong:not(:has(i)) { border-top: 1px solid var(--border); padding-top: 2px; }
+.chart-tip .tip-key.strong:not(:has(i)) + .tip-val { border-top: 1px solid var(--border); padding-top: 2px; }
+.chart-tip .tip-note { color: var(--muted); white-space: pre-line; margin-top: 4px; }
+.chart-tip .tip-title + .tip-note { margin-top: 0; }
 
 /* Tables */
 table { width: 100%; border-collapse: collapse; font-size: 12px; }

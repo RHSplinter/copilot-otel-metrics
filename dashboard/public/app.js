@@ -782,13 +782,18 @@
     const bucketMs = a.timeline.bucketMs;
     const label = bucketMs >= 86400e3 ? `${bucketMs / 86400e3} day` : bucketMs >= 3600e3 ? `${bucketMs / 3600e3} hour` : `${bucketMs / 60e3} min`;
     $('bucketLabel').textContent = bucketMs ? `per ${label}` : '';
+    // Day-or-larger buckets are epoch-aligned (UTC midnight), so label them in UTC to show the exact days covered.
+    const shortDate = (t, extra) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', ...extra });
+    const clockTime = t => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     columns($('timeline'), a.timeline.buckets, [
       { key: 'llmCalls', label: 'LLM calls', color: 'var(--c1)' },
       { key: 'toolCalls', label: 'Tool calls', color: 'var(--c2)' },
     ], {
-      line: { key: 'inputTokens', label: 'Input tokens (right axis)', color: 'var(--c5)' },
-      formatX: t => dateTime(t),
-      formatTick: t => (bucketMs >= 86400e3 ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : dateTime(t)),
+      line: { key: 'inputTokens', label: 'Input tokens (right axis)', tipLabel: 'Input tokens', color: 'var(--c5)' },
+      formatX: t => (bucketMs > 86400e3 ? `${shortDate(t)} – ${shortDate(t + bucketMs - 1)} (UTC)`
+        : bucketMs === 86400e3 ? `${shortDate(t, { weekday: 'short' })} (UTC)`
+          : `${dateTime(t)} – ${new Date(t).toDateString() === new Date(t + bucketMs).toDateString() ? clockTime(t + bucketMs) : dateTime(t + bucketMs)}`),
+      formatTick: t => (bucketMs >= 86400e3 ? shortDate(t) : dateTime(t)),
       empty: 'No timestamped events',
     });
   }

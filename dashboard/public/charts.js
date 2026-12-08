@@ -27,6 +27,89 @@
   }
 
   /**
+   * Rich hover tooltips. tip: { title?, rows?: [{ label, value, color? , strong? }], note? }
+   * Elements carry the tip as JSON in data-tip; SVG <title> children elsewhere are upgraded lazily on hover.
+   */
+  function tipText(tip) {
+    return [tip.title].concat((tip.rows || []).map(r => `${r.label}: ${r.value}`), tip.note ? [tip.note] : []).filter(Boolean).join(', ');
+  }
+
+  // aria-label keeps the accessible name the native <title> tooltips used to provide.
+  function tipAttr(tip) {
+    return ` role="img" aria-label="${esc(tipText(tip))}" data-tip="${esc(JSON.stringify(tip))}"`;
+  }
+
+  function tipFromText(text) {
+    const lines = String(text).split('\n').filter(Boolean);
+    const tip = { title: lines.shift() || '', rows: [], note: [] };
+    for (const l of lines) {
+      const m = /^([^:]{1,60}):\s+(.+)$/.exec(l);
+      if (m) tip.rows.push({ label: m[1], value: m[2] }); else tip.note.push(l);
+    }
+    tip.note = tip.note.join('\n');
+    return tip;
+  }
+
+  function renderTip(tip) {
+    let h = tip.title ? `<div class="tip-title">${esc(tip.title)}</div>` : '';
+    if (tip.rows && tip.rows.length) {
+      h += '<div class="tip-rows">' + tip.rows.map(r =>
+        `<span class="tip-key${r.strong ? ' strong' : ''}">${r.color ? `<i style="background:${esc(r.color)}"></i>` : ''}${esc(r.label)}</span>` +
+        `<span class="tip-val${r.strong ? ' strong' : ''}">${esc(r.value)}</span>`).join('') + '</div>';
+    }
+    if (tip.note) h += `<div class="tip-note">${esc(tip.note)}</div>`;
+    return h;
+  }
+
+  function initTooltips(doc) {
+    if (!doc || !doc.addEventListener || doc.__chartTips) return;
+    doc.__chartTips = true;
+    let box = null, current = null;
+    const hide = () => { current = null; if (box) box.hidden = true; };
+    const place = e => {
+      if (!box || box.hidden) return;
+      const gap = 14, vw = doc.documentElement.clientWidth, vh = doc.documentElement.clientHeight;
+      const { offsetWidth: w, offsetHeight: h } = box;
+      let x = e.clientX + gap, y = e.clientY + gap;
+      if (x + w > vw - 4) x = Math.max(4, e.clientX - gap - w);
+      if (y + h > vh - 4) y = Math.max(4, e.clientY - gap - h);
+      box.style.transform = `translate(${x}px, ${y}px)`;
+    };
+    const findTarget = node => {
+      for (let n = node; n && n !== doc && n.nodeType === 1; n = n.parentNode) {
+        if (n.hasAttribute('data-tip')) return n;
+        if (n.namespaceURI === 'http://www.w3.org/2000/svg') {
+          const t = Array.prototype.find.call(n.children || [], c => c.tagName === 'title');
+          if (t) {
+            const tip = tipFromText(t.textContent);
+            n.setAttribute('data-tip', JSON.stringify(tip));
+            if (!n.hasAttribute('aria-label')) n.setAttribute('aria-label', tipText(tip));
+            t.remove();
+            return n;
+          }
+          if (n.tagName === 'svg') return null;
+        }
+      }
+      return null;
+    };
+    doc.addEventListener('mouseover', e => {
+      const target = findTarget(e.target);
+      if (!target) { hide(); return; }
+      if (target === current) return;
+      let tip;
+      try { tip = JSON.parse(target.getAttribute('data-tip')); } catch (_) { hide(); return; }
+      if (!box) { box = doc.createElement('div'); box.className = 'chart-tip'; box.setAttribute('role', 'tooltip'); doc.body.appendChild(box); }
+      current = target;
+      box.innerHTML = renderTip(tip);
+      box.hidden = false;
+      place(e);
+    });
+    doc.addEventListener('mousemove', e => { if (current) place(e); });
+    doc.addEventListener('mouseout', e => { if (current && !(e.relatedTarget && current.contains(e.relatedTarget))) hide(); });
+    root.addEventListener && root.addEventListener('scroll', hide, true);
+  }
+
+  /**
    * Horizontal (optionally stacked) bar chart.
    * rows: [{ label, values: number[] , text?: string }]; series: [{ label, color? }]
    */
@@ -42,13 +125,15 @@
     for (const r of rows) {
       const total = r.values.reduce((s, v) => s + (v || 0), 0);
       if (o.independent) {
-        const bars = r.values.map((v, i) => `<div class="track sub"><div class="seg" title="${esc(`${series[i].label}: ${fmt(v)}`)}" style="width:${(100 * (v || 0)) / seriesMax[i]}%;background:${series[i].color || COLORS[i % COLORS.length]}"></div></div>`).join('');
+        const bars = r.values.map((v, i) => `<div class="track sub"><div class="seg"${tipAttr({ title: r.label, rows: [{ label: series[i].label, value: fmt(v), color: series[i].color || COLORS[i % COLORS.length] }] })} style="width:${(100 * (v || 0)) / seriesMax[i]}%;background:${series[i].color || COLORS[i % COLORS.length]}"></div></div>`).join('');
         html += `<div class="lbl" title="${esc(r.label)}">${esc(r.label)}</div><div class="tracks">${bars}</div><div class="val">${r.text !== undefined ? r.text : esc(fmt(total))}</div>`;
         continue;
       }
       const segs = r.values.map((v, i) => {
-        const tip = `${series[i].label}: ${fmt(v)}`;
-        return `<div class="seg" title="${esc(tip)}" style="width:${(100 * (v || 0)) / max}%;background:${series[i].color || COLORS[i % COLORS.length]}"></div>`;
+        const rows = series.map((s, si) => ({ label: s.label, value: fmt(r.values[si] || 0), color: s.color || COLORS[si % COLORS.length], strong: si === i && series.length > 1 }));
+        if (series.length > 1) rows.push({ label: 'Total', value: fmt(total), strong: true });
+        const tip = tipAttr({ title: r.label, rows });
+        return `<div class="seg"${tip} style="width:${(100 * (v || 0)) / max}%;background:${series[i].color || COLORS[i % COLORS.length]}"></div>`;
       }).join('');
       html += `<div class="lbl" title="${esc(r.label)}">${esc(r.label)}</div><div class="track">${segs}</div><div class="val">${esc(r.text !== undefined ? r.text : fmt(total))}</div>`;
     }
@@ -76,11 +161,11 @@
       const a1 = a0 + frac * Math.PI * 2;
       const color = d.color || COLORS[i % COLORS.length];
       if (frac >= 0.9999) {
-        paths += `<circle cx="${cx}" cy="${cy}" r="${(R + r) / 2}" style="fill:none;stroke:${color};stroke-width:${R - r}"><title>${esc(d.label)}: ${fmt(d.value)}</title></circle>`;
+        paths += `<circle cx="${cx}" cy="${cy}" r="${(R + r) / 2}" style="fill:none;stroke:${color};stroke-width:${R - r}"${tipAttr({ rows: [{ label: d.label, value: `${fmt(d.value)} (100%)`, color }] })}></circle>`;
       } else {
         const large = a1 - a0 > Math.PI ? 1 : 0;
         const p = (rad, ang) => `${cx + rad * Math.cos(ang)},${cy + rad * Math.sin(ang)}`;
-        paths += `<path d="M${p(R, a0)} A${R},${R} 0 ${large} 1 ${p(R, a1)} L${p(r, a1)} A${r},${r} 0 ${large} 0 ${p(r, a0)} Z" style="fill:${color}"><title>${esc(d.label)}: ${fmt(d.value)} (${(frac * 100).toFixed(1)}%)</title></path>`;
+        paths += `<path d="M${p(R, a0)} A${R},${R} 0 ${large} 1 ${p(R, a1)} L${p(r, a1)} A${r},${r} 0 ${large} 0 ${p(r, a0)} Z" style="fill:${color}"${tipAttr({ rows: [{ label: d.label, value: `${fmt(d.value)} (${(frac * 100).toFixed(1)}%)`, color }] })}></path>`;
       }
       a0 = a1;
     });
@@ -109,24 +194,30 @@
       if (o.line) svg += `<text x="${W - padR + 6}" y="${y + 3}">${fmt((maxLine * i) / 4, 0)}</text>`;
     }
     const labelEvery = Math.ceil(buckets.length / 10);
+    const lineY = b => padT + ih - (ih * (b[o.line.key] || 0)) / maxLine;
+    let hits = '';
     buckets.forEach((b, i) => {
       let y = padT + ih;
       const x = padL + i * bw + bw * 0.12;
       const w = Math.max(1, bw * 0.76);
-      const tip = [o.formatX(b.t)].concat(bars.map(s => `${s.label}: ${fmt(b[s.key] || 0)}`)).concat(o.line ? [`${o.line.label}: ${fmt(b[o.line.key] || 0)}`] : []).join('\n');
-      svg += `<g><title>${esc(tip)}</title><rect x="${padL + i * bw}" y="${padT}" width="${bw}" height="${ih}" fill="transparent" />`;
+      const rows = bars.map((s, si) => ({ label: s.label, value: fmt(b[s.key] || 0), color: s.color || COLORS[si % COLORS.length] })).reverse();
+      if (bars.length > 1) rows.push({ label: 'Total', value: fmt(bars.reduce((sum, s) => sum + (b[s.key] || 0), 0)), strong: true });
+      if (o.line) rows.push({ label: o.line.tipLabel || o.line.label, value: fmt(b[o.line.key] || 0), color: o.line.color });
       bars.forEach((s, si) => {
         const h = (ih * (b[s.key] || 0)) / maxBar;
         y -= h;
         if (h > 0) svg += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" style="fill:${s.color || COLORS[si % COLORS.length]}" />`;
       });
-      svg += '</g>';
+      // Transparent hit area on top of everything so the whole column (bars + line point) shares one tooltip.
+      hits += `<g class="col"${tipAttr({ title: o.formatX(b.t), rows })}><rect x="${padL + i * bw}" y="${padT}" width="${bw}" height="${ih}" fill="transparent" />` +
+        (o.line ? `<circle class="col-dot" cx="${padL + i * bw + bw / 2}" cy="${lineY(b)}" r="4.5" style="fill:${o.line.color}" />` : '') + '</g>';
       if (i % labelEvery === 0) svg += `<text x="${padL + i * bw + bw / 2}" y="${H - padB + 14}" text-anchor="middle">${esc(o.formatTick ? o.formatTick(b.t) : o.formatX(b.t))}</text>`;
     });
     if (o.line) {
-      const pts = buckets.map((b, i) => `${padL + i * bw + bw / 2},${padT + ih - (ih * (b[o.line.key] || 0)) / maxLine}`).join(' ');
+      const pts = buckets.map((b, i) => `${padL + i * bw + bw / 2},${lineY(b)}`).join(' ');
       svg += `<polyline points="${pts}" style="fill:none;stroke:${o.line.color};stroke-width:2" pointer-events="none" />`;
     }
+    svg += hits;
     const series = bars.concat(o.line ? [o.line] : []);
     el.innerHTML = legend(series) + `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${svg}</svg>`;
   }
@@ -150,7 +241,15 @@
     series.forEach((s, si) => {
       const color = s.color || COLORS[si % COLORS.length];
       svg += `<polyline points="${points.map((p, i) => `${x(i)},${y(p.values[si])}`).join(' ')}" style="fill:none;stroke:${color};stroke-width:2" />`;
-      points.forEach((p, i) => { svg += `<circle cx="${x(i)}" cy="${y(p.values[si])}" r="3.5" style="fill:${color}"><title>${esc(`${s.label} @ ${p.label}: ${o.percent ? (p.values[si] * 100).toFixed(1) + '%' : fmt(p.values[si])}`)}</title></circle>`; });
+      points.forEach((p, i) => { svg += `<circle cx="${x(i)}" cy="${y(p.values[si])}" r="3.5" style="fill:${color}" />`; });
+    });
+    const fv = v => (o.percent ? (v * 100).toFixed(1) + '%' : fmt(v));
+    const step = points.length === 1 ? iw : iw / (points.length - 1);
+    points.forEach((p, i) => {
+      const x0 = Math.max(padL, x(i) - step / 2), x1 = Math.min(W - padR, x(i) + step / 2);
+      const rows = series.map((s, si) => ({ label: s.label, value: fv(p.values[si]), color: s.color || COLORS[si % COLORS.length] }));
+      svg += `<g class="col"${tipAttr({ title: p.label, rows })}><rect x="${x0}" y="${padT}" width="${x1 - x0}" height="${ih}" fill="transparent" />` +
+        series.map((s, si) => `<circle class="col-dot" cx="${x(i)}" cy="${y(p.values[si])}" r="5" style="fill:${s.color || COLORS[si % COLORS.length]}" />`).join('') + '</g>';
     });
     el.innerHTML = legend(series) + `<div class="chart"><svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`;
   }
@@ -168,5 +267,6 @@
     el.innerHTML = '<div class="stat-list">' + pairs.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(v)}</div>`).join('') + '</div>';
   }
 
-  root.Charts = { hbar, countBars, donut, columns, lines, table, statList, fmt, esc, none, COLORS };
+  root.Charts = { hbar, countBars, donut, columns, lines, table, statList, fmt, esc, none, tipAttr, COLORS };
+  if (typeof document !== 'undefined') initTooltips(document);
 })(typeof self !== 'undefined' ? self : this);
