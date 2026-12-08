@@ -702,6 +702,7 @@
   const legacyTag = variant => `${variant} (legacy)`;
 
   const hasValue = v => v !== undefined && v !== null && v !== '';
+  const isInvoke = s => s.attributes[OP] === 'invoke_agent' || /^invoke_agent\b/.test(s.name || '');
 
   /** True for a CLI/app Auto selection span: request model `auto`, recorded zero duration, no usage or response model. */
   function isAutoPlaceholder(r) {
@@ -1015,7 +1016,7 @@
 
     const agents = {};
     for (const s of spans) {
-      if (s.attributes[OP] !== 'invoke_agent' && !/^invoke_agent\b/.test(s.name || '')) continue;
+      if (!isInvoke(s)) continue;
       const a = s.attributes;
       const conv = conversationOf(s);
       const ctx = ['github.copilot.context.skills', 'github.copilot.context.custom_agent_names', 'github.copilot.context.mcp_server_names'];
@@ -1029,7 +1030,7 @@
       const name = a['gen_ai.agent.name'] || ((s.name || '').match(/^invoke_agent (.+)$/) || [])[1] ||
         (svc === 'github-copilot' ? (s.resource['service.namespace'] === 'vscode.agent-host' ? 'Copilot CLI (VS Code agent host)' : 'Copilot CLI') : svc || 'agent');
       const parent = s.parentSpanId && spanById.get(s.parentSpanId);
-      const subagent = !!parent && (parent.attributes[OP] === 'invoke_agent' || /^invoke_agent\b/.test(parent.name || ''));
+      const subagent = !!parent && isInvoke(parent);
       const e = agents[name] || (agents[name] = Object.assign(statEntry(), { name, subagent: false, kinds: {}, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, turns: 0, cost: 0 }));
       addStat(e, s);
       if (subagent) e.subagent = true;
@@ -1311,7 +1312,6 @@
     const spanByKey = new Map();
     for (const s of spans) if (s.spanId && !spanByKey.has(keyOf(s.traceId, s.spanId))) spanByKey.set(keyOf(s.traceId, s.spanId), s);
     const isFirstSpan = s => !s.spanId || spanByKey.get(keyOf(s.traceId, s.spanId)) === s;
-    const isInvoke = s => s.attributes[OP] === 'invoke_agent' || /^invoke_agent\b/.test(s.name || '');
     let missingParents = 0;
     const missingSeen = new Set();
     const invocationOf = s => {
@@ -1546,7 +1546,7 @@
     const eventTraces = new Set(turnEvents.filter(t => t.traceId).map(turnTraceKey));
     const groups = new Map();
     for (const s of spans) {
-      if (s.attributes[OP] !== 'invoke_agent' || !s.traceId || !s.spanId || eventTraces.has(turnTraceKey(s))) continue;
+      if (!isInvoke(s) || !s.traceId || !s.spanId || eventTraces.has(turnTraceKey(s))) continue;
       const key = turnTraceKey(s) + '\0' + s.spanId;
       if (!groups.has(key)) groups.set(key, { invocation: s, chats: [], markers: [], tools: [], seen: new Set() });
     }
@@ -1790,7 +1790,7 @@
     const turnEvents = logs.filter(l => l.name === 'copilot_chat.agent.turn');
     const invMetric = aggregated.filter(a => a.name === 'copilot_chat.agent.invocation.duration');
     const invMetricServices = new Set(invMetric.map(a => a.service));
-    const invokeSpans = spans.filter(s => s.attributes[OP] === 'invoke_agent' && !invMetricServices.has(serviceOf(s)));
+    const invokeSpans = spans.filter(s => isInvoke(s) && !invMetricServices.has(serviceOf(s)));
     const vsTurnMetric = aggregated.filter(a => a.name === 'copilot_chat.agent.turn.count');
     const vsTurnServices = new Set(vsTurnMetric.map(a => a.service));
     const turnSpans = invokeSpans.filter(s => s.attributes['github.copilot.turn_count'] !== undefined && !vsTurnServices.has(serviceOf(s)));

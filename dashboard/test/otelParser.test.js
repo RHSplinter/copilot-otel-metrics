@@ -607,6 +607,18 @@ test('uses Fusion markers aligned with replayed tools instead of repeated concre
   assert.deepEqual(result.agent.toolCallsPerTurn, { 1: 1, 2: 1 });
 });
 
+test('reconstructs tool counts for invocation spans identified only by name', () => {
+  const spans = ['invoke_agent', 'invoke_agent custom'].flatMap((name, i) => [
+    otelSpan({ id: `inv-${i}`, name, ms: 10000, attrs: { 'github.copilot.turn_count': 1 } }),
+    chat(`chat-${i}`, `inv-${i}`, 1, 'claude'),
+    otelSpan({ id: `tool-${i}`, parent: `inv-${i}`, at: 2, name: 'execute_tool', attrs: { 'gen_ai.operation.name': 'execute_tool' } }),
+  ]);
+  const result = P.analyzeJsonl(spans.map(JSON.stringify).join('\n'));
+  assert.equal(result.agent.invocations, 2);
+  assert.equal(result.agent.toolCallTurnsFromSpans, 2);
+  assert.deepEqual(result.agent.toolCallsPerTurn, { 1: 2 });
+});
+
 function fusionFixture() {
   return P.parseJsonl([
     // Signature session: children are written before their invoke_agent parent (as in real exports)
