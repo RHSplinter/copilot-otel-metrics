@@ -792,7 +792,7 @@
       line: { key: 'inputTokens', label: 'Input tokens (right axis)', tipLabel: 'Input tokens', color: 'var(--c5)' },
       formatX: t => (bucketMs > 86400e3 ? `${shortDate(t)} – ${shortDate(t + bucketMs - 1)} (UTC)`
         : bucketMs === 86400e3 ? `${shortDate(t, { weekday: 'short' })} (UTC)`
-          : `${dateTime(t)} – ${clockTime(t + bucketMs)}`),
+          : `${dateTime(t)} – ${new Date(t).toDateString() === new Date(t + bucketMs).toDateString() ? clockTime(t + bucketMs) : dateTime(t + bucketMs)}`),
       formatTick: t => (bucketMs >= 86400e3 ? shortDate(t) : dateTime(t)),
       empty: 'No timestamped events',
     });
