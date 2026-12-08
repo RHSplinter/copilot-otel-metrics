@@ -7,8 +7,8 @@ Copilot runtime (CLI, GitHub Copilot app, VS Code Agent Host) write different li
 
 ## How this was verified
 
-A real VS Code Copilot Chat export was not available when this was written. The format below was checked against the
-Copilot Chat source ([`fileExporters.ts`](https://github.com/microsoft/vscode-copilot-chat/blob/main/src/platform/otel/node/fileExporters.ts),
+The historical VS Code format was checked against the Copilot Chat source
+([`fileExporters.ts`](https://github.com/microsoft/vscode-copilot-chat/blob/main/src/platform/otel/node/fileExporters.ts),
 `otelServiceImpl.ts`, `genAiEvents.ts`, `genAiMetrics.ts`) and by running that exporter code with the same SDK versions
 (`@opentelemetry/sdk-logs` 0.212, `sdk-metrics`/`sdk-trace-node`/`resources` 2.x). The resulting output is committed as
 [`dashboard/test/fixtures/sdk-file-exporter.jsonl`](../dashboard/test/fixtures/sdk-file-exporter.jsonl) and covered by `npm test`
@@ -17,15 +17,21 @@ export, open it in the dashboard and use **Data inventory** and **Record explore
 
 ## Line types
 
-Each line is the `JSON.stringify` of a raw OpenTelemetry JS SDK object (it is **not** OTLP/JSON):
+VS Code writes JSONL with SDK-shaped logs/metrics and, in fixed exports, serialized span snapshots. These are **not**
+OTLP/JSON envelopes:
+
+This describes the VS Code exporter implementation verified above, not every current build. The historical
+empty-span issue was closed by [microsoft/vscode#337373](https://github.com/microsoft/vscode/pull/337373); inspect
+the actual export to determine whether that limitation applies. CLI/app runtime exports use the separate format below.
 
 | Shape | Recognised by | Meaning |
 |---|---|---|
-| `{}` | empty object | A **span**. `JSON.stringify` throws on the SDK span (circular reference) and the exporter falls back to `{}` ([microsoft/vscode#319993](https://github.com/microsoft/vscode/issues/319993)). Trace trees, span durations and captured prompt/response content are lost. |
-| LogRecord | `hrTime`, `_body`, `attributes['event.name']` | An **event**. Name in `attributes['event.name']`, timestamp in `hrTime` `[sec, ns]`, trace link in `spanContext`. |
+| Serialized span | `traceId`, `spanId`, `name`, `startTime`, `endTime`, `attributes` | Full span metadata in observed fixed exports, including duration and any recorded relationships/content. |
+| `{}` | empty object | Historical broken **span** serialization. `JSON.stringify` throws on the SDK span (circular reference) and the exporter falls back to `{}` ([microsoft/vscode#319993](https://github.com/microsoft/vscode/issues/319993)). Trace trees, span durations and captured prompt/response content are lost in affected exports. |
+| LogRecord | `hrTime`, `body` or `_body`, `attributes['event.name']` | An **event**. Name in `attributes['event.name']`, timestamp in `hrTime` `[sec, ns]`, trace link in `spanContext` when present. |
 | ResourceMetrics | `scopeMetrics[]` | One **metric export** (every 10 s and on shutdown). Contains *cumulative* data points: every export repeats running totals. |
 
-Every record carries a `resource` (`_rawAttributes: [[key, value], …]`):
+Records carry a `resource` (`_rawAttributes: [[key, value], …]` on SDK logs/metrics, or `attributes` on serialized spans):
 `service.name` (`copilot-chat`), `service.version` (extension version), `session.id` (one per VS Code window), plus
 anything from `OTEL_RESOURCE_ATTRIBUTES`.
 
@@ -98,7 +104,7 @@ from the source code. `recordMetric` → histogram, `incrementCounter` → count
 | `copilot_chat.edit.acceptance.count`, `copilot_chat.chat_edit.outcome.count` | counter | `copilot_chat.edit.source`, `copilot_chat.edit.outcome`, `copilot_chat.language_id` |
 | `copilot_chat.edit.survival.four_gram` / `.no_revert` | histogram (0–1) | `copilot_chat.edit.source`, `copilot_chat.time_delay_ms` |
 | `copilot_chat.lines_of_code.count` | counter | `type` (added/removed), `copilot_chat.language_id` |
-| `github.copilot.code.lines_added` / `.lines_removed` (Copilot CLI / agent host) | counter, lines | `gen_ai.request.model` only: no language and no session, so the dashboard counts them in **All sessions** (and the `(no session.id)` bucket) under the language `(not reported: Copilot CLI)` |
+| `github.copilot.code.lines_added` / `.lines_removed` (Copilot CLI / agent host) | counter, lines | Provider/model dimensions (`gen_ai.provider.name`, `gen_ai.request.model`), but no language or session in inspected exports, so the dashboard counts them in **All sessions** (and the `(no session.id)` bucket) under the language `(not reported: Copilot CLI)` |
 | `gen_ai.client.inference.time_to_first_chunk` (CLI 1.0.100+) / `gen_ai.client.operation.time_to_first_chunk` | histogram, s | model. Used as TTFT only for services that don't emit `copilot_chat.time_to_first_token` (VS Code emits both, so it would double count). Without metrics (e.g. a CLI session is selected), the chat span attribute `gen_ai.response.time_to_first_chunk` is used. |
 | `github.copilot.agent.turn.count` (CLI) | histogram | `gen_ai.operation.name`. Turns per invocation fallback when the CLI's `invoke_agent` spans (`github.copilot.turn_count`) are absent. |
 | `copilot_chat.user.action.count`, `copilot_chat.user.feedback.count` | counter | `action` / `rating` |
@@ -134,8 +140,9 @@ Agents, skills, MCP servers and related data only exist in these spans:
 | `session.timing.<phase>` | Startup phases, e.g. `mcp_startup_wait`, `skills_loading`, `custom_agent_loading`. |
 | metric `github.copilot.mcp.server.connection.count` | `outcome` (success/failure). |
 
-VS Code (`copilot-chat`) chat spans also carry `gen_ai.agent.name` (e.g. `panel/editAgent`, `XtabProvider`), but in
-the file export these spans are `{}`; VS Code MCP tools appear in tool events as `mcp_<server>_<tool>`.
+VS Code (`copilot-chat`) chat spans can also carry `gen_ai.agent.name` (e.g. `panel/editAgent`, `XtabProvider`).
+Affected historical file exporters lose these spans as `{}`; observed fixed exports preserve them. VS Code MCP
+tools appear in tool events as `mcp_<server>_<tool>`.
 
 **Resolving hashed names.** MCP server, tool and external tool names are SHA-256 hashes. The parser hashes candidate
 names and matches them: well-known names (GitHub MCP server and its tools, bundled plugins), plain tool names and
@@ -156,13 +163,18 @@ Each session gets a client from its resource attributes:
 | any other `service.namespace` (e.g. set via `OTEL_RESOURCE_ATTRIBUTES`) | the namespace as-is |
 | `service.name=github-copilot`, no namespace | GitHub Copilot app if the session has SDK-host spans (`session.provisioning`, `session.timing.host_callback`, `session.timing.canvas_registration`), otherwise Copilot CLI |
 
-The terminal CLI and the app share an identical resource; only the app (an SDK host) emits the SDK-host spans
-(verified with `copilot -p` 1.0.120, which emitted none of them).
+The terminal CLI and the app can share the same resource attributes, so the dashboard uses SDK-host spans to
+distinguish them when no namespace is set.
 
 ## Copilot Fusion
 
 OTel has no explicit Fusion flag. The dashboard classifies sessions from the imported JSONL only; it never reads local
 session-state or chat-session files.
+
+See [Fusion metrics in session data](./session-vs-otel-data.md#copilot-fusion-specific-metrics) for fields OTel does
+not expose. Compound-turn chat spans can combine usage from multiple provider calls under one response-model
+label, so span counts and per-model totals may be incomplete or misattributed. Foreground invocation credits
+can also exclude separately exported background compaction.
 
 | Evidence | Harness | Result |
 |---|---|---|
@@ -172,15 +184,8 @@ session-state or chat-session files.
 | Model handoffs within an invocation, several models in a session, `model_resolution` timing, prompt text, metrics | any | not evidence; never tag |
 | No marker | other harnesses, e.g. `copilot-chat` (VS Code) | unclassified; selection mode unknown |
 
-In a labelled validation set (112 sessions), the `chat auto` span or a legacy name identified 49 of 53 sessions
-with real Fusion turns, with no false positives among plain Auto, fixed-model and VS Code sessions. It is a
-high-precision signal for the tested harness, not proof of every Fusion run. Sessions where Fusion only selected a
-single model look like plain Auto in OTel and are not tagged. Detection checks `service.name` before applying the rule.
-
-A VS Code agent-host session (`service.namespace=vscode.agent-host`) can run as plain Auto even when Fusion is expected.
-In a checked 1.0.119 session, all `chat` spans used one concrete model with no Auto placeholder; the local session data
-recorded `session.auto_mode_resolved` with tier `balance` and no `session.fusion_*` events. The missing `[Fusion]` tag
-was therefore correct: Fusion did not run in that agent-host session.
+The tag is a heuristic, not a complete count of Fusion activity. If a run chooses a single model and emits no
+marker, it can look like plain Auto in OTel. Detection checks `service.name` before applying the placeholder rule.
 
 **Relationships.** Model calls (`chat` spans, or inference events where a service emits them) are grouped under their
 nearest `invoke_agent` ancestor using trace ID + span ID, regardless of file order (parents are usually written after
@@ -189,8 +194,8 @@ call timing from an exact, concrete `chat` span match. Re-exported spans with th
 A `chat` span nested under another span (for example a `github.copilot.request.type=compaction` request whose parent is
 a `chat` span) is a separate provider call with its own usage: it is listed in its invocation with its request type
 and direct parent, so an invocation can show more calls than its direct `chat` children. Calls whose parent chain
-cannot be resolved are listed as *Unlinked*. `github.copilot.turn_id` repeats across calls (for example, dozens of calls share
-turn `0`), so the panel orders calls by start time within their request instead of by turn ID. Auto placeholder records are
+cannot be resolved are listed as *Unlinked*. `github.copilot.turn_id` can repeat across calls, so the panel orders
+calls by start time within their request instead of by turn ID. Auto placeholder records are
 not counted as calls and are never matched to concrete calls. Tools are shown as invocation context because no explicit tool-to-call
 correlation is exported. The invocation's own `gen_ai.usage.*` and `github.copilot.nano_aiu` are shown as recorded.
 The panel shows this field as **AI credits** (`github.copilot.nano_aiu` ÷ 10⁹): Copilot's billing units for model use,
@@ -218,7 +223,7 @@ including request types such as compaction. Internal provenance (source lines, s
 | Element | Source |
 |---|---|
 | Model switches | consecutive main-agent `chat` calls (excluding `github.copilot.initiator=sub-agent` and `request.type=compaction`) whose served model changes; re-cached tokens from `gen_ai.usage.cache_write.input_tokens` |
-| Served by another model | `gen_ai.response.model` differs from `gen_ai.request.model` after normalizing case and `5-5`→`5.5` |
+| Served by another model | `gen_ai.response.model` differs from `gen_ai.request.model` after normalizing case and `5-5`→`5.5`; this is a label comparison, not proof of provider substitution |
 | Per-model use | `github.copilot.initiator`, `gen_ai.usage.cache_read.input_tokens` ÷ input tokens (calls recording both), `gen_ai.usage.reasoning.output_tokens`, span duration, `gen_ai.response.time_to_first_chunk` |
 | Context window | `github.copilot.session.usage_info` span events on main-agent `invoke_agent` spans (`current_tokens`, `token_limit`, `messages_length`) |
 | Compactions | `github.copilot.session.compaction_start` / `compaction_complete` events paired by `compaction.attempt_id` (`pre_tokens`, `post_tokens`, `messages_removed`) |
@@ -253,8 +258,8 @@ help validate which signals are specific to Fusion.
   edit acceptance, lines of code by language, edit survival, user feedback, versions and windows.
 - ✅ From Copilot CLI / agent host spans: agents and subagents, custom agents, skills (loaded vs. invoked), MCP servers
   and tool calls, MCP connection outcomes, permission requests and capability startup timings.
-- ❌ Span hierarchy (trace trees), per-request durations from spans
-  for VS Code — these only exist on spans, which the VS Code file exporter writes as `{}`.
+- ✅ Span durations and recorded trace relationships in serialized CLI/app and fixed VS Code exports.
+- ❌ Span hierarchy and per-request span durations in affected historical VS Code file exports that write spans as `{}`.
 
 See [session-vs-otel-data.md](./session-vs-otel-data.md) for data that exists in local Copilot session data but not in
 OTel.
