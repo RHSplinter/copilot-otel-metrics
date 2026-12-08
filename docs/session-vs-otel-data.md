@@ -114,10 +114,15 @@ IDs, roles, verdicts, and final-source fields would close this instrumentation g
 
 ### Compound spans can misattribute per-model usage
 
-Compound-turn chat spans can combine usage from multiple provider calls under one response-model label.
-Even when overall token and credit totals agree, counting spans can undercount provider calls, and grouping by
-response model can attribute usage to the wrong model. A requested/response-model mismatch is therefore not
-proof of provider substitution.
+In a Copilot CLI runtime `1.0.115-7` Fusion export compared with local session data, some compound-turn chat spans
+combined usage from multiple provider calls (`session.usage_record` entries) under one response-model label. This
+was observed in one runtime version only; the cause is not documented, and other versions are unverified. Where it
+happens, overall token and credit totals can still agree while counting spans undercounts provider calls, and
+grouping by response model attributes usage to the wrong model. A requested/response-model mismatch is therefore
+not proof of provider substitution.
+
+To check another version, match each `chat` span to session usage records by conversation and time window, then
+compare call counts and per-model token totals.
 
 Reviewer-scope spend counts only review phases. Non-final-source spend can also include a superseded draft or
 primary phase. Neither measure alone establishes waste, savings, or quality improvement.
