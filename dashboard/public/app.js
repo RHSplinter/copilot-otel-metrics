@@ -841,7 +841,10 @@
       ...Object.entries(g.byAgent).map(([k, v]) => [`Invocations · ${k}`, fmt(v)]),
     ]);
     const perTurn = Object.entries(g.toolCallsPerTurn).sort((x, y) => Number(x[0]) - Number(y[0])).map(([k, v]) => ({ label: `${k} tool call${k === '1' ? '' : 's'}`, values: [v] }));
-    hbar($('toolsPerTurn'), perTurn, [{ label: 'turns', color: 'var(--c2)' }], { empty: 'No copilot_chat.agent.turn events' });
+    const note = $('toolsPerTurnNote');
+    note.hidden = !g.toolCallTurnsFromSpans;
+    note.textContent = g.toolCallTurnsFromSpans ? `Includes ${fmt(g.toolCallTurnsFromSpans)} ${g.toolCallTurnsFromSpans === 1 ? 'turn' : 'turns'} reconstructed from spans.` : '';
+    hbar($('toolsPerTurn'), perTurn, [{ label: 'turns', color: 'var(--c2)' }], { empty: 'No usable agent turn boundaries in this export' });
     donut($('chatSessions'), Object.entries(a.chatSessions.byModel).map(([label, value]) => ({ label, value })), { empty: 'No copilot_chat.session.start events' });
   }
 

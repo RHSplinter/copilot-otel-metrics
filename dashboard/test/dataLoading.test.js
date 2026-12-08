@@ -740,3 +740,30 @@ test('the shared timeline shows compact chat-turn durations at unit boundaries',
   const labels = [...timeline.matchAll(/class="fusion-turn-duration">([^<]+)<\/span>/g)].map(([, value]) => value);
   assert.deepEqual(labels, ['0s', '&lt;1s', '1s', '59s', '1m 0s', '59m 59s', '1h 0m', '1h 1m', '–']);
 });
+
+test('shows tool calls per turn for a span-only session and clears the note without turn boundaries', async () => {
+  const resource = { attributes: { 'service.name': 'github-copilot' } };
+  const span = (session, id, parentSpanId, op, start, end, extra = {}) => ({
+    type: 'span', traceId: session, spanId: id, parentSpanId, name: op, resource,
+    startTime: [1791969000 + start, 0], endTime: [1791969000 + end, 0],
+    attributes: { 'gen_ai.conversation.id': session, 'gen_ai.operation.name': op, ...extra },
+  });
+  const lines = [
+    span('with-turns', 'inv', undefined, 'invoke_agent', 0, 10),
+    span('with-turns', 'c', 'inv', 'chat', 1, 2, { 'github.copilot.turn_id': '0' }),
+    span('with-turns', 't1', 'inv', 'execute_tool', 2, 3),
+    span('with-turns', 't2', 'inv', 'execute_tool', 2, 4),
+    span('without-turns', 't', 'missing', 'execute_tool', 5, 6),
+  ];
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('turns.jsonl', lines.map(JSON.stringify).join('\n')));
+  const sel = ui.get('sessionFilter');
+  sel.value = 'with-turns'; sel.change();
+  assert.match(ui.get('toolsPerTurn').innerHTML, /2 tool calls/);
+  assert.equal(ui.get('toolsPerTurnNote').hidden, false);
+  assert.match(ui.get('toolsPerTurnNote').textContent, /1 turn reconstructed from spans/);
+
+  sel.value = 'without-turns'; sel.change();
+  assert.match(ui.get('toolsPerTurn').innerHTML, /No usable agent turn boundaries/);
+  assert.equal(ui.get('toolsPerTurnNote').hidden, true);
+});

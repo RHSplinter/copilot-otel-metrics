@@ -544,6 +544,81 @@ test('combines VS Code events with CLI spans without double-counting VS Code met
   assert.equal(vscode.summary.inputTokens, 1200);
 });
 
+test('counts execute_tool spans in the turn they follow and falls back to tool_call_count without spans', () => {
+  const turn = (traceId, index, at, toolCallCount) => Object.assign(
+    sdkLog('copilot_chat.agent.turn', { 'turn.index': index, tool_call_count: toolCallCount }, 1791969000 + at),
+    { spanContext: { traceId } },
+  );
+  const tool = (id, at) => otelSpan({ trace: 'turn-trace', id, name: `execute_tool ${id}`, at, res: VSCODE,
+    attrs: { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': id } });
+  const lines = [
+    turn('turn-trace', 0, 0, 0),
+    turn('turn-trace', 1, 3, 0),
+    tool('first', 1),
+    tool('second', 2),
+    tool('third', 4),
+    Object.assign(sdkLog('copilot_chat.tool.call', { success: true }, 1791969001), { spanContext: { traceId: 'turn-trace' } }),
+    turn('fallback-trace', 0, 10, 3),
+  ];
+  const result = P.analyzeJsonl(lines.map(o => JSON.stringify(o)).join('\n'));
+  assert.deepEqual(result.agent.toolCallsPerTurn, { 1: 1, 2: 1, 3: 1 });
+});
+
+test('uses completed chat spans for turns without events and keeps concurrent invocations separate', () => {
+  const tool = (id, parent, at) => otelSpan({ id, parent, at, name: 'execute_tool', attrs: { 'gen_ai.operation.name': 'execute_tool' } });
+  const lines = [
+    tool('first', 'inv', 3),
+    tool('first', 'inv', 3), // same exported span
+    tool('before', 'inv', 1),
+    tool('other', 'other', 3),
+    tool('unlinked', 'missing', 3),
+    chat('c2', 'inv', 4, 'claude', { 'github.copilot.turn_id': '1' }),
+    chat('c1', 'inv', 2, 'claude'),
+    chat('compaction', 'inv', 3, 'claude', { 'github.copilot.request.type': 'compaction' }),
+    invoke('other', 0, 'other-session'),
+    invoke('inv', 0, 'span-session'),
+    sdkLog('copilot_chat.agent.turn', { tool_call_count: 3 }),
+  ];
+  const result = P.analyzeJsonl(lines.map(o => JSON.stringify(o)).join('\n'));
+  assert.equal(result.agent.toolCallTurnsFromSpans, 2);
+  assert.deepEqual(result.agent.toolCallsPerTurn, { 0: 1, 1: 1, 3: 1 });
+});
+
+test('uses Fusion markers aligned with replayed tools instead of repeated concrete chat turn IDs', () => {
+  const tools = (parent, at, n) => Array.from({ length: n }, (_, i) => otelSpan({
+    id: `${parent}-${at}-${i}`, parent, at, name: 'execute_tool', attrs: { 'gen_ai.operation.name': 'execute_tool' },
+  }));
+  const lines = [
+    invoke('fusion', 0, 'fusion-session', 't1', { 'github.copilot.turn_count': 3 }),
+    chat('c1', 'fusion', 1, 'claude'),
+    chat('c2', 'fusion', 3, 'claude'),
+    autoSpan('a2', 'fusion', 12, '1'),
+    ...tools('fusion', 12, 2),
+    ...tools('fusion', 10, 1),
+    autoSpan('a1', 'fusion', 10, '0'),
+    invoke('ambiguous', 0, 'ambiguous-session'),
+    chat('c3', 'ambiguous', 1, 'claude'),
+    chat('c4', 'ambiguous', 3, 'claude'),
+    autoSpan('unaligned', 'ambiguous', 0, '0'),
+    ...tools('ambiguous', 2, 1),
+  ];
+  const result = P.analyzeJsonl(lines.map(o => JSON.stringify(o)).join('\n'));
+  assert.equal(result.agent.toolCallTurnsFromSpans, 2, 'an aggregate count does not supply a missing turn boundary');
+  assert.deepEqual(result.agent.toolCallsPerTurn, { 1: 1, 2: 1 });
+});
+
+test('reconstructs tool counts for invocation spans identified only by name', () => {
+  const spans = ['invoke_agent', 'invoke_agent custom'].flatMap((name, i) => [
+    otelSpan({ id: `inv-${i}`, name, ms: 10000, attrs: { 'github.copilot.turn_count': 1 } }),
+    chat(`chat-${i}`, `inv-${i}`, 1, 'claude'),
+    otelSpan({ id: `tool-${i}`, parent: `inv-${i}`, at: 2, name: 'execute_tool', attrs: { 'gen_ai.operation.name': 'execute_tool' } }),
+  ]);
+  const result = P.analyzeJsonl(spans.map(JSON.stringify).join('\n'));
+  assert.equal(result.agent.invocations, 2);
+  assert.equal(result.agent.toolCallTurnsFromSpans, 2);
+  assert.deepEqual(result.agent.toolCallsPerTurn, { 1: 2 });
+});
+
 function fusionFixture() {
   return P.parseJsonl([
     // Signature session: children are written before their invoke_agent parent (as in real exports)
