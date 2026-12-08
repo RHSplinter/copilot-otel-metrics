@@ -1076,7 +1076,7 @@
     }
     if (opaque.ids) {
       customAgentList.push({
-        name: `VS Code agents (${opaque.ids} opaque vscode-agent-* IDs)`, availableIn: opaque.convs.size,
+        name: `VS Code agents (${opaque.ids})`, availableIn: opaque.convs.size,
         invocations: opaque.invocations, opaqueIds: opaque.ids,
       });
     }

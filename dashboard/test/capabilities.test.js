@@ -63,7 +63,7 @@ test('analyzes agents, skills, custom agents, hashed MCP servers and permissions
   assert.equal(skills.review.availableIn, 2);
   assert.equal(skills['unused-skill'].count, 0);
   assert.deepEqual(c.customAgents.map(x => [x.name, x.invocations, x.availableIn]), [
-    ['docs-writer', 1, 2], ['VS Code agents (2 opaque vscode-agent-* IDs)', 0, 2],
+    ['docs-writer', 1, 2], ['VS Code agents (2)', 0, 2],
   ]);
 
   const gh = c.mcp.servers.find(s => s.name === 'github-mcp-server');
