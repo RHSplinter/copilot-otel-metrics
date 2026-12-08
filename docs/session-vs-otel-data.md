@@ -7,12 +7,39 @@ differences, so gaps in the dashboard are not mistaken for missing activity.
 
 For the OTel formats and attributes themselves, see [otel-data-schema.md](./otel-data-schema.md).
 
-## Not recorded in OTel
+## Metrics, traces, and session records are different layers
+
+OTel **metrics** are aggregated counters and histograms; OTel **spans and span events** retain operation-level
+measurements and relationships. A metric without a conversation dimension cannot be assigned to a conversation, even
+when spans from that conversation are available. VS Code metrics carry the window's resource `session.id`, so the
+dashboard can assign them to that window but not to a chat within it. CLI and app metrics have no session identifier
+and remain unassigned. The dashboard reads both kinds of OTel evidence.
+
+Local session events are also more than a transcript. `session.usage_record.usage` can contain input/output,
+cache-read/write and reasoning tokens, credits, API duration, reasoning effort, request identifiers, and streaming
+latency measurements. Token usage, credits, and latency are **available in both sources**, though individual fields
+and timing definitions can differ.
+
+| Capability | OTel advantage | Local session advantage |
+|---|---|---|
+| Usage and credits | Standard instruments and session-linked span values | Per-provider-call accounting identities, price components and checkpoints |
+| Latency | Trace start/end times, overlap, parentage and detailed startup timings | Per-call API/first-token/output/inter-token measurements, sometimes with better field coverage |
+| Tools | Trace context, status and elapsed time; arguments/results only as opt-in content capture, where the client supports it | Persisted arguments/results, exact edit requests and change summaries |
+| Context and compaction | Context span events and separately tagged compaction calls | Compaction checkpoints, detailed token estimates and completion state |
+| Fusion | Observed orchestration and a detection heuristic | Explicit plans, phases, roles, verdicts, handoffs, scores and final source |
+| Editor outcomes | VS Code Local acceptance, survival and feedback instrumentation | Not established by an app/CLI transcript of applied edits |
+
+OTel-specific strengths in this comparison are primarily the execution graph, detailed provisioning/host/runtime
+timings, operational metric streams, and cross-client observability. Local state does not expose an equivalent
+timing-span tree. Availability varies by client, runtime version, exporter and capture settings; an absent field is
+unknown, not zero.
+
+## Missing or limited in OTel
 
 | Data | Session data | OTel | Dashboard behavior |
 |---|---|---|---|
 | **Session title** | Session name/summary in the session's `workspace.yaml` | No title attribute | Labels sessions with repo @ branch, then the most-edited file, then the shortened ID plus the most-used skill (see [sessions](./otel-data-schema.md#line-types)) |
-| **Lines added/removed per session** | Derivable from the edit/create tool calls in the session's events | CLI and agent-host counters `github.copilot.code.lines_added` / `.lines_removed` carry only `gen_ai.request.model`: no session, no language | Counted in **All sessions** and **Unassigned telemetry (across sessions)** under the language `(not reported: Copilot CLI)`; the **Lines added / removed** KPI is hidden for a selected CLI session |
+| **Lines added/removed per session** | Can be recorded in `session.shutdown.codeChanges`; successful edit calls can support reconstruction when no snapshot exists | CLI and agent-host line counters have provider/model dimensions, not session or language. A session-linked shutdown span event can carry line totals when exported. | The line counters appear in **All sessions** and **Unassigned telemetry (across sessions)** under `(not reported: Copilot CLI)`; the **Lines added / removed** KPI is hidden for a selected CLI session |
 | **Lines per tool or file** | Tool calls with their file arguments | No tool or file attribute on CLI line counters; VS Code's `copilot_chat.lines_of_code.count` has only `type` and `copilot_chat.language_id` | Not shown |
 | **Accepted lines/edits** (CLI, Copilot app, agent host) | Edits are applied by tool calls; there is no accept/reject step to record | Only VS Code reports edit acceptance (`copilot_chat.edit.*`, `copilot_chat.chat_edit.outcome.count`) | **Edit acceptance** KPI is hidden for a selected CLI session; **All sessions** reflects VS Code only |
 | **Copilot Fusion routing and execution patterns** | `session.fusion_resolved` (pattern `single` / `cascade` / `critique`), `assistant.fusion_phase_completed` (phase, role, verdict), `session.fusion_handoff`, `session.fusion_completed` (`finalSourceModel`) in `events.jsonl` | No Fusion flag, pattern, participant role, verdict, winner, final source model or routing score | Sessions are tagged `[Fusion]` from a telemetry signature, and model switches are derived from recorded calls only; a switch is not an accept, reject or escalate decision (see [Copilot Fusion](./otel-data-schema.md#copilot-fusion)) |
@@ -24,7 +51,7 @@ For the OTel formats and attributes themselves, see [otel-data-schema.md](./otel
 - **Session boundaries.** VS Code records have a resource `session.id` per **window**, not per chat, so several chats in
   one window are one dashboard session. CLI, app and agent-host records have no `session.id`. Their sessions come from
   `gen_ai.conversation.id`, which matches the `session-state/<id>` folder name.
-- **Provisioning vs. first activity.** An agent-host session can emit provisioning spans a day before its first turn,
+- **Provisioning vs. first activity.** An agent-host session can emit provisioning spans before its first turn,
   then provision again before that turn. This proves earlier initialization, not that the VS Code window stayed open
   continuously. The dashboard retains that timestamp as **First seen**, but uses non-lifecycle records (including
   `session.first_turn`) for **First activity** and the selector date. A session's first-ever user turn is only known
@@ -44,5 +71,69 @@ For the OTel formats and attributes themselves, see [otel-data-schema.md](./otel
 - **Startup-only sessions.** Background processes the GitHub Copilot app starts with no user activity appear in OTel as
   sessions that contain only `session.*` lifecycle spans. They are omitted from the session selector but still included
   in the **All sessions** analysis.
-- **VS Code spans.** The VS Code file exporter writes spans as `{}`, so VS Code has no trace trees or per-request span
-  durations.
+- **VS Code spans.** Affected VS Code file exporters write spans as `{}`, losing trace trees and per-request span
+  durations in those exports. This is version/exporter-specific: the historical issue
+  [microsoft/vscode#319993](https://github.com/microsoft/vscode/issues/319993) was closed by merged
+  [microsoft/vscode#337373](https://github.com/microsoft/vscode/pull/337373). Check the actual export rather than assuming
+  every current client still has this limitation.
+
+## Comparing counts and totals
+
+- **Counts measure different things.** User messages, agent invocations, Fusion phases, provider calls, and
+  exported chat spans are not interchangeable. A zero-duration Auto placeholder is not an inference call.
+- **Edit totals are not a final diff.** Local `codeChanges` can record added/removed lines and modified files.
+  The [runtime reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference#span-events)
+  also defines an OTel shutdown event with line totals. Neither is necessarily the final Git net diff.
+- **Foreground and background work can have different scopes.** `github.copilot.request.type=compaction` identifies
+  compaction calls in traces. A background compaction can complete after its foreground invocation ends, so a missing
+  completion event on the invocation does not establish that compaction failed. Check credit and token coverage
+  separately when comparing invocation totals, Fusion rollups, or shutdown snapshots.
+- **Do not double-count.** The [runtime reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference#execute_tool-span-attributes)
+  recommends root-only credit accounting to avoid adding parent and child usage. Account for separate background
+  work only when it is not already included. Likewise, don't add up cumulative local checkpoints or shutdown
+  snapshots. Credits are nano-AIU divided by 1,000,000,000; `github.copilot.cost` is a model multiplier, not USD
+  or a provider-call count.
+
+## Copilot Fusion-specific metrics
+
+GitHub describes Fusion as a [router and orchestrator](https://docs.github.com/en/copilot/concepts/models/copilot-fusion):
+it chooses patterns and models per prompt. A run using just one model can still be Fusion. Historical
+`hydrafusion` compatibility fields should not be force-mapped onto today's effort-level labels.
+
+| Fusion metric | Local session fields |
+|---|---|
+| Runs, pattern distribution, and router latency | `session.fusion_resolved`: `fusionId`, `pattern`, `policy`, `scores`, `routingLatencyMs` |
+| Planned versus executed phases | `phasePlan` compared with `assistant.fusion_phase_completed` |
+| Usage and duration by phase, role, or model | Phase `role`, `model`, `conversationScope`, `usage`, and `durationMs` |
+| Judge verdicts and escalations | Phase `verdict` and `session.fusion_handoff` |
+| Final answer provenance and degraded outcomes | `session.fusion_completed`: `finalSourcePhaseId`, `finalSourceModel`, `outcome`, and `degradedReason` |
+
+OTel's `chat auto` placeholder is a detection heuristic, not a routing decision or a count of Fusion runs.
+It cannot distinguish single-model Fusion from plain Auto when there is no marker. Explicit Fusion run and phase
+IDs, roles, verdicts, and final-source fields would close this instrumentation gap without capturing content.
+
+### Compound spans can misattribute per-model usage
+
+In a Copilot CLI runtime `1.0.115-7` Fusion export compared with local session data, some compound-turn chat spans
+combined usage from multiple provider calls (`session.usage_record` entries) under one response-model label. This
+was observed in one runtime version only; the cause is not documented, and other versions are unverified. Where it
+happens, overall token and credit totals can still agree while counting spans undercounts provider calls, and
+grouping by response model attributes usage to the wrong model. A requested/response-model mismatch is therefore
+not proof of provider substitution.
+
+To check another version, match each `chat` span to session usage records by conversation and time window, then
+compare call counts and per-model token totals.
+
+Reviewer-scope spend counts only review phases. Non-final-source spend can also include a superseded draft or
+primary phase. Neither measure alone establishes waste, savings, or quality improvement.
+
+### Interpretation rules
+
+- Count actual phases, provider calls, user messages and routing decisions separately.
+- Never infer a judge verdict or delivered answer from a model switch or stop reason.
+- Treat explicit `finalSourceModel` as provenance, not evidence that other models did no work.
+- Compare credits and tokens only after checking foreground/compaction scope and snapshot timing.
+- Keep OTel-only dashboard implementations OTel-only; use session records as validation evidence, not an invisible fallback.
+
+The community [Fusion event schema and parser](https://github.com/rajbos/ai-engineering-fluency/blob/738849ed3e17ffd97d8d3b1592965b23eb267139/docs/logFilesSchema/hydrafusion-routing-events.md)
+document the local event names, but are not a stable official contract.
