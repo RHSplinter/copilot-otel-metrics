@@ -32,7 +32,7 @@ test('parses Copilot CLI metric lines as cumulative sums', () => {
 test('analyzes agents, skills, custom agents, hashed MCP servers and permissions', () => {
   const ctx = {
     'github.copilot.context.skills': JSON.stringify(['review', 'unused-skill']),
-    'github.copilot.context.custom_agent_names': JSON.stringify(['docs-writer']),
+    'github.copilot.context.custom_agent_names': JSON.stringify(['docs-writer', 'vscode-agent-' + 'a'.repeat(40), 'vscode-agent-' + 'b'.repeat(40)]),
     'github.copilot.context.mcp_server_names': JSON.stringify([sha('github-mcp-server'), sha('my-private-server')]),
   };
   const tool = `${sha('github-mcp-server')}/${sha('search_code')}`;
@@ -62,7 +62,9 @@ test('analyzes agents, skills, custom agents, hashed MCP servers and permissions
   assert.equal(skills.review.count, 1);
   assert.equal(skills.review.availableIn, 2);
   assert.equal(skills['unused-skill'].count, 0);
-  assert.deepEqual(c.customAgents.map(x => [x.name, x.invocations]), [['docs-writer', 1]]);
+  assert.deepEqual(c.customAgents.map(x => [x.name, x.invocations, x.availableIn]), [
+    ['docs-writer', 1, 2], ['VS Code agents (2 opaque vscode-agent-* IDs)', 0, 2],
+  ]);
 
   const gh = c.mcp.servers.find(s => s.name === 'github-mcp-server');
   assert.ok(gh.resolved);

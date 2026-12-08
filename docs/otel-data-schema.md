@@ -132,7 +132,7 @@ Agents, skills, MCP servers and related data only exist in these spans:
 
 | Span | Key attributes |
 |---|---|
-| `invoke_agent` / `invoke_agent <name>` | `gen_ai.agent.name` (absent for the main CLI agent), `github.copilot.agent.type`, `gen_ai.conversation.id`, token usage, `github.copilot.turn_count`, `github.copilot.cost`; a parent `invoke_agent` span marks a **subagent** (e.g. `explore`). Capability snapshot: `github.copilot.context.skills`, `.custom_agent_names`, `.mcp_server_names` (JSON string arrays). |
+| `invoke_agent` / `invoke_agent <name>` | `gen_ai.agent.name` (absent for the main CLI agent), `github.copilot.agent.type`, `gen_ai.conversation.id`, token usage, `github.copilot.turn_count`, `github.copilot.cost`; a parent `invoke_agent` span marks a **subagent** (e.g. `explore`). Capability snapshot: `github.copilot.context.skills`, `.custom_agent_names`, `.mcp_server_names` (JSON string arrays). The VS Code agent host also lists ~20 of its own agents in `.custom_agent_names` as opaque `vscode-agent-<40 hex>` IDs; the set changes between agent-host versions and no export maps an ID to a name, so the dashboard collapses them into one **VS Code agents** row. |
 | `execute_tool skill <name>` | `gen_ai.skill.name` — a skill invocation. |
 | `execute_tool <hash>/<hash>` | MCP tool call. `gen_ai.tool.name` is `sha256(server)/sha256(tool)`, `github.copilot.tool.parameters.mcp_server_name_hash` is the server hash. |
 | `execute_tool <hash>`, `external_tool <hash>` | Host-provided (external) tool, name hashed. |
