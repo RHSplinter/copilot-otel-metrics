@@ -30,8 +30,13 @@
    * Rich hover tooltips. tip: { title?, rows?: [{ label, value, color? , strong? }], note? }
    * Elements carry the tip as JSON in data-tip; SVG <title> children elsewhere are upgraded lazily on hover.
    */
+  function tipText(tip) {
+    return [tip.title].concat((tip.rows || []).map(r => `${r.label}: ${r.value}`), tip.note ? [tip.note] : []).filter(Boolean).join(', ');
+  }
+
+  // aria-label keeps the accessible name the native <title> tooltips used to provide.
   function tipAttr(tip) {
-    return ` data-tip="${esc(JSON.stringify(tip))}"`;
+    return ` role="img" aria-label="${esc(tipText(tip))}" data-tip="${esc(JSON.stringify(tip))}"`;
   }
 
   function tipFromText(text) {
@@ -75,7 +80,13 @@
         if (n.hasAttribute('data-tip')) return n;
         if (n.namespaceURI === 'http://www.w3.org/2000/svg') {
           const t = Array.prototype.find.call(n.children || [], c => c.tagName === 'title');
-          if (t) { n.setAttribute('data-tip', JSON.stringify(tipFromText(t.textContent))); t.remove(); return n; }
+          if (t) {
+            const tip = tipFromText(t.textContent);
+            n.setAttribute('data-tip', JSON.stringify(tip));
+            if (!n.hasAttribute('aria-label')) n.setAttribute('aria-label', tipText(tip));
+            t.remove();
+            return n;
+          }
           if (n.tagName === 'svg') return null;
         }
       }
