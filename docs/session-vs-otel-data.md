@@ -42,7 +42,7 @@ For the OTel formats and attributes themselves, see [otel-data-schema.md](./otel
   `copilot_chat.repo.*` on VS Code edit events). Older CLI sessions have neither. Branch renames are inferred from the
   order of branch sightings, and are never read from the session's workspace metadata.
 - **Startup-only sessions.** Background processes the GitHub Copilot app starts with no user activity appear in OTel as
-  sessions that contain only `session.*` lifecycle spans. The session selector hides them unless **Show empty** is
-  checked.
+  sessions that contain only `session.*` lifecycle spans. They are omitted from the session selector but still included
+  in the **All sessions** analysis.
 - **VS Code spans.** The VS Code file exporter writes spans as `{}`, so VS Code has no trace trees or per-request span
   durations.

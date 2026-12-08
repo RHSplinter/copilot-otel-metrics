@@ -524,6 +524,49 @@
     }
   }
 
+  /**
+   * Exports the loaded snapshot using supported SDK-style records, without re-reading a live OTel file.
+   * Only fields retained by normalization are available; original envelopes and histogram buckets are not.
+   */
+  async function exportSessionJsonl(records, sessionId) {
+    if (!sessionId || sessionId === NO_SESSION_ID) throw new Error('Select a specific session to download.');
+    const sessionOf = sessionResolver(records);
+    const hrTime = time => time === undefined ? null : [
+      Math.floor(time / 1000), Math.round((time - Math.floor(time / 1000) * 1000) * 1e6),
+    ];
+    const parts = [];
+    for (let i = 0; i < records.length; i++) {
+      if (i % 2000 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      const r = records[i];
+      if (r.kind === 'unknown' || r.kind === 'lostSpan' || sessionOf(r) !== sessionId) continue;
+      const resource = { attributes: r.resource };
+      let object;
+      if (r.kind === 'log') {
+        object = {
+          resource, attributes: r.attributes, hrTime: hrTime(r.time), eventName: r.name, body: r.body,
+          spanContext: { traceId: r.traceId, spanId: r.spanId }, severityText: r.severity,
+        };
+      } else if (r.kind === 'span') {
+        object = {
+          resource, attributes: r.attributes, name: r.name, kind: r.spanKind,
+          startTime: hrTime(r.start), endTime: hrTime(r.end), duration: r.durationMs,
+          spanContext: { traceId: r.traceId, spanId: r.spanId }, parentSpanId: r.parentSpanId,
+          status: r.status, events: r.events,
+        };
+      } else if (r.kind === 'metric') {
+        object = {
+          resource, type: 'metric', name: r.name, unit: r.unit, description: r.description,
+          dataPointType: Number(Object.keys(SDK_DATA_POINT_TYPE).find(key => SDK_DATA_POINT_TYPE[key] === r.type)),
+          aggregationTemporality: r.temporality === 'delta' ? 0 : 1, isMonotonic: r.isMonotonic,
+          dataPoints: [{ attributes: r.attributes, startTime: hrTime(r.start), endTime: hrTime(r.end), value: r.value }],
+        };
+      }
+      parts.push(JSON.stringify(object) + '\n');
+    }
+    if (!parts.length) throw new Error('No telemetry could be attributed to the selected session.');
+    return parts;
+  }
+
   // ---------------------------------------------------------------------------
   // Metric aggregation
   // ---------------------------------------------------------------------------
@@ -1797,5 +1840,5 @@
     return result;
   }
 
-  return { parseJsonl, parseJsonlStream, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex };
+  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex };
 });

@@ -21,6 +21,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 13px; }
 h1 { font-size: 18px; margin: 0; }
 h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
@@ -28,11 +29,20 @@ h3 { font-size: 13px; margin: 20px 0 8px; }
 code { font-family: var(--mono); font-size: 12px; }
 .muted { color: var(--muted); font-weight: normal; font-size: 12px; }
 
-.topbar { position: sticky; top: 0; z-index: 10; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+.topbar { position: sticky; top: 0; z-index: 10; display: flex; justify-content: space-between; align-items: center; gap: 16px;
   padding: 12px 24px; background: var(--card); border-bottom: 1px solid var(--border); }
-.controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.title { flex: 1 0 300px; min-width: 0; }
+#source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.controls { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.controls > button { flex-shrink: 0; white-space: nowrap; }
 .controls label { display: flex; gap: 6px; align-items: center; color: var(--muted); min-width: 0; }
-#sessionFilter { max-width: min(60vw, 640px); text-overflow: ellipsis; }
+#sessionControls { white-space: nowrap; }
+#sessionFilter { min-width: 0; max-width: min(35vw, 640px); text-overflow: ellipsis; }
+@media (max-width: 1100px) {
+  .topbar, .controls { flex-wrap: wrap; }
+  .title { flex-shrink: 1; }
+  #sessionFilter { max-width: 60vw; }
+}
 select, input[type=search], button, .button {
   background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font: inherit; }
 button, .button { cursor: pointer; color: var(--fg) !important; }
@@ -41,6 +51,10 @@ button:hover, .button:hover { border-color: var(--accent); }
 main { padding: 20px 24px 60px; max-width: 1600px; margin: 0 auto; }
 body.dragging main { outline: 2px dashed var(--accent); outline-offset: -8px; }
 .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; min-width: 0; }
+.debug-panel > summary { cursor: pointer; }
+.debug-panel > summary h2 { display: inline; margin: 0; }
+.debug-panel[open] > summary { margin-bottom: 12px; }
+.debug-panel > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .empty { text-align: center; padding: 60px 16px; }
 .empty h2 { justify-content: center; font-size: 18px; }
 .empty a { color: var(--accent); }
