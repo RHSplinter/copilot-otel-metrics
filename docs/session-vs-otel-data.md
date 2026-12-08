@@ -82,6 +82,9 @@ unknown, not zero.
 
 - **Counts measure different things.** User messages, agent invocations, Fusion phases, provider calls, and
   exported chat spans are not interchangeable. A zero-duration Auto placeholder is not an inference call.
+- **Tool calls can outnumber attributed calls.** The tool usage panel includes calls even when their turns are
+  unavailable. The per-turn histogram needs turn events or [correlatable spans](./otel-data-schema.md#copilot-cli-and-vs-code-agent-host);
+  an invocation's aggregate turn count alone cannot tell which turns used tools.
 - **Edit totals are not a final diff.** Local `codeChanges` can record added/removed lines and modified files.
   The [runtime reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference#span-events)
   also defines an OTel shutdown event with line totals. Neither is necessarily the final Git net diff.

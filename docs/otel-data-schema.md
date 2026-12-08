@@ -158,6 +158,14 @@ extensions. Unresolved names are shown as a short hash.
 When a file contains both VS Code events and spans for the same service, only events are counted for LLM calls and
 tools (to avoid double counting); services that emit only spans (the CLI) are counted from spans.
 
+**Tool calls per agent turn.** The histogram uses VS Code turn events where available, preferring tool span starts
+over tool-call logs in the same trace and falling back to the event's `tool_call_count` without attributable tools.
+For CLI, Copilot app, and agent-host traces without turn events, it groups spans by their shared `invoke_agent`
+parent and assigns a tool to the completed `chat` turn before it, provided the chat spans have distinct turn IDs
+and don't overlap. When Fusion emits zero-duration Auto markers at the start of replayed tooling, those markers
+can supply the turn boundaries instead. The chart includes only observed boundaries; it does not turn an
+invocation's aggregate turn count into additional zero-tool turns or count tools with no matching turn.
+
 ### Client detection
 
 Each session gets a client from its resource attributes:

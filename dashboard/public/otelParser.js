@@ -1496,6 +1496,97 @@
     };
   }
 
+  const turnTraceKey = r => serviceKey(r.resource) + '\0' + r.traceId;
+
+  function toolCallsPerEventTurn(turnEvents, toolEvents, toolSpans) {
+    const histogram = {};
+    if (!turnEvents.length) return histogram;
+    const turnsByTrace = new Map();
+    for (const t of turnEvents) {
+      if (!t.traceId || !Number.isFinite(t.time)) continue;
+      const key = turnTraceKey(t);
+      if (!turnsByTrace.has(key)) turnsByTrace.set(key, []);
+      turnsByTrace.get(key).push(t);
+    }
+    const toolsByTrace = new Map();
+    const seenSpans = new Set();
+    for (const r of toolSpans.concat(toolEvents)) {
+      const time = r.kind === 'span' ? r.start : r.time;
+      if (!r.traceId || !Number.isFinite(time)) continue;
+      const key = turnTraceKey(r);
+      if (!turnsByTrace.has(key)) continue;
+      if (r.kind === 'span') {
+        const spanKey = key + '\0' + r.spanId;
+        if (r.spanId && seenSpans.has(spanKey)) continue;
+        if (r.spanId) seenSpans.add(spanKey);
+      } else if (toolsByTrace.get(key)?.fromSpans) {
+        continue;
+      }
+      if (!toolsByTrace.has(key)) toolsByTrace.set(key, { fromSpans: r.kind === 'span', times: [] });
+      toolsByTrace.get(key).times.push(time);
+    }
+    const callsByTurn = new Map();
+    for (const [key, { times }] of toolsByTrace) {
+      const turns = turnsByTrace.get(key).sort((a, b) => a.time - b.time || num(a.attributes['turn.index']) - num(b.attributes['turn.index']));
+      times.sort((a, b) => a - b);
+      if (times[times.length - 1] < turns[0].time) continue;
+      let i = 0;
+      for (const t of turns) callsByTurn.set(t, 0);
+      for (const time of times) {
+        if (time < turns[0].time) continue;
+        while (i + 1 < turns.length && turns[i + 1].time <= time) i++;
+        callsByTurn.set(turns[i], callsByTurn.get(turns[i]) + 1);
+      }
+    }
+    for (const t of turnEvents) inc(histogram, String(callsByTurn.get(t) ?? num(t.attributes.tool_call_count)));
+    return histogram;
+  }
+
+  function addToolCallsPerSpanTurn(histogram, turnEvents, spans) {
+    const eventTraces = new Set(turnEvents.filter(t => t.traceId).map(turnTraceKey));
+    const groups = new Map();
+    for (const s of spans) {
+      if (s.attributes[OP] !== 'invoke_agent' || !s.traceId || !s.spanId || eventTraces.has(turnTraceKey(s))) continue;
+      const key = turnTraceKey(s) + '\0' + s.spanId;
+      if (!groups.has(key)) groups.set(key, { invocation: s, chats: [], markers: [], tools: [], seen: new Set() });
+    }
+    if (!groups.size) return 0;
+    for (const s of spans) {
+      const op = s.attributes[OP];
+      if ((op !== 'chat' && op !== 'execute_tool') || !s.traceId || !s.parentSpanId) continue;
+      const group = groups.get(turnTraceKey(s) + '\0' + s.parentSpanId);
+      if (!group || (s.spanId && group.seen.has(s.spanId))) continue;
+      if (s.spanId) group.seen.add(s.spanId);
+      if (op === 'execute_tool') group.tools.push(s);
+      else if (s.attributes['github.copilot.request.type'] !== 'compaction') {
+        (isAutoPlaceholder(s) ? group.markers : group.chats).push(s);
+      }
+    }
+    let observedTurns = 0;
+    for (const { invocation, chats, markers, tools } of groups.values()) {
+      // Fusion can replay tool spans alongside Auto markers; concrete chat timestamps and IDs may not identify those turns.
+      const toolTimes = tools.map(t => t.start).filter(t => Number.isFinite(t) &&
+        t >= (invocation.start ?? -Infinity) && t <= (invocation.end ?? Infinity)).sort((a, b) => a - b);
+      const toolStarts = markers.length ? new Set(toolTimes) : undefined;
+      const useMarkers = toolStarts && markers.every(m => toolStarts.has(m.start));
+      const turns = (useMarkers ? markers : chats).sort((a, b) => a.start - b.start);
+      const ids = turns.map(t => t.attributes['github.copilot.turn_id']);
+      if (!turns.length || !ids.every(hasValue) || new Set(ids.map(String)).size !== turns.length) continue;
+      const ends = turns.map(t => useMarkers ? t.start : t.end);
+      if (turns.some((t, i) => !Number.isFinite(t.start) || !Number.isFinite(ends[i]) || ends[i] < t.start ||
+        (i > 0 && (t.start <= turns[i - 1].start || t.start < ends[i - 1])))) continue;
+      const counts = turns.map(() => 0);
+      let i = 0;
+      for (const time of toolTimes) {
+        while (i + 1 < turns.length && turns[i + 1].start <= time) i++;
+        if (time >= ends[i]) counts[i]++;
+      }
+      for (const count of counts) inc(histogram, String(count));
+      observedTurns += turns.length;
+    }
+    return observedTurns;
+  }
+
   /**
    * Builds dashboard-ready statistics from normalized records.
    * @param {object[]} allRecords output of parseJsonl().records
@@ -1655,7 +1746,8 @@
     const resolveName = createNameResolver(allRecords, opts.knownNames);
     const toolEvents = logs.filter(l => l.name === 'copilot_chat.tool.call');
     const toolEventServices = new Set(toolEvents.map(serviceOf));
-    const toolSpans = spans.filter(s => s.attributes[OP] === 'execute_tool' && !toolEventServices.has(serviceOf(s)));
+    const allToolSpans = spans.filter(s => s.attributes[OP] === 'execute_tool');
+    const toolSpans = allToolSpans.filter(s => !toolEventServices.has(serviceOf(s)));
     const toolSource = sourceLabel(toolEvents.length, toolSpans.length);
     const toolItems = toolEvents.map(e => ({
       name: e.attributes[TOOL] || 'unknown', t: e.time, ms: num(e.attributes.duration_ms), attributes: e.attributes,
@@ -1710,8 +1802,8 @@
     const invH = histTotals(invMetric);
     const spanInvS = invokeSpans.map(s => num(s.durationMs) / 1000);
     const invCount = invH.count + invokeSpans.length;
-    const toolCallsPerTurn = {};
-    for (const t of turnEvents) inc(toolCallsPerTurn, String(num(t.attributes.tool_call_count)));
+    const toolCallsPerTurn = toolCallsPerEventTurn(turnEvents, toolEvents, allToolSpans);
+    const toolCallTurnsFromSpans = addToolCallsPerSpanTurn(toolCallsPerTurn, turnEvents, spans);
     const byAgent = {};
     for (const a of invMetric) inc(byAgent, a.attributes['gen_ai.agent.name'] || 'unknown', num(a.value && a.value.count));
     for (const s of invokeSpans) inc(byAgent, s.attributes['gen_ai.agent.name'] || (s.resource?.['service.name'] === 'github-copilot' ? 'Copilot CLI' : 'unknown'));
@@ -1724,6 +1816,7 @@
       avgInputTokensPerTurn: turnEvents.length ? turnEvents.reduce((s, t) => s + num(t.attributes[IN_TOK]), 0) / turnEvents.length : undefined,
       avgOutputTokensPerTurn: turnEvents.length ? turnEvents.reduce((s, t) => s + num(t.attributes[OUT_TOK]), 0) / turnEvents.length : undefined,
       toolCallsPerTurn,
+      toolCallTurnsFromSpans,
       byAgent,
     };
 
