@@ -172,9 +172,8 @@ OTel has no explicit Fusion flag. The dashboard classifies sessions from the imp
 session-state or chat-session files.
 
 See [Fusion metrics in session data](./session-vs-otel-data.md#copilot-fusion-specific-metrics) for fields OTel does
-not expose. In an observed CLI runtime `1.0.115-7` export, some compound-turn chat spans combined usage from
-multiple provider calls under one response-model label, so span counts and per-model totals may be incomplete or
-misattributed. Other runtime versions are unverified. Foreground invocation credits
+not expose. Compound-turn chat spans can combine usage from multiple provider calls under one response-model
+label, so span counts and per-model totals may be incomplete or misattributed. Foreground invocation credits
 can also exclude separately exported background compaction.
 
 | Evidence | Harness | Result |
