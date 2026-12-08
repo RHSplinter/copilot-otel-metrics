@@ -915,6 +915,7 @@
 
   const HASH_RE = /^[0-9a-f]{64}$/;
   const HASHED_TOOL_RE = /^([0-9a-f]{64})\/([0-9a-f]{64})$/;
+  const OPAQUE_VSCODE_AGENT_RE = /^vscode-agent-[0-9a-f]{32,}$/;
   // Well-known MCP server and tool names tried when resolving hashes (extend via options.knownNames).
   const KNOWN_NAMES = [
     'github-mcp-server', 'github', 'GitHub', 'playwright', 'context7', 'io.github.upstash/context7', 'Azure MCP', 'azure',
@@ -1062,9 +1063,22 @@
       name, availableIn: avail.skills.has(name) ? avail.skills.get(name).size : 0,
     })).sort((x, y) => y.count - x.count || y.availableIn - x.availableIn || x.name.localeCompare(y.name));
 
-    const customAgentList = [...avail.customAgents.entries()].map(([name, convs]) => ({
-      name, availableIn: convs.size, invocations: agents[name] ? agents[name].count : 0,
-    })).sort((x, y) => y.invocations - x.invocations || x.name.localeCompare(y.name));
+    const customAgentList = [];
+    const vscodeHost = { entries: 0, convs: new Set(), invocations: 0 };
+    for (const [name, convs] of avail.customAgents) {
+      const invocations = agents[name] ? agents[name].count : 0;
+      if (OPAQUE_VSCODE_AGENT_RE.test(name) || name.startsWith('VS Code Synced Data:')) {
+        vscodeHost.entries++; vscodeHost.invocations += invocations;
+        for (const c of convs) vscodeHost.convs.add(c);
+      } else customAgentList.push({ name, availableIn: convs.size, invocations });
+    }
+    if (vscodeHost.entries) {
+      customAgentList.push({
+        name: `VS Code host entries (${vscodeHost.entries})`, availableIn: vscodeHost.convs.size,
+        invocations: vscodeHost.invocations,
+      });
+    }
+    customAgentList.sort((x, y) => y.invocations - x.invocations || x.name.localeCompare(y.name));
 
     // MCP servers: hashed CLI tool names ("<server>/<tool>") or VS Code "mcp_*" tool names
     const servers = {};

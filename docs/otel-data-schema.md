@@ -140,6 +140,12 @@ Agents, skills, MCP servers and related data only exist in these spans:
 | `session.timing.<phase>` | Startup phases, e.g. `mcp_startup_wait`, `skills_loading`, `custom_agent_loading`. |
 | metric `github.copilot.mcp.server.connection.count` | `outcome` (success/failure). |
 
+**VS Code host entries.** In **Custom agents**, the dashboard groups opaque `vscode-agent-<hex>` IDs and
+`VS Code Synced Data:` names from the capability snapshots. The latter come from a plugin VS Code generates
+to sync customizations to the agent host, which can include extension-contributed agents. The number in
+parentheses counts distinct reported entries, not all VS Code agents or the agents available in the picker.
+**Loaded in** counts each conversation only once for the group.
+
 VS Code (`copilot-chat`) chat spans can also carry `gen_ai.agent.name` (e.g. `panel/editAgent`, `XtabProvider`).
 Affected historical file exporters lose these spans as `{}`; observed fixed exports preserve them. VS Code MCP
 tools appear in tool events as `mcp_<server>_<tool>`.
