@@ -36,16 +36,21 @@ line must fit in memory.
 - A missing chart or value usually means that the export did not include that telemetry; it does not by itself mean the
   activity never occurred. VS Code Copilot Chat and the Copilot CLI/VS Code Agent Host emit different data formats and
   details. See the [data schema](../docs/otel-data-schema.md) for what is available and how records are interpreted.
-- CLI sessions with only start-up spans are hidden from the session selector by default. Check **Show empty** to include
-  them; they are still included in **All sessions**.
+- CLI sessions with only start-up spans are omitted from the session selector but still included in the **All sessions** analysis.
 - Selecting a single session may show **Session details** with model usage, routing, chat-turn timelines and the session ID when those
   records are available. The **Copilot Fusion** label is a telemetry classification, not an assessment of answer quality or
   a record of whether a model's answer was accepted.
+- Select a specific session and choose **Download session** to save its OTel events, spans and metric points as JSONL.
+  The download uses the already-loaded snapshot, so changes to the source file do not affect it, and can be reopened in
+  the dashboard. It contains SDK-style records with the fields retained by the dashboard, not original exporter envelopes,
+  histogram buckets or exemplars. Unassigned telemetry, including CLI metrics aggregated across sessions, is excluded
+  because it cannot be attributed to that session.
 - AI credits are Copilot's usage units. Any USD cost shown is an estimate based on `$0.01` per credit, not the amount
   billed. Routing and edit-survival data are only shown when the export records them; a model switch is not a verdict on
   the model.
 - **Data inventory** lists the telemetry found in the file. **Record explorer** lets you filter and inspect individual
-  records. MCP names may appear as short hashes when the export does not contain enough information to resolve them.
+  records. Both debug sections are collapsed by default; expand their headings to view them. MCP names may appear as
+  short hashes when the export does not contain enough information to resolve them.
 
 Exports can contain sensitive metadata; the dashboard does not need prompt or response content. Do not commit or share raw export files. 
 Only the selected file handle is stored by supported browsers; the telemetry itself stays in the browser.

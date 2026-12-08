@@ -153,6 +153,31 @@
     $('loading').hidden = true;
     $('empty').hidden = false;
     $('content').hidden = true;
+    $('sessionControls').hidden = true;
+  }
+
+  async function downloadSession() {
+    const sessionId = $('sessionFilter').value;
+    if (!sessionId || sessionId === window.CopilotOtel.NO_SESSION_ID) return;
+    $('downloadSession').disabled = true;
+    $('loadError').hidden = true;
+    try {
+      const parts = await window.CopilotOtel.exportSessionJsonl(state.records, sessionId);
+      const url = URL.createObjectURL(new Blob(parts, { type: 'application/x-ndjson' }));
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `copilot-otel-${sessionId.replace(/[^a-zA-Z0-9_-]/g, '_')}.jsonl`;
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (error) {
+      $('loadError').textContent = `Unable to download session: ${error.message}`;
+      $('loadError').hidden = false;
+    } finally {
+      $('downloadSession').disabled = false;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -168,11 +193,8 @@
     const sel = $('sessionFilter');
     const current = sel.value;
     state.sessions = window.CopilotOtel.listSessions(state.records);
-    const sessions = state.sessions.filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID);
+    const shown = state.sessions.filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && !s.empty);
     const unassigned = state.sessions.find(s => s.id === window.CopilotOtel.NO_SESSION_ID);
-    const hidden = sessions.filter(s => s.empty).length;
-    $('emptySessionCount').textContent = hidden ? ' (' + hidden + ')' : '';
-    const shown = $('showEmptySessions').checked ? sessions : sessions.filter(s => !s.empty);
     sel.innerHTML = '<option value="">All sessions (' + shown.length + ')</option>' + shown.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
       const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.client, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? TAG_TIP.Fusion : ''].filter(Boolean).join('\n');
@@ -207,6 +229,9 @@
 
     $('empty').hidden = true;
     $('content').hidden = false;
+    $('sessionControls').hidden = state.records.length === 0;
+    const sessionId = $('sessionFilter').value;
+    $('downloadSession').hidden = !sessionId || sessionId === window.CopilotOtel.NO_SESSION_ID;
     const s = a.summary;
     $('source').textContent = state.sourceLabel + (s.timeRange ? ` · ${dateTime(s.timeRange.start)} → ${dateTime(s.timeRange.end)}` : '');
 
@@ -984,18 +1009,16 @@
   // ---------------------------------------------------------------------------
 
   $('sessionFilter').addEventListener('change', () => { renderSessionTags(); render(); });
-  $('showEmptySessions').addEventListener('change', () => {
-    const before = $('sessionFilter').value;
-    populateSessions();
-    if ($('sessionFilter').value !== before) render();
-  });
   $('kindFilter').addEventListener('change', renderExplorer);
   let debounce;
   $('textFilter').addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(renderExplorer, 200); });
-  $('openFile').addEventListener('click', () => {
+  const chooseFile = () => {
     if (window.showOpenFilePicker) return openFile();
     $('fileInput').click();
-  });
+  };
+  $('openFile').addEventListener('click', chooseFile);
+  $('openEmptyFile').addEventListener('click', chooseFile);
+  $('downloadSession').addEventListener('click', downloadSession);
   $('fileInput').addEventListener('change', e => {
     const file = e.target.files[0];
     e.target.value = '';

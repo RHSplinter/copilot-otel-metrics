@@ -21,6 +21,7 @@ const fileHandle = (name, getFile) => ({
 
 function dashboard({ storage, picker, charts } = {}) {
   const elements = new Map();
+  const downloads = [];
   const get = id => {
     if (!elements.has(id)) elements.set(id, {
       value: '', hidden: false, textContent: '', innerHTML: '', clicks: 0,
@@ -31,6 +32,10 @@ function dashboard({ storage, picker, charts } = {}) {
   };
   const document = {
     getElementById: get,
+    createElement(tag) {
+      assert.equal(tag, 'a');
+      return { click() { downloads.push({ href: this.href, name: this.download }); } };
+    },
     addEventListener(name, handler) { this[name] = handler; },
     body: { classList: { add() {}, remove() {} } },
   };
@@ -41,10 +46,10 @@ function dashboard({ storage, picker, charts } = {}) {
     ...(picker && { showOpenFilePicker: picker }),
   };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8'), {
-    window, document, setTimeout, clearTimeout, AbortController,
+    window, document, setTimeout, clearTimeout, AbortController, Blob, URL,
     fetch() { assert.fail('A static dashboard must not fetch telemetry or local metadata'); },
   });
-  return { window, document, get };
+  return { window, document, get, downloads };
 }
 
 function storageFor(handle) {
@@ -87,13 +92,74 @@ test('static page starts empty without a saved file and provides a keyboard-acce
   assert.equal(ui.get('empty').hidden, false);
   assert.equal(ui.get('loading').hidden, true);
   assert.equal(ui.get('content').hidden, true);
-  await ui.get('openFile').click();
+  assert.equal(ui.get('sessionControls').hidden, true);
+  await ui.get('openEmptyFile').click();
   assert.equal(ui.get('fileInput').clicks, 1);
   await select(ui, localFile('manual.jsonl', '{}\n'));
   assert.equal(ui.window.__analysis.summary.lines, 1);
   await ui.get('reload').click();
   assert.equal(ui.get('fileInput').clicks, 2);
   assert.match(ui.get('loadError').textContent, /select the loaded file again/);
+});
+
+test('session controls appear with data and downloads contain only the selected session', async () => {
+  const log = id => JSON.stringify({
+    hrTime: [1750000000, 0], body: 'test',
+    resource: { attributes: { 'session.id': id } }, attributes: {},
+  });
+  const ui = dashboard();
+  await select(ui, localFile('sessions.jsonl', [log('one'), log('two')].join('\n')));
+  assert.equal(ui.get('sessionControls').hidden, false);
+  assert.equal(ui.get('downloadSession').hidden, true);
+  ui.get('sessionFilter').value = 'one';
+  ui.get('sessionFilter').change();
+  assert.equal(ui.get('downloadSession').hidden, false);
+  await ui.get('downloadSession').click();
+  assert.equal(ui.get('downloadSession').disabled, false);
+  assert.equal(ui.downloads.length, 1);
+  assert.equal(ui.downloads[0].name, 'copilot-otel-one.jsonl');
+  const text = await (await fetch(ui.downloads[0].href)).text();
+  const exported = parser.parseJsonl(text);
+  assert.equal(exported.records.length, 1);
+  assert.equal(exported.records[0].resource['session.id'], 'one');
+  ui.get('sessionFilter').value = parser.NO_SESSION_ID;
+  ui.get('sessionFilter').change();
+  assert.equal(ui.get('downloadSession').hidden, true);
+  ui.get('sessionFilter').value = '';
+  ui.get('sessionFilter').change();
+  assert.equal(ui.get('downloadSession').hidden, true);
+});
+
+test('downloads use loaded data even when the source becomes unreadable, and empty exports hide session controls', async () => {
+  let reads = 0;
+  const file = localFile('session.jsonl', JSON.stringify({
+    body: 'test', resource: { attributes: { 'session.id': 'one' } }, attributes: {},
+  }));
+  const stream = file.stream;
+  file.stream = () => {
+    if (reads++) throw new Error('network error');
+    return stream();
+  };
+  const ui = dashboard();
+  await select(ui, file);
+  ui.get('sessionFilter').value = 'one';
+  ui.get('sessionFilter').change();
+  await ui.get('downloadSession').click();
+  assert.equal(reads, 1);
+  assert.equal(ui.downloads.length, 1);
+  const exported = parser.parseJsonl(await (await fetch(ui.downloads[0].href)).text());
+  assert.equal(exported.records.length, 1);
+  assert.equal(exported.records[0].resource['session.id'], 'one');
+  assert.equal(ui.get('loadError').hidden, true);
+  assert.equal(ui.get('downloadSession').disabled, false);
+  ui.window.CopilotOtel = { ...parser, exportSessionJsonl: async () => { throw new Error('Export failed'); } };
+  await ui.get('downloadSession').click();
+  assert.equal(ui.get('loadError').hidden, false);
+  assert.match(ui.get('loadError').textContent, /Unable to download session: Export failed/);
+  assert.equal(ui.get('downloadSession').disabled, false);
+  await select(ui, localFile('empty.jsonl', '\n'));
+  assert.equal(ui.get('sessionControls').hidden, true);
+  assert.equal(ui.get('downloadSession').hidden, true);
 });
 
 test('startup reopens a saved handle once, and Reload reads its current contents', async () => {
@@ -295,7 +361,7 @@ test('session filtering and model tags still work with telemetry-only labels', a
   assert.equal(ui.window.__analysis.summary.sessions, 1);
 });
 
-test('CLI sessions with only session lifecycle spans are hidden unless "Show empty" is checked', async () => {
+test('CLI sessions with only lifecycle spans are omitted from the selector but included in the analysis', async () => {
   const resource = { attributes: { 'service.name': 'github-copilot' } };
   const span = (traceId, conv, name, attrs) => JSON.stringify({
     type: 'span', traceId, spanId: name, name, startTime: [1796198392, 0], endTime: [1796198393, 0], resource,
@@ -315,16 +381,10 @@ test('CLI sessions with only session lifecycle spans are hidden unless "Show emp
   ].join('\n');
   const ui = dashboard();
   await select(ui, localFile('probe.jsonl', data));
-  const sel = ui.get('sessionFilter'), toggle = ui.get('showEmptySessions');
+  const sel = ui.get('sessionFilter');
   assert.deepEqual(parser.listSessions(parser.parseJsonl(data).records).map(s => [s.id, s.empty]).sort(), [['probe', true], ['real', false]]);
   assert.doesNotMatch(sel.innerHTML, /value="probe"/);
   assert.match(sel.innerHTML, /All sessions \(1\)[\s\S]*value="real"/);
-  assert.equal(ui.get('emptySessionCount').textContent, ' (1)');
-  toggle.checked = true; toggle.change();
-  assert.match(sel.innerHTML, /All sessions \(2\)[\s\S]*value="probe"/);
-  sel.value = 'probe'; sel.change();
-  toggle.checked = false; toggle.change();
-  assert.equal(sel.value, '', 'hiding the selected empty session falls back to All sessions');
   assert.equal(ui.window.__analysis.summary.sessions, 2, 'analysis still counts every session');
 });
 
@@ -354,7 +414,7 @@ test('unassigned telemetry is separate from dated sessions and never shown as se
   assert.doesNotMatch(ui.get('clientSide').innerHTML, /Duration|Started/);
   assert.equal(ui.window.__analysis.summary.sessions, 0);
   assert.equal(ui.window.__analysis.summary.linesAdded, 17);
-  ui.get('showEmptySessions').checked = true; ui.get('showEmptySessions').change();
+  await select(ui, localFile('unassigned-reloaded.jsonl', data));
   assert.equal(sel.value, parser.NO_SESSION_ID, 'repopulating preserves the unassigned selection');
 });
 
@@ -392,6 +452,20 @@ test('static entry point contains all scripts and styles within the deployable d
   }
   assert.match(html, /<button id="openFile"/);
   assert.doesNotMatch(fs.readFileSync(path.join(publicDir, 'app.js'), 'utf8'), /\/api\/|fetch\(/);
+});
+
+test('debug sections are independently collapsible and closed by default', () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  for (const [id, title, contentId] of [
+    ['inventoryPanel', 'Data inventory', 'recordTypes'],
+    ['explorerPanel', 'Record explorer', 'explorer'],
+  ]) {
+    const panel = html.match(new RegExp(`<details\\b([^>]*\\bid="${id}"[^>]*)>([\\s\\S]*?)<\\/details>`));
+    assert.ok(panel, `Missing collapsible ${title}`);
+    assert.doesNotMatch(panel[1], /\bopen\b/);
+    assert.ok(panel[2].includes(`<summary><h2>${title}</h2></summary>`));
+    assert.ok(panel[2].includes(`id="${contentId}"`));
+  }
 });
 
 test('empty dashboard links to the Copilot OTel setup guide on main', () => {

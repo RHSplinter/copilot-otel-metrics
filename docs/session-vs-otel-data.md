@@ -67,8 +67,8 @@ unknown, not zero.
   `copilot_chat.repo.*` on VS Code edit events). Older CLI sessions have neither. Branch renames are inferred from the
   order of branch sightings, and are never read from the session's workspace metadata.
 - **Startup-only sessions.** Background processes the GitHub Copilot app starts with no user activity appear in OTel as
-  sessions that contain only `session.*` lifecycle spans. The session selector hides them unless **Show empty** is
-  checked.
+  sessions that contain only `session.*` lifecycle spans. They are omitted from the session selector but still included
+  in the **All sessions** analysis.
 - **VS Code spans.** Affected VS Code file exporters write spans as `{}`, losing trace trees and per-request span
   durations in those exports. This is version/exporter-specific: the historical issue
   [microsoft/vscode#319993](https://github.com/microsoft/vscode/issues/319993) was closed by merged

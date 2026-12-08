@@ -64,7 +64,7 @@ do not. Metrics with a window ID use their observation/end time for first activi
 The selected session shows **First seen** and **First activity** separately; **Activity span** runs from first activity
 to last recorded activity and does not imply continuous work.
 CLI sessions whose records are all lifecycle spans (start-up only, such as idle background processes) are marked
-empty and hidden from the selector unless **Show empty** is checked; they still count towards **All sessions**.
+empty and omitted from the selector; their telemetry is still included in the **All sessions** analysis.
 
 The session dropdown adds a `[Fusion]` tag (and pill badges for the selected session) for Copilot Fusion
 sessions (see below), and `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]` for retired model names; see

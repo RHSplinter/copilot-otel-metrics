@@ -13,13 +13,11 @@
       <div id="source" class="muted">No data loaded</div>
     </div>
     <div class="controls">
-      <label>Window / session
+      <label id="sessionControls" hidden>Window / session
         <select id="sessionFilter"><option value="">All sessions</option></select>
         <span id="sessionTags" class="tags"></span>
       </label>
-      <label class="checkbox" title="Copilot CLI sessions with only session start-up spans and no chat, agent, tool or event activity (e.g. background processes started by the GitHub Copilot app)">
-        <input type="checkbox" id="showEmptySessions" /> Show empty<span id="emptySessionCount"></span>
-      </label>
+      <button id="downloadSession" type="button" hidden>Download session</button>
       <button id="openFile" type="button">Open JSONL…</button>
       <input type="file" id="fileInput" accept=".jsonl,.json,.ndjson,.log,.txt" hidden />
       <button id="reload" type="button">Reload</button>
@@ -41,7 +39,7 @@
 
     <section id="empty" class="card empty">
       <h2>Drop a <code>copilot-otel.jsonl</code> file here</h2>
-      <p>Or use <b>Open JSONL…</b> to select <code>.copilot/otel/copilot-otel.jsonl</code> from your user profile, or any other OTel export.</p>
+      <p>Or use <button id="openEmptyFile" type="button">Open JSONL…</button> to select <code>.copilot/otel/copilot-otel.jsonl</code> from your user profile, or any other OTel export.</p>
       <p>Need an export file? <a href="https://github.com/RHSplinter/copilot-otel-metrics/blob/main/docs/configure-copilot-otel.md">Configure OpenTelemetry for GitHub Copilot</a>.</p>
       <p>All telemetry is processed in your browser and never uploaded. No local server is needed.</p>
     </section>
@@ -189,8 +187,8 @@
         </section>
       </div>
 
-      <section class="card">
-        <h2>Data inventory</h2>
+      <details class="card debug-panel" id="inventoryPanel">
+        <summary><h2>Data inventory</h2></summary>
         <p class="muted">Everything discovered in the file: record types, event names, metric instruments, spans and their attributes.</p>
         <div class="grid two inner">
           <div id="recordTypes"></div>
@@ -204,10 +202,10 @@
         <div id="spanCatalog"></div>
         <h3>Windows / sessions (resource <code>session.id</code>)</h3>
         <div id="sessions"></div>
-      </section>
+      </details>
 
-      <section class="card">
-        <h2>Record explorer</h2>
+      <details class="card debug-panel" id="explorerPanel">
+        <summary><h2>Record explorer</h2></summary>
         <div class="explorer-controls">
           <select id="kindFilter">
             <option value="">All kinds</option>
@@ -220,7 +218,7 @@
           <span class="muted" id="explorerCount"></span>
         </div>
         <div id="explorer"></div>
-      </section>
+      </details>
     </div>
   </main>
 
