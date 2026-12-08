@@ -76,6 +76,7 @@ test('session JSONL export round-trips the loaded SDK fixture and all normalized
     type: 'metric', name: type, resource, dataPointType, aggregationTemporality: 0,
     dataPoints: [{ attributes: {}, value: dataPointType < 2 ? { count: 2, sum: 3 } : 3 }],
   }));
+  metrics.push({ ...metrics[1], name: 'string-exponential-histogram', dataPointType: 'exponentialHistogram' });
   const result = await exportSession(metrics, 'win-1');
   assert.deepEqual(withoutLineNumbers(result.records), withoutLineNumbers(P.parseJsonl(metrics.map(JSON.stringify).join('\n')).records));
 });

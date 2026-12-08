@@ -554,9 +554,10 @@
           status: r.status, events: r.events,
         };
       } else if (r.kind === 'metric') {
+        const sdkType = Object.keys(SDK_DATA_POINT_TYPE).find(key => SDK_DATA_POINT_TYPE[key] === r.type);
         object = {
           resource, type: 'metric', name: r.name, unit: r.unit, description: r.description,
-          dataPointType: Number(Object.keys(SDK_DATA_POINT_TYPE).find(key => SDK_DATA_POINT_TYPE[key] === r.type)),
+          dataPointType: sdkType === undefined ? r.type : Number(sdkType),
           aggregationTemporality: r.temporality === 'delta' ? 0 : 1, isMonotonic: r.isMonotonic,
           dataPoints: [{ attributes: r.attributes, startTime: hrTime(r.start), endTime: hrTime(r.end), value: r.value }],
         };
