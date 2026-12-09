@@ -17,6 +17,11 @@
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   // Model labels that are selection placeholders, not models that answered.
   const NOT_A_MODEL = new Set(['unknown', 'auto']);
+  // Next edit suggestion models serve inline completions, not chat or agent work.
+  const isListedModel = name => {
+    const model = String(name).toLowerCase();
+    return !NOT_A_MODEL.has(model) && !model.startsWith('copilot-nes-');
+  };
 
   const serviceOf = r => (r.resource && r.resource['service.name']) || '';
   const top = (obj, n) => Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n)
@@ -109,7 +114,7 @@
       for (const repo of s.repos) repoSessions[repo] = (repoSessions[repo] || 0) + 1;
       if (s.client) clientSessions[s.client] = (clientSessions[s.client] || 0) + 1;
     }
-    const models = a.llm.byModel.filter(m => !NOT_A_MODEL.has(String(m.model).toLowerCase()) && m.calls > 0);
+    const models = a.llm.byModel.filter(m => isListedModel(m.model) && m.calls > 0);
     const modelCalls = models.reduce((s, m) => s + m.calls, 0);
     const modes = {};
     for (const [mode, n] of Object.entries(a.interactions.agentModes)) modes[mode === 'not set (interactive)' ? 'interactive' : mode] = n;

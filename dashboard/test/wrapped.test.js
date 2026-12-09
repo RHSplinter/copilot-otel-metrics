@@ -29,6 +29,7 @@ const nightLines = () => [
   tool('2026-03-03T23:41:00Z', 'bash'),
   tool('2026-03-03T23:42:00Z', 'view'),
   chat('2026-03-05T23:10:00Z', 'claude-sonnet-5', 'c2'),
+  chat('2026-03-05T23:12:00Z', 'copilot-nes-oct', 'c2'),
   // Auto selection placeholder: not a model call
   span('chat auto', '2026-03-05T23:09:00Z', { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto' }, { conv: 'c2', zeroDuration: true }),
 ];
@@ -42,8 +43,8 @@ test('summarizes active days, streaks, rhythm, models, tools and repos', () => {
   assert.deepEqual(w.busiestDay, { date: '2026-03-03', actions: 4, llmCalls: 2 });
   assert.equal(w.peakHour, 23);
   assert.equal(w.favoriteWeekday, 'Tuesday');
-  assert.equal(w.llmCalls, 4);
-  assert.deepEqual(w.models.map(m => [m.name, m.calls]), [['claude-sonnet-5', 3], ['gpt-6-sol', 1]]);
+  assert.equal(w.llmCalls, 5);
+  assert.deepEqual(w.models.map(m => [m.name, m.calls, m.share]), [['claude-sonnet-5', 3, 0.75], ['gpt-6-sol', 1, 0.25]]);
   assert.deepEqual(w.tools, [{ name: 'bash', calls: 2 }, { name: 'view', calls: 1 }]);
   assert.equal(w.sessions, 2);
   assert.deepEqual(w.repos, [{ name: 'octo/app', count: 1 }]);
