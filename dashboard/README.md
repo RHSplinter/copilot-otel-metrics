@@ -31,7 +31,8 @@ line must fit in memory.
 - Session dates use the first recorded activity, excluding provisioning/startup spans. **First seen** retains the earliest
   telemetry timestamp, which can precede the first turn. **Activity span** is elapsed time, not continuous working time.
 - The KPIs and charts summarize recorded activity: activity over time, tokens and calls by model, latency, finish reasons,
-  errors, tools, agents, skills, MCP servers, permissions, edits, and feedback. These reflect what the selected harness
+  errors, tools, agents, skills, MCP servers, permissions, prompt sources and agent modes, skill triggers, session
+  aborts, edits, and feedback. These reflect what the selected harness
   exported, not necessarily every action in a Copilot session.
 - A missing chart or value usually means that the export did not include that telemetry; it does not by itself mean the
   activity never occurred. VS Code Copilot Chat and the Copilot CLI/VS Code Agent Host emit different data formats and

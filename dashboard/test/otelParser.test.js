@@ -441,6 +441,17 @@ test('agent-host startup spans are empty only for CLI sessions without other act
   ]);
 });
 
+test('VS Code windows with only other extensions\' telemetry (e.g. C# Dev Kit) are empty', () => {
+  const rec = (id, kind, name, attributes) => ({ kind, name, resource: { 'service.name': 'copilot-chat', 'session.id': id }, attributes });
+  const sessions = P.listSessions([
+    rec('devkit', 'span', 'Get all projects', { 'csdevkit.operation': 'Get all projects' }),
+    rec('devkit', 'metric', 'csdevkit.activity.duration', { 'csdevkit.operation': 'x' }),
+    rec('chat', 'span', 'Get all projects', { 'csdevkit.operation': 'Get all projects' }),
+    rec('chat', 'metric', 'vscode.chat.user_perceived_time_to_first_progress', {}),
+  ]);
+  assert.deepEqual(sessions.map(s => [s.id, s.empty]), [['devkit', true], ['chat', false]]);
+});
+
 const CLI = { 'service.name': 'github-copilot', 'service.version': '1.0.116' };
 const VSCODE = { 'service.name': 'copilot-chat', 'session.id': 'vs-1' };
 function otelSpan({ trace = 't1', id, parent, name, at = 0, ms = 1000, attrs = {}, res = CLI }) {

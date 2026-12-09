@@ -65,6 +65,10 @@ The selected session shows **First seen** and **First activity** separately; **A
 to last recorded activity and does not imply continuous work.
 CLI sessions whose records are all lifecycle spans (start-up only, such as idle background processes) are marked
 empty and omitted from the selector; their telemetry is still included in the **All sessions** analysis.
+VS Code windows are marked empty the same way when none of their records are Copilot telemetry (no `gen_ai.*`,
+`copilot_chat.*`, `github.copilot*`, `copilot.*` or `vscode.chat.*` name or attribute). Other extensions in the same
+extension host share the Copilot Chat OTel exporter and resource `session.id`; for example, C# Dev Kit writes
+`csdevkit.*` spans and the `csdevkit.activity.duration` metric, so a window where only Dev Kit ran still gets a session.
 
 The session dropdown adds a `[Fusion]` tag (and pill badges for the selected session) for Copilot Fusion
 sessions (see below), and `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]` for retired model names; see
@@ -139,6 +143,15 @@ Agents, skills, MCP servers and related data only exist in these spans:
 | `permission` | `github.copilot.permission.kind` (read/shell/write/url/custom-tool), `github.copilot.permission.result` (`approved`, `denied-…`). |
 | `session.timing.<phase>` | Startup phases, e.g. `mcp_startup_wait`, `skills_loading`, `custom_agent_loading`. |
 | metric `github.copilot.mcp.server.connection.count` | `outcome` (success/failure). |
+
+Span events on CLI spans that the dashboard reads for **Prompts by source**, **Prompts by agent mode** and
+**Skill triggers & session aborts**:
+
+| Span event | Key attributes |
+|---|---|
+| `github.copilot.user.message` | `.source` (`user`, `autopilot`, `automation-…`, `memory`, `system`), `.agent_mode` (`autopilot`, `plan`; absent for interactive prompts), `.interaction_id`, `.turn_id`. |
+| `github.copilot.skill.invoked` | `gen_ai.skill.name`, `github.copilot.skill.invocation_trigger` (`user-invoked`/`agent-invoked`), `github.copilot.skill.source` (`project`, `personal-copilot`, `plugin`, …). |
+| `github.copilot.session.abort` | `github.copilot.abort_reason` (e.g. `user_initiated`). |
 
 **VS Code host entries.** In **Custom agents**, the dashboard groups opaque `vscode-agent-<hex>` IDs and
 `VS Code Synced Data:` names from the capability snapshots. The latter come from a plugin VS Code generates
