@@ -31,7 +31,7 @@ The catalogue needs these corrections:
 | OT-084 MCP server hash/source/transport | VS Code only | On CLI `execute_tool` spans too | Emitted by: **Both** |
 | Skill invocation event | `skill.name`, `skill.path`, `skill.plugin_name` | `gen_ai.skill.name`, `github.copilot.skill.invocation_trigger`, `github.copilot.skill.source` | Update key fields |
 | Operation exception event | `error_type`, `error_status_code` | `exception.type`, `github.copilot.error_code` (`failure`, `denied`, `cancelled`) | Update key fields |
-| `session.shutdown` | Listed | Not observed in the test export | Mark as "not observed; verify" |
+| `session.shutdown` | Listed | Not observed in the test export. Deleting a Copilot app session and marking another as done emitted no `session.shutdown`, no `sessionEnd` hook and no session-end metric | Mark as "not observed; verify". Don't derive session completion or abandonment from OTel |
 | Content attributes (`gen_ai.input/output.messages`, tool arguments) | Opt-in | Present when content capture is on | Privacy: flag as **Personal/confidential; must be off in org collection** |
 
 ## Signals to add (proposed OT-120+)
