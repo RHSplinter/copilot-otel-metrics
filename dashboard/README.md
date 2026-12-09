@@ -58,16 +58,32 @@ Only the selected file handle is stored by supported browsers; the telemetry its
 
 ## Copilot Wrapped
 
-Select **Copilot Wrapped** in the header, or open `index.html#wrapped`, for a story-style summary of the loaded export:
-active days and longest streak, busiest day and hour, favourite models and tools, tokens, lines changed, prompt modes,
-skills, subagents, clients and a playful persona. Models appear as a rock-tour lineup, with the most-used model as
-headliner and each model's share of calls as its setlist stat. It is a view of the same single-page app, so it reuses the
+Select **Copilot Wrapped** in the header, or open `index.html#wrapped`, for a swipeable, music-tour themed summary of the
+loaded export. Each slide is one moment of "The Copilot World Tour":
+
+| Slide | Shows |
+|---|---|
+| Tour poster | Shows (model calls), tour days (active days) and bandmates (models) |
+| Tour days | Active days, longest run of nights in a row, a tour calendar and the sold-out night (busiest day) |
+| Showtime | Activity by hour, prime-time slot and gig night (busiest weekday) |
+| The lineup | Models as a band lineup, headliner first, with songs (calls) and setlist share |
+| Turn it up to 11 | Songs (model calls), riffs (tool calls), tokens heard and sung back |
+| The instruments | Most-used tools and the clean-note (success) rate |
+| In the studio | Lines laid down, lines cut and the final mix (net lines) |
+| Playing style | Requests from the crowd (prompts) and modes: backing track, rehearsal, jam session |
+| The crew | Skills as signature licks and subagents as session musicians |
+| Venues | Repositories as venues and clients as stages |
+| Encore | Your band act and genre, with the evidence behind it |
+
+Slides without data are skipped. Swipe, tap the left or right edge, use the arrow, Home and End keys, the progress pips
+or the previous and next buttons to move through the deck. It is a view of the same single-page app, so it reuses the
 loaded file without reading it again; select **Dashboard** to return. `/wrapped/` redirects to it.
 
 - The summary always covers the whole export, regardless of the selected session. Activity counts model and tool calls
-  with timestamps; metrics-only exports show no Wrapped. Times use the browser's local time zone.
+  with timestamps; metrics-only exports show no Wrapped. Times use the browser's local time zone. Models starting with
+  `copilot-nes-` are left out of the lineup.
 - Repository names are hidden until **Show repository names** is selected.
-- **Download image** creates a PNG in the browser for sharing. It never includes repository names.
+- **Download tour poster** creates a PNG in the browser for sharing. It never includes repository names.
 
 ## Development
 

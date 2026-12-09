@@ -127,6 +127,7 @@
       activeDays: days.size,
       longestStreak: longestStreak(dayNumbers),
       busiestDay,
+      days: dayNumbers.map(n => days.get(n)),
       hours,
       weekdays,
       peakHour: hours.indexOf(Math.max(...hours)),

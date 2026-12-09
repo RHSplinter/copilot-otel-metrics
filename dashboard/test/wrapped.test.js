@@ -41,6 +41,7 @@ test('summarizes active days, streaks, rhythm, models, tools and repos', () => {
   assert.equal(w.daysCovered, 4);
   assert.equal(w.longestStreak, 2);
   assert.deepEqual(w.busiestDay, { date: '2026-03-03', actions: 4, llmCalls: 2 });
+  assert.deepEqual(w.days.map(d => [d.date, d.actions]), [['2026-03-02', 2], ['2026-03-03', 4], ['2026-03-05', 2]]);
   assert.equal(w.peakHour, 23);
   assert.equal(w.favoriteWeekday, 'Tuesday');
   assert.equal(w.llmCalls, 5);
