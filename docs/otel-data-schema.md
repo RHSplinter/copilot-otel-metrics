@@ -140,6 +140,15 @@ Agents, skills, MCP servers and related data only exist in these spans:
 | `session.timing.<phase>` | Startup phases, e.g. `mcp_startup_wait`, `skills_loading`, `custom_agent_loading`. |
 | metric `github.copilot.mcp.server.connection.count` | `outcome` (success/failure). |
 
+Span events on CLI spans that the dashboard reads for **Prompts by source**, **Prompts by agent mode** and
+**Skill triggers & session aborts**:
+
+| Span event | Key attributes |
+|---|---|
+| `github.copilot.user.message` | `.source` (`user`, `autopilot`, `automation-…`, `memory`, `system`), `.agent_mode` (`autopilot`, `plan`; absent for interactive prompts), `.interaction_id`, `.turn_id`. |
+| `github.copilot.skill.invoked` | `gen_ai.skill.name`, `github.copilot.skill.invocation_trigger` (`user-invoked`/`agent-invoked`), `github.copilot.skill.source` (`project`, `personal-copilot`, `plugin`, …). |
+| `github.copilot.session.abort` | `github.copilot.abort_reason` (e.g. `user_initiated`). |
+
 **VS Code host entries.** In **Custom agents**, the dashboard groups opaque `vscode-agent-<hex>` IDs and
 `VS Code Synced Data:` names from the capability snapshots. The latter come from a plugin VS Code generates
 to sync customizations to the agent host, which can include extension-contributed agents. The number in

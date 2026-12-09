@@ -944,6 +944,15 @@
       { key: 'avgMs', label: 'Avg', num: true, render: r => ms(r.avgMs) },
       { key: 'maxMs', label: 'Max', num: true, render: r => ms(r.maxMs) },
     ], c.startupTimings, { empty: `No session.timing.* spans (${FULL_SPANS_HINT})` });
+
+    const ix = a.interactions;
+    countBars($('promptSources'), ix.promptSources, { color: 'var(--c1)', label: 'prompts', empty: `No github.copilot.user.message events (${FULL_SPANS_HINT})` });
+    countBars($('agentModes'), ix.agentModes, { color: 'var(--c2)', label: 'prompts', empty: `No github.copilot.user.message events (${FULL_SPANS_HINT})` });
+    const triggers = Object.fromEntries([
+      ...Object.entries(ix.skillTriggers).map(([k, v]) => [`skill: ${k}`, v]),
+      ...Object.entries(ix.aborts).map(([k, v]) => [`abort: ${k}`, v]),
+    ]);
+    countBars($('skillTriggers'), triggers, { color: 'var(--c4)', label: 'events', empty: `No skill.invoked or session.abort events (${FULL_SPANS_HINT})` });
   }
 
   function attrChips(attrs) {

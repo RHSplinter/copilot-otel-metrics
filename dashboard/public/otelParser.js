@@ -1148,6 +1148,33 @@
     };
   }
 
+  /**
+   * Copilot CLI / agent host interaction signals from span events (or log records with the same name): who submitted
+   * each prompt (user, autopilot, automation), the agent mode it ran in, user aborts and how skills were triggered.
+   */
+  function analyzeInteractions(spans, logs) {
+    const out = { prompts: 0, promptSources: {}, agentModes: {}, aborts: {}, skillTriggers: {}, skillSources: {} };
+    const visit = (name, a) => {
+      if (!isObject(a)) return;
+      switch (name) {
+        case 'github.copilot.user.message':
+          out.prompts++;
+          inc(out.promptSources, a['github.copilot.user.message.source'] || 'unknown');
+          inc(out.agentModes, a['github.copilot.user.message.agent_mode'] || 'not set (interactive)');
+          break;
+        case 'github.copilot.session.abort': inc(out.aborts, a['github.copilot.abort_reason'] || 'unknown'); break;
+        case 'github.copilot.skill.invoked':
+          inc(out.skillTriggers, a['github.copilot.skill.invocation_trigger'] || 'unknown');
+          inc(out.skillSources, a['github.copilot.skill.source'] || 'unknown');
+          break;
+        default: break;
+      }
+    };
+    for (const s of spans) for (const e of s.events) if (isObject(e)) visit(e.name, e.attributes);
+    for (const l of logs) visit(l.name, l.attributes);
+    return out;
+  }
+
   // Attribute keys that explicitly mention Fusion (none are known to exist today; shown verbatim if a future export adds them).
   const FUSION_ATTR_RE = /(^|[._])(fusion|hydrafusion)([._]|$)/i;
   const parseFinishReasons = fr => {
@@ -1930,6 +1957,7 @@
       tools: { list: toolList, errors: toolErrors },
       agent,
       capabilities: analyzeCapabilities(spans, toolItems, aggregated, resolveName),
+      interactions: analyzeInteractions(spans, logs),
       // Fusion details describe one identified session, not a bucket of unrelated records.
       fusion: opts.sessionId && opts.sessionId !== NO_SESSION_ID ? analyzeFusion(records, logs, spans, resolveName) : null,
       chatSessions: { byModel: chatSessionsByModel, byAgent: chatSessionsByAgent },
