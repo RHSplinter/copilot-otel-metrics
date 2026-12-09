@@ -546,6 +546,33 @@ function realCharts() {
   return self.Charts;
 }
 
+test('Next Edit Suggestions models are shown in their own card, not in the model charts', async () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  assert.match(html, /<section class="card" id="nesCard" hidden>/);
+  const res = { attributes: { 'service.name': 'copilot-chat' } };
+  const event = (model, inTok, outTok) => JSON.stringify({ hrTime: [1791969000, 0], resource: res,
+    attributes: { 'event.name': 'gen_ai.client.inference.operation.details', 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': model, 'gen_ai.usage.input_tokens': inTok, 'gen_ai.usage.output_tokens': outTok } });
+  const hist = (name, model, value) => JSON.stringify({ type: 'metric', name, unit: 's', resource: res,
+    dataPoints: [{ attributes: { 'gen_ai.request.model': model }, startTime: [1791969000, 0], endTime: [1791969100, 0], value }] });
+  const lines = [event('copilot-nes-pandia-25', 2000, 60), event('copilot-nes-pandia-25', 1000, 40), event('claude-opus-5.5', 500, 50),
+    hist('gen_ai.client.operation.duration', 'copilot-nes-pandia-25', { count: 2, sum: 1, max: 0.6 }),
+    hist('gen_ai.client.operation.duration', 'claude-opus-5.5', { count: 1, sum: 3, max: 3 })];
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('nes.jsonl', lines.join('\n')));
+  assert.equal(ui.get('nesCard').hidden, false);
+  for (const id of ['tokensByModel', 'callsByModel', 'latency']) {
+    assert.match(ui.get(id).innerHTML, /claude-opus-5\.5/);
+    assert.doesNotMatch(ui.get(id).innerHTML, /copilot-nes/, `${id} excludes NES models`);
+  }
+  assert.match(ui.get('nesTokens').innerHTML, /copilot-nes-pandia-25/);
+  assert.doesNotMatch(ui.get('nesTokens').innerHTML + ui.get('nesTable').innerHTML, /claude/);
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-pandia-25[\s\S]*>2<[\s\S]*>1,500<[\s\S]*>50<[\s\S]*500 ms/);
+  assert.match(ui.get('kpis').innerHTML, />3<\/div><div class="sub">1 model\(s\) \+ 1 NES</);
+
+  await select(ui, localFile('plain.jsonl', event('claude-opus-5.5', 1, 1)));
+  assert.equal(ui.get('nesCard').hidden, true);
+});
+
 test('Fusion panel sits below the KPIs, visualizes escaped model activity and clears on session switch', async () => {
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   const at = id => html.indexOf(`id="${id}"`);

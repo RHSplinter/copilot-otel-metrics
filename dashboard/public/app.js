@@ -264,6 +264,11 @@
     return `<div class="kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`;
   }
 
+  function modelCountLabel(models) {
+    const nes = models.filter(m => m.nes).length;
+    return `${models.length - nes} model(s)` + (nes ? ` + ${nes} NES` : '');
+  }
+
   function renderKpis(a) {
     const s = a.summary;
     const editsAcc = a.edits.bySource.reduce((t, x) => t + x.accepted, 0);
@@ -274,7 +279,7 @@
     $('kpis').innerHTML = [
       cliSession ? '' : kpi('Chat sessions', fmt(s.chatSessions), `${s.sessions} window/CLI session(s)`),
       kpi('Agent invocations', fmt(a.agent.invocations), a.agent.avgTurnsPerInvocation ? `${a.agent.avgTurnsPerInvocation.toFixed(1)} turns avg` : ''),
-      kpi('LLM calls', fmt(s.llmCalls), `${Object.keys(a.llm.byModel).length} model(s)`),
+      kpi('LLM calls', fmt(s.llmCalls), modelCountLabel(a.llm.byModel)),
       kpi('Input tokens', fmt(s.inputTokens), s.llmCalls ? `${fmt(s.inputTokens / s.llmCalls, 0)} per call` : ''),
       kpi('Output tokens', fmt(s.outputTokens), s.llmCalls ? `${fmt(s.outputTokens / s.llmCalls, 0)} per call` : ''),
       kpi('Tool calls', fmt(s.toolCalls), s.toolCalls ? `${pct((s.toolCalls - s.toolFailures) / s.toolCalls)} success` : ''),
@@ -800,12 +805,14 @@
 
   function renderLlm(a) {
     $('llmSource').textContent = 'from ' + a.sources.llm;
-    const models = a.llm.byModel;
-    hbar($('tokensByModel'), models.map(m => ({
+    const models = a.llm.byModel.filter(m => !m.nes);
+    const tokenBars = list => list.map(m => ({
       label: m.model,
       values: [m.inputTokens, m.outputTokens],
       text: `<span class="sub-val">${esc(fmt(m.inputTokens))} in</span><span class="sub-val">${esc(fmt(m.outputTokens))} out${m.inputTokens ? ` · ${esc(pct(m.outputTokens / m.inputTokens))}` : ''}</span>`,
-    })), [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c3)' }], { independent: true });
+    }));
+    const tokenSeries = [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c3)' }];
+    hbar($('tokensByModel'), tokenBars(models), tokenSeries, { independent: true });
     donut($('callsByModel'), models.map(m => ({ label: m.model, value: m.calls })));
     countBars($('finishReasons'), a.llm.finishReasons, { color: 'var(--c3)', empty: 'No finish reasons recorded' });
     countBars($('errors'), a.errors, { color: 'var(--c6)', empty: 'No errors 🎉' });
@@ -815,7 +822,24 @@
       { key: 'avgDurationS', label: 'Avg duration', num: true, render: r => secs(r.avgDurationS) },
       { key: 'maxDurationS', label: 'Max', num: true, render: r => secs(r.maxDurationS) },
       { key: 'avgTtftS', label: 'Avg time to first token', num: true, render: r => secs(r.avgTtftS) },
-    ], a.llm.latency, { empty: 'No latency metrics (gen_ai.client.operation.duration)' });
+    ], a.llm.latency.filter(l => !l.nes), { empty: 'No latency metrics (gen_ai.client.operation.duration)' });
+
+    const nes = a.llm.byModel.filter(m => m.nes);
+    $('nesCard').hidden = !nes.length;
+    const nesLatency = new Map(a.llm.latency.filter(l => l.nes).map(l => [l.model, l]));
+    hbar($('nesTokens'), tokenBars(nes), tokenSeries, { independent: true });
+    table($('nesTable'), [
+      { key: 'model', label: 'Model' },
+      { key: 'calls', label: 'Calls', num: true },
+      { key: 'avgIn', label: 'Avg input tokens', num: true, render: r => fmt(r.avgIn, 0) },
+      { key: 'avgOut', label: 'Avg output tokens', num: true, render: r => fmt(r.avgOut, 0) },
+      { key: 'avgDurationS', label: 'Avg duration', num: true, render: r => secs(r.avgDurationS) },
+      { key: 'avgTtftS', label: 'Avg time to first token', num: true, render: r => secs(r.avgTtftS) },
+    ], nes.map(m => {
+      const l = nesLatency.get(m.model) || {};
+      return { model: m.model, calls: m.calls, avgIn: m.calls ? m.inputTokens / m.calls : undefined, avgOut: m.calls ? m.outputTokens / m.calls : undefined,
+        avgDurationS: l.avgDurationS, avgTtftS: l.avgTtftS };
+    }), { empty: 'No Next Edit Suggestions calls' });
   }
 
   function renderTools(a) {

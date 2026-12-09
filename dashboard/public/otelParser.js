@@ -630,6 +630,9 @@
   const OP = 'gen_ai.operation.name';
   const MODEL_REQ = 'gen_ai.request.model';
   const MODEL_RES = 'gen_ai.response.model';
+  // VS Code Next Edit Suggestions (XtabProvider) models, e.g. copilot-nes-pandia-25. Inference events carry no agent
+  // name, so the model name is the only signal available on every record.
+  const isNesModel = model => /^copilot-nes-/i.test(String(model || ''));
   const IN_TOK = 'gen_ai.usage.input_tokens';
   const OUT_TOK = 'gen_ai.usage.output_tokens';
   const TOOL = 'gen_ai.tool.name';
@@ -1692,7 +1695,7 @@
     const llmItems = inferenceEvents.map(e => ({ t: e.time, a: e.attributes }))
       .concat(chatSpans.map(s => ({ t: s.start, a: s.attributes })));
     const byModel = {};
-    const modelEntry = model => byModel[model] || (byModel[model] = { model, calls: 0, inputTokens: 0, outputTokens: 0, errors: 0 });
+    const modelEntry = model => byModel[model] || (byModel[model] = { model, nes: isNesModel(model), calls: 0, inputTokens: 0, outputTokens: 0, errors: 0 });
     const finishReasons = {};
     const llmErrors = {};
     let inTok = 0, outTok = 0;
@@ -1754,6 +1757,7 @@
       const ttft = l.ttftCount ? l.ttftSum / l.ttftCount : undefined;
       return {
         model: l.model,
+        nes: isNesModel(l.model),
         calls: l.durationCount,
         avgDurationS: l.durationCount ? l.durationSum / l.durationCount : undefined,
         maxDurationS: l.durationMax || undefined,
@@ -1984,5 +1988,5 @@
     return result;
   }
 
-  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex };
+  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex, isNesModel };
 });
