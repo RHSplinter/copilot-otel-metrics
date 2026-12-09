@@ -245,3 +245,38 @@ button.link { background: none; border: none; padding: 0; color: var(--accent) !
 .hours .bar.peak { background: var(--c2); }
 .hour-axis { display: flex; justify-content: space-between; font-size: 11px; }
 .coverage { margin-top: 20px; text-align: center; }
+.band-story { grid-column: 1 / -1; overflow: hidden; position: relative; }
+.band-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.band-heading h3 { margin-top: 3px; color: var(--fg); font-size: 20px; letter-spacing: 0; text-transform: none; }
+.band-eyebrow, .band-act-role { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.band-ticket { padding: 5px 9px; border: 1px solid color-mix(in srgb, var(--c2) 55%, var(--border)); border-radius: 5px; color: var(--c2); font-size: 11px; font-weight: 800; letter-spacing: .14em; transform: rotate(4deg); }
+.band-stage { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 170px; overflow: hidden; padding: 28px 32px; border: 1px solid color-mix(in srgb, var(--c2) 30%, var(--border)); border-radius: 14px; background: radial-gradient(ellipse at 18% 0%, color-mix(in srgb, var(--c2) 30%, transparent), transparent 58%), linear-gradient(115deg, color-mix(in srgb, var(--card) 88%, #07070b), color-mix(in srgb, var(--c1) 18%, var(--card))); }
+.band-stage::after { position: absolute; right: 12%; bottom: -48px; left: 12%; height: 65px; border-radius: 50%; background: color-mix(in srgb, var(--c2) 24%, transparent); content: ""; filter: blur(28px); }
+.band-stage-note { position: absolute; top: -25px; left: 28%; color: color-mix(in srgb, var(--c2) 32%, transparent); font-size: 170px; line-height: 1; transform: rotate(-12deg); }
+.band-headliner, .band-headliner-stat { position: relative; z-index: 1; display: flex; flex-direction: column; }
+.band-headliner-name { max-width: 100%; overflow-wrap: anywhere; font-size: clamp(26px, 5vw, 46px); line-height: 1.12; }
+.band-headliner-caption { margin-top: 8px; color: var(--muted); }
+.band-headliner-stat { flex: 0 0 auto; align-items: flex-end; text-align: right; }
+.band-headliner-stat strong { color: var(--c2); font-size: clamp(32px, 6vw, 54px); line-height: 1; font-variant-numeric: tabular-nums; }
+.band-headliner-stat span { margin-top: 6px; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.band-headliner-stat small { margin-top: 3px; color: var(--muted); }
+.band-bill-label { margin-top: 4px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.band-bill { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.band-act { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--bg) 42%, var(--card)); }
+.band-act-number { display: grid; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; border: 1px solid color-mix(in srgb, var(--c1) 55%, var(--border)); border-radius: 50%; color: var(--c1); font-size: 12px; font-weight: 800; }
+.band-act-details { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 4px; }
+.band-act-role { font-size: 9px; }
+.band-act-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.band-meter { height: 4px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.band-meter span { display: block; height: 100%; border-radius: inherit; background: var(--c1); }
+.band-act-stat { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; }
+.band-act-stat strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.band-act-stat span { color: var(--muted); font-size: 10px; }
+.band-solo, .band-footnote { margin: 0; color: var(--muted); font-size: 12px; }
+.band-solo { padding: 16px 0 4px; }
+@media (max-width: 600px) {
+  .band-stage { min-height: 145px; padding: 20px; }
+  .band-headliner-caption { max-width: 18ch; font-size: 12px; }
+  .band-act { gap: 8px; padding: 11px; }
+  .band-act-number { flex-basis: 32px; width: 32px; height: 32px; }
+}

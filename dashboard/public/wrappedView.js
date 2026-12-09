@@ -29,6 +29,40 @@
   const ranked = (list, valueOf, labelOf = x => x.name) => `<ol class="ranked">${list.map((x, i) =>
     `<li><span class="rank">${i + 1}</span><span class="name" title="${esc(labelOf(x))}">${esc(labelOf(x))}</span><span class="count">${esc(valueOf(x))}</span></li>`).join('')}</ol>`;
 
+  function modelLineup(models) {
+    if (!models.length) return '';
+    const [headliner, ...supportingActs] = models.slice(0, 5);
+    const act = (model, index) => {
+      const share = Math.max(0, Math.min(100, model.share * 100));
+      return `<li class="band-act">
+        <span class="band-act-number" aria-hidden="true">${String(index + 2).padStart(2, '0')}</span>
+        <div class="band-act-details">
+          <span class="band-act-role">${index === 0 ? 'Special guest' : 'On the bill'}</span>
+          <strong class="band-act-name" title="${esc(model.name)}">${esc(model.name)}</strong>
+          <div class="band-meter" role="meter" aria-label="${esc(model.name)} setlist share" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${share.toFixed(1)}">
+            <span style="width:${share.toFixed(1)}%"></span>
+          </div>
+        </div>
+        <span class="band-act-stat"><strong>${esc(pct(model.share))}</strong><span>${esc(plural(model.calls, 'call'))}</span></span>
+      </li>`;
+    };
+
+    return `<section class="story band-story">
+      <div class="band-heading"><div><span class="band-eyebrow">Your Copilot tour</span><h3>The model lineup</h3></div><span class="band-ticket" aria-hidden="true">LIVE</span></div>
+      <div class="band-stage">
+        <span class="band-stage-note" aria-hidden="true">♪</span>
+        <div class="band-headliner">
+          <span class="band-act-role">#01 · Headliner</span>
+          <strong class="band-headliner-name" title="${esc(headliner.name)}">${esc(headliner.name)}</strong>
+          <span class="band-headliner-caption">Your most-played model takes the main stage</span>
+        </div>
+        <div class="band-headliner-stat"><strong>${esc(pct(headliner.share))}</strong><span>setlist share</span><small>${esc(plural(headliner.calls, 'call'))}</small></div>
+      </div>
+      ${supportingActs.length ? `<div class="band-bill-label">Also on the bill</div><ol class="band-bill">${supportingActs.map((model, i) => act(model, i)).join('')}</ol>` : '<p class="band-solo">A solo headline act — no other models made the setlist.</p>'}
+      <p class="band-footnote">Share is each model’s portion of your recorded model calls.</p>
+    </section>`;
+  }
+
   function rhythm(w) {
     const max = Math.max(...w.hours) || 1;
     const bars = w.hours.map((n, h) => `<div class="bar${h === w.peakHour ? ' peak' : ''}" style="height:${Math.max(2, n / max * 100)}%" title="${esc(hourLabel(h))}: ${esc(plural(n, 'call'))}"></div>`).join('');
@@ -80,12 +114,7 @@
     cards.push(card('', `<h3>Your rhythm</h3>${rhythm(w)}
       <p>You peak around <b>${esc(hourLabel(w.peakHour))}</b>, and <b>${esc(w.favoriteWeekday)}</b> is your favourite day.</p>`));
 
-    if (w.models.length) {
-      cards.push(card('', `<h3>Favourite model</h3>
-        <div class="feature">${esc(w.models[0].name)}</div>
-        <p class="muted">${esc(pct(w.models[0].share))} of your model calls${w.models.length > 1 ? `, out of ${esc(plural(w.models.length, 'model'))} you used` : ''}.</p>
-        ${w.models.length > 1 ? ranked(w.models.slice(0, 5), m => pct(m.share)) : ''}`));
-    }
+    if (w.models.length) cards.push(modelLineup(w.models));
 
     cards.push(card('', `<h3>Volume</h3>
       <div class="bigs">${big(fmt(w.llmCalls), 'model calls')}${big(fmt(w.toolCalls), 'tool calls')}</div>
@@ -167,9 +196,9 @@
     });
 
     const facts = [
-      w.models.length && ['Favourite model', w.models[0].name],
-      w.tools.length && ['Top tool', w.tools[0].name],
-      ['Peak hour', `${hourLabel(w.peakHour)} · ${w.favoriteWeekday}s`],
+      w.models.length && ['Headliner', `${w.models[0].name} · ${pct(w.models[0].share)} setlist share`],
+      w.models.length > 1 && ['Special guest', `${w.models[1].name} · ${pct(w.models[1].share)} setlist share`],
+      w.tools.length && ['Most-played tool', w.tools[0].name],
     ].filter(Boolean);
     facts.forEach(([label, value], i) => {
       const y = 1080 + i * 64;
