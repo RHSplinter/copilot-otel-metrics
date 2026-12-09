@@ -52,6 +52,30 @@ test('summarizes active days, streaks, rhythm, models, tools and repos', () => {
   assert.equal(w.persona.name, 'Night Owl');
 });
 
+test('deduplicates model and tool activity only within the same service namespace', () => {
+  const cliTime = '2026-03-02T15:00:00Z';
+  const hostTime = '2026-03-03T15:00:00Z';
+  const host = { attributes: { ...res.attributes, 'service.namespace': 'vscode.agent-host' } };
+  const log = (name, attributes) => ({
+    hrTime: at(hostTime), resource: host, instrumentationScope: scope, _body: '',
+    attributes: { 'event.name': name, ...attributes },
+  });
+  const w = wrap([
+    chat(cliTime, 'gpt-6-sol', 'cli'),
+    tool(cliTime, 'view', 'cli'),
+    { ...chat(hostTime, 'gpt-6-sol', 'host'), resource: host },
+    { ...tool(hostTime, 'view', 'host'), resource: host },
+    log('gen_ai.client.inference.operation.details', { 'gen_ai.request.model': 'gpt-6-sol' }),
+    log('copilot_chat.tool.call', { 'gen_ai.tool.name': 'view', success: true }),
+  ]);
+  assert.deepEqual(w.days, [
+    { date: '2026-03-02', actions: 2, llmCalls: 1 },
+    { date: '2026-03-03', actions: 2, llmCalls: 1 },
+  ]);
+  assert.equal(w.llmCalls, 2);
+  assert.equal(w.toolCalls, 2);
+});
+
 test('prompt modes drive the Autopilot persona', () => {
   const prompt = mode => ({ name: 'github.copilot.user.message', time: at('2026-03-02T23:00:00Z'), attributes: mode ? { 'github.copilot.user.message.agent_mode': mode } : {} });
   const lines = nightLines();

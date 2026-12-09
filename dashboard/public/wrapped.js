@@ -23,13 +23,13 @@
     return !NOT_A_MODEL.has(model) && !model.startsWith('copilot-nes-');
   };
 
-  const serviceOf = r => (r.resource && r.resource['service.name']) || '';
+  const serviceOf = r => Otel.serviceKey(r.resource);
   const top = (obj, n) => Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n)
     .map(([name, count]) => ({ name, count }));
 
   /**
-   * Timestamps of model and tool calls. Like analyze(), a service's spans are only used when it emits no
-   * corresponding events, so the same call is not counted twice. Auto placeholder records are not calls.
+   * Timestamps of model and tool calls. Like analyze(), events take precedence over spans for the same
+   * service name and namespace, so the same call is not counted twice. Auto placeholder records are not calls.
    */
   function activityItems(records) {
     const logs = records.filter(r => r.kind === 'log' && Number.isFinite(r.time));
