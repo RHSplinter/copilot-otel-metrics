@@ -72,7 +72,7 @@ loaded export. Each slide is one moment of "The Copilot World Tour":
 | In the studio | Lines laid down, lines cut and the final mix (net lines) |
 | Playing style | Requests from the crowd (prompts) and modes: backing track, rehearsal, jam session |
 | The crew | Skills as signature licks and subagents as session musicians |
-| Venues | Repositories as venues and clients as stages |
+| Venues | Up to five repositories, ranked by session count, and clients as stages |
 | Encore | Your band act and genre, with the evidence behind it |
 
 Slides without data are skipped. Swipe, tap the left or right edge, use the arrow, Home and End keys, the progress pips
@@ -82,7 +82,6 @@ loaded file without reading it again; select **Dashboard** to return. `/wrapped/
 - The summary always covers the whole export, regardless of the selected session. Activity counts model and tool calls
   with timestamps; metrics-only exports show no Wrapped. Times use the browser's local time zone. Models starting with
   `copilot-nes-` are left out of the lineup.
-- Repository names are hidden until **Show repository names** is selected.
 - **Download tour poster** creates a PNG in the browser for sharing. It never includes repository names.
 
 ## Development

@@ -121,7 +121,7 @@
   // Slides
   // ---------------------------------------------------------------------------
 
-  function buildSlides(w, showRepos) {
+  function buildSlides(w) {
     const slides = [];
     const add = (theme, title, html) => slides.push({ theme, title, html });
     const a = act(w);
@@ -178,7 +178,7 @@
     if (w.repoCount || w.clients.length) {
       add('venue', 'Venues', `${head('Where you played', 'Venues & stages')}
         ${w.repoCount ? big(w.repoCount, w.repoCount === 1 ? 'venue (repository)' : 'venues (repositories)') : ''}
-        ${w.repoCount ? (showRepos ? ranked(w.repos, r => plural(r.count, 'show')) : '<p class="slide-note reveal">Venue names are hidden. Use <b>Show repository names</b> to reveal them.</p>') : ''}
+        ${w.repos.length ? ranked(w.repos, r => plural(r.count, 'show')) : ''}
         ${w.clients.length ? `<h3 class="reveal">Stages (clients)</h3>${ranked(w.clients, c => plural(c.count, 'show'))}` : ''}`);
     }
 
@@ -302,7 +302,6 @@
   function hide() {
     $('wrapped').hidden = true;
     $('shareImage').hidden = true;
-    $('repoToggle').hidden = true;
   }
 
   function draw() {
@@ -312,13 +311,12 @@
       $('stories').hidden = true;
       $('coverage').hidden = true;
       $('shareImage').hidden = true;
-      $('repoToggle').hidden = true;
       $('source').textContent = state.sourceLabel;
       showError('This export has no timestamped model or tool calls to summarize. Try a larger or more recent export.');
       return;
     }
     $('source').textContent = `${state.sourceLabel} · ${dateLabel(w.first)} → ${dateLabel(w.last)}`;
-    state.slides = buildSlides(w, $('showRepos').checked);
+    state.slides = buildSlides(w);
     const count = state.slides.length;
 
     $('stories').innerHTML = `<div class="deck" role="region" aria-roledescription="carousel" aria-label="Your Copilot World Tour">
@@ -337,7 +335,6 @@
 
     $('stories').hidden = false;
     $('shareImage').hidden = false;
-    $('repoToggle').hidden = !w.repoCount;
     $('coverage').textContent = 'Wrapped covers only what your OTel export recorded: activity before OTel export was enabled, or from clients that ' +
       'export different telemetry, is not included. Days and hours use your local time zone.';
     $('coverage').hidden = false;
@@ -415,7 +412,6 @@
   // Wiring
   // ---------------------------------------------------------------------------
 
-  $('showRepos').addEventListener('change', () => state.wrapped && !state.wrapped.empty && draw());
   $('shareImage').addEventListener('click', shareImage);
   document.addEventListener('keydown', e => {
     if ($('wrapped').hidden || !state.slides.length || e.altKey || e.ctrlKey || e.metaKey) return;
