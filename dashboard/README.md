@@ -56,6 +56,35 @@ line must fit in memory.
 Exports can contain sensitive metadata; the dashboard does not need prompt or response content. Do not commit or share raw export files. 
 Only the selected file handle is stored by supported browsers; the telemetry itself stays in the browser.
 
+## Copilot Wrapped
+
+Select **Copilot Wrapped** in the header, or open `index.html#wrapped`, for a swipeable, music-tour themed summary of the
+loaded export. Each slide is one moment of "The Copilot World Tour":
+
+| Slide | Shows |
+|---|---|
+| Tour poster | Shows (model calls), tour days (active days) and bandmates (models) |
+| Tour days | Active days, longest run of nights in a row, a tour calendar and the sold-out night (busiest day) |
+| Showtime | Activity by hour, prime-time slot and gig night (busiest weekday) |
+| The lineup | Models as a band lineup, headliner first, with songs (calls) and setlist share |
+| Turn it up to 11 | Songs (model calls), riffs (tool calls), tokens heard and sung back |
+| The instruments | Most-used tools and the clean-note (success) rate |
+| In the studio | Lines laid down, lines cut and the final mix (net lines) |
+| Playing style | Requests from the crowd (prompts) and modes: backing track, rehearsal, jam session |
+| The crew | Skills as signature licks and subagents as session musicians |
+| Venues | Up to five repositories, ranked by session count, and clients as stages |
+| Encore | Your band act and genre, with the evidence behind it |
+
+Slides without data are skipped. Swipe, tap the left or right edge, use the arrow, Home and End keys, the progress pips
+or the previous and next buttons to move through the deck. It is a view of the same single-page app, so it reuses the
+loaded file without reading it again; select **Dashboard** to return. `/wrapped/` redirects to it.
+
+- The summary always covers the whole export, regardless of the selected session. Activity counts model and tool calls
+  with timestamps, including the lineup and tool rankings. Aggregate token totals can still appear, but metrics-only
+  exports show no Wrapped. Times use the browser's local time zone. Models starting with `copilot-nes-` are left out
+  of the lineup.
+- **Download tour poster** creates a PNG in the browser for sharing. It never includes repository names.
+
 ## Development
 
 The dashboard has no npm dependencies. From this directory, run `npm test` with Node.js 18 or later to run its tests.
