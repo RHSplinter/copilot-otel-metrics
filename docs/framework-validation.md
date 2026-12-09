@@ -31,7 +31,7 @@ The catalogue needs these corrections:
 | OT-084 MCP server hash/source/transport | VS Code only | On CLI `execute_tool` spans too | Emitted by: **Both** |
 | Skill invocation event | `skill.name`, `skill.path`, `skill.plugin_name` | `gen_ai.skill.name`, `github.copilot.skill.invocation_trigger`, `github.copilot.skill.source` | Update key fields |
 | Operation exception event | `error_type`, `error_status_code` | `exception.type`, `github.copilot.error_code` (`failure`, `denied`, `cancelled`) | Update key fields |
-| `session.shutdown` | Listed | Not observed in the test export. Deleting a Copilot app session and marking another as done emitted no `session.shutdown`, no `sessionEnd` hook and no session-end metric | Mark as "not observed; verify". Don't derive session completion or abandonment from OTel |
+| `session.shutdown` | Listed | Not observed anywhere in the test export (Copilot CLI/app, VS Code agent host or VS Code Copilot Chat). Deleting a VS Code chat session and marking another as done emitted no OTel signal. The only end-of-session signal is the `sessionEnd` hook (`github.copilot.hook.start/end` events, `session.timing.hook_session_end_callback` span), seen on CLI/app and agent-host spans until 2026-10-23 and not in later data | Mark as "not observed; verify". Don't derive session completion, archiving or deletion from OTel |
 | Content attributes (`gen_ai.input/output.messages`, tool arguments) | Opt-in | Present when content capture is on | Privacy: flag as **Personal/confidential; must be off in org collection** |
 
 ## Signals to add (proposed OT-120+)
