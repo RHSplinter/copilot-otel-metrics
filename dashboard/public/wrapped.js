@@ -37,10 +37,10 @@
     const items = [];
     const add = (kind, events, spanOp) => {
       const eventServices = new Set(events.map(serviceOf));
-      for (const e of events) items.push({ kind, t: e.time });
+      for (const e of events) items.push({ kind, t: e.time, record: e });
       for (const s of spans) {
         if (s.attributes[OP] !== spanOp || eventServices.has(serviceOf(s)) || Otel.isAutoPlaceholder(s)) continue;
-        items.push({ kind, t: s.start });
+        items.push({ kind, t: s.start, record: s });
       }
     };
     add('llm', logs.filter(l => l.name === 'gen_ai.client.inference.operation.details'), 'chat');
@@ -91,8 +91,10 @@
     const hours = new Array(24).fill(0);
     const weekdays = new Array(7).fill(0);
     const days = new Map();
+    const callRecords = new Set();
     let first = Infinity, last = -Infinity;
     for (const it of items) {
+      callRecords.add(it.record);
       const p = parts(it.t);
       hours[p.h]++;
       weekdays[p.wd]++;
@@ -107,7 +109,7 @@
     const dayNumbers = [...days.keys()].sort((a, b) => a - b);
     const busiestDay = [...days.values()].sort((a, b) => b.actions - a.actions || a.date.localeCompare(b.date))[0];
 
-    const a = Otel.analyze(records);
+    const a = Otel.analyze(records, { callRecords });
     const sessions = a.sessions.filter(s => s.id !== Otel.NO_SESSION_ID && !s.empty);
     const repoSessions = {}, clientSessions = {};
     for (const s of sessions) {
@@ -117,7 +119,10 @@
     const models = a.llm.byModel.filter(m => isListedModel(m.model) && m.calls > 0);
     const modelCalls = models.reduce((s, m) => s + m.calls, 0);
     const modes = {};
-    for (const [mode, n] of Object.entries(a.interactions.agentModes)) modes[mode === 'not set (interactive)' ? 'interactive' : mode] = n;
+    for (const [mode, n] of Object.entries(a.interactions.agentModes)) {
+      const key = mode === 'not set (interactive)' ? 'interactive' : mode;
+      modes[key] = (modes[key] || 0) + n;
+    }
 
     const w = {
       empty: false,
@@ -136,7 +141,7 @@
       sessions: sessions.length,
       prompts: a.interactions.prompts,
       modes,
-      llmCalls: items.filter(it => it.kind === 'llm').length,
+      llmCalls: a.summary.llmCalls,
       inputTokens: a.summary.inputTokens,
       outputTokens: a.summary.outputTokens,
       models: models.map(m => ({ name: m.model, calls: m.calls, share: modelCalls ? m.calls / modelCalls : 0 })),

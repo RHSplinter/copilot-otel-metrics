@@ -80,8 +80,9 @@ or the previous and next buttons to move through the deck. It is a view of the s
 loaded file without reading it again; select **Dashboard** to return. `/wrapped/` redirects to it.
 
 - The summary always covers the whole export, regardless of the selected session. Activity counts model and tool calls
-  with timestamps; metrics-only exports show no Wrapped. Times use the browser's local time zone. Models starting with
-  `copilot-nes-` are left out of the lineup.
+  with timestamps, including the lineup and tool rankings. Aggregate token totals can still appear, but metrics-only
+  exports show no Wrapped. Times use the browser's local time zone. Models starting with `copilot-nes-` are left out
+  of the lineup.
 - **Download tour poster** creates a PNG in the browser for sharing. It never includes repository names.
 
 ## Development

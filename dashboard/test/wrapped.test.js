@@ -76,14 +76,61 @@ test('deduplicates model and tool activity only within the same service namespac
   assert.equal(w.toolCalls, 2);
 });
 
+test('aggregate token usage does not add an undated model to the lineup', () => {
+  const time = '2026-03-02T15:00:00Z';
+  const w = wrap([
+    tool(time, 'view'),
+    {
+      type: 'metric', name: 'gen_ai.client.token.usage', resource: res,
+      dataPoints: [{
+        attributes: { 'gen_ai.request.model': 'gpt-6-sol', 'gen_ai.token.type': 'input' },
+        startTime: at(time), endTime: at(time), value: { count: 7, sum: 700 },
+      }],
+    },
+  ]);
+  assert.equal(w.llmCalls, 0);
+  assert.deepEqual(w.models, []);
+  assert.equal(w.inputTokens, 700);
+});
+
+test('aggregate tool metrics do not add undated calls to the instruments', () => {
+  const time = '2026-03-02T15:00:00Z';
+  const w = wrap([
+    chat(time, 'gpt-6-sol'),
+    {
+      type: 'metric', name: 'copilot_chat.tool.call.count', resource: res,
+      dataPoints: [{
+        attributes: { 'gen_ai.tool.name': 'view', success: false },
+        startTime: at(time), endTime: at(time), value: 7,
+      }],
+    },
+  ]);
+  assert.equal(w.toolCalls, 0);
+  assert.deepEqual(w.tools, []);
+  assert.equal(w.toolSuccessRate, undefined);
+});
+
+test('untimed events do not replace timestamped model and tool spans in Wrapped', () => {
+  const time = '2026-03-02T15:00:00Z';
+  const w = wrap([
+    chat(time, 'gpt-6-sol'),
+    tool(time, 'view'),
+    { resource: res, attributes: { 'event.name': 'gen_ai.client.inference.operation.details', 'gen_ai.request.model': 'undated-model' } },
+    { resource: res, attributes: { 'event.name': 'copilot_chat.tool.call', 'gen_ai.tool.name': 'undated-tool', success: false } },
+  ]);
+  assert.deepEqual(w.models, [{ name: 'gpt-6-sol', calls: 1, share: 1 }]);
+  assert.deepEqual(w.tools, [{ name: 'view', calls: 1 }]);
+  assert.equal(w.toolSuccessRate, 1);
+});
+
 test('prompt modes drive the Autopilot persona', () => {
   const prompt = mode => ({ name: 'github.copilot.user.message', time: at('2026-03-02T23:00:00Z'), attributes: mode ? { 'github.copilot.user.message.agent_mode': mode } : {} });
   const lines = nightLines();
   lines.push(span('invoke_agent', '2026-03-02T22:59:00Z', { 'gen_ai.operation.name': 'invoke_agent' },
-    { events: [prompt('autopilot'), prompt('autopilot'), prompt('autopilot'), prompt('plan'), prompt()] }));
+    { events: [prompt('autopilot'), prompt('autopilot'), prompt('autopilot'), prompt('plan'), prompt(), prompt('interactive')] }));
   const w = wrap(lines);
-  assert.equal(w.prompts, 5);
-  assert.deepEqual(w.modes, { autopilot: 3, plan: 1, interactive: 1 });
+  assert.equal(w.prompts, 6);
+  assert.deepEqual(w.modes, { autopilot: 3, plan: 1, interactive: 2 });
   assert.equal(w.persona.name, 'Autopilot Pilot');
 });
 
