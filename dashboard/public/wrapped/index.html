@@ -2,54 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Copilot Wrapped</title>
-  <link rel="stylesheet" href="../styles.css" />
-  <link rel="stylesheet" href="wrapped.css" />
+  <meta http-equiv="refresh" content="0; url=../#wrapped" />
+  <script>location.replace('../#wrapped');</script>
 </head>
-<body class="wrapped-page">
-  <header class="topbar">
-    <div class="title">
-      <h1>Copilot Wrapped</h1>
-      <div id="source" class="muted">No data loaded</div>
-    </div>
-    <div class="controls">
-      <label id="repoToggle" hidden><input type="checkbox" id="showRepos" /> Show repository names</label>
-      <button id="shareImage" type="button" hidden>Download image</button>
-      <button id="openFile" type="button">Open JSONL…</button>
-      <input type="file" id="fileInput" accept=".jsonl,.json,.ndjson,.log,.txt" hidden />
-      <a class="button" href="../">Dashboard</a>
-    </div>
-  </header>
-
-  <main id="main">
-    <div id="loadError" class="notice" role="alert" hidden></div>
-
-    <section id="loading" class="card loading" role="status" aria-live="polite" hidden>
-      <div class="spinner" aria-hidden="true"></div>
-      <div>
-        <h2 id="loadingTitle">Loading data…</h2>
-        <div id="loadingDetail" class="muted"></div>
-      </div>
-    </section>
-
-    <section id="empty" class="card empty">
-      <h2>Your Copilot year in review</h2>
-      <p>Drop a <code>copilot-otel.jsonl</code> file here, or use <button id="openEmptyFile" type="button">Open JSONL…</button>.
-        A file you opened in the <a href="../">dashboard</a> is reused automatically.</p>
-      <p id="reconnect" hidden><button id="reconnectFile" type="button">Load <span id="reconnectName"></span></button></p>
-      <p>Need an export file? <a href="https://github.com/RHSplinter/copilot-otel-metrics/blob/main/docs/configure-copilot-otel.md">Configure OpenTelemetry for GitHub Copilot</a>.</p>
-      <p>All telemetry is processed in your browser and never uploaded.</p>
-    </section>
-
-    <div id="stories" class="stories" hidden></div>
-    <p id="coverage" class="muted coverage" hidden></p>
-  </main>
-
-  <script src="../otelParser.js"></script>
-  <script src="../charts.js"></script>
-  <script src="../fileAccess.js"></script>
-  <script src="wrapped.js"></script>
-  <script src="app.js"></script>
-</body>
+<body><a href="../#wrapped">Open Copilot Wrapped</a></body>
 </html>

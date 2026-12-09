@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const P = require('../public/otelParser.js');
-const { computeWrapped } = require('../public/wrapped/wrapped.js');
+const { computeWrapped } = require('../public/wrapped.js');
 
 const res = { attributes: { 'service.name': 'github-copilot', 'service.version': '1.0.115-0' } };
 const scope = { name: 'github.copilot' };

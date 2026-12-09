@@ -1,97 +1,23 @@
-/* Copilot Wrapped page: loads a local OTel export and renders story cards from CopilotWrapped.computeWrapped(). */
+/*
+ * Copilot Wrapped view (#wrapped) of the dashboard: renders story cards from CopilotWrapped.computeWrapped()
+ * for records the dashboard has already loaded. Exposes window.WrappedView.
+ */
 (function () {
   'use strict';
 
   const { esc, fmt } = window.Charts;
   const $ = id => document.getElementById(id);
-  const state = { wrapped: null, sourceLabel: '', loadId: 0, controller: null, restoredHandle: null };
+  const state = { records: null, wrapped: null };
 
   const pct = v => Math.round(v * 100) + '%';
   const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
   const dateLabel = t => new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   const dayLabel = iso => new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   const hourLabel = h => new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' });
-  const fmtBytes = n => (n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n > 1e3 ? (n / 1e3).toFixed(1) + ' KB' : n + ' B');
-
-  // ---------------------------------------------------------------------------
-  // Loading
-  // ---------------------------------------------------------------------------
-
-  function showEmpty() {
-    $('loading').hidden = true;
-    $('empty').hidden = false;
-    $('stories').hidden = true;
-    $('coverage').hidden = true;
-    $('shareImage').hidden = true;
-    $('repoToggle').hidden = true;
-  }
 
   function showError(message) {
     $('loadError').textContent = message;
     $('loadError').hidden = false;
-  }
-
-  async function restoreFile() {
-    showEmpty();
-    if (!window.indexedDB) return;
-    try {
-      const handle = await window.FileAccess.restore();
-      if (!handle) return;
-      // Without a user gesture the browser can only use access that was already granted.
-      if (await handle.queryPermission({ mode: 'read' }) === 'granted') return loadFile(null, handle);
-      state.restoredHandle = handle;
-      $('reconnectName').textContent = handle.name;
-      $('reconnect').hidden = false;
-    } catch (_) {
-      // No remembered file; the user can open one.
-    }
-  }
-
-  async function loadFile(file, handle) {
-    const id = ++state.loadId;
-    if (state.controller) state.controller.abort();
-    state.controller = new AbortController();
-    $('loadError').hidden = true;
-    $('empty').hidden = true;
-    $('loading').hidden = false;
-    $('loadingTitle').textContent = `Loading ${handle ? handle.name : file.name}…`;
-    $('loadingDetail').textContent = '';
-    try {
-      if (handle) {
-        if (await handle.requestPermission({ mode: 'read' }) !== 'granted') throw new Error('File access was not granted.');
-        file = await handle.getFile();
-      }
-      const size = file.size;
-      const parsed = await window.CopilotOtel.parseJsonlStream(file.stream(), {
-        signal: state.controller.signal,
-        onProgress({ bytes, lines }) {
-          if (id === state.loadId) $('loadingDetail').textContent = `Read ${fmtBytes(bytes)} / ${fmtBytes(size)} · ${fmt(lines)} lines`;
-        },
-      });
-      if (id !== state.loadId) return;
-      $('loadingDetail').textContent = 'Wrapping up your year…';
-      await new Promise(resolve => setTimeout(resolve, 0));
-      state.wrapped = window.CopilotWrapped.computeWrapped(parsed.records);
-      state.sourceLabel = `${file.name} · ${fmtBytes(size)} (local file)`;
-      $('loading').hidden = true;
-      $('reconnect').hidden = true;
-      render();
-      if (handle && window.indexedDB) window.FileAccess.remember(handle).catch(() => {});
-    } catch (error) {
-      if (id !== state.loadId || error.name === 'AbortError') return;
-      showEmpty();
-      showError(`Unable to load data: ${error.message}`);
-    }
-  }
-
-  async function chooseFile() {
-    if (!window.showOpenFilePicker) return $('fileInput').click();
-    try {
-      const [handle] = await window.showOpenFilePicker({ id: 'copilot-otel', multiple: false });
-      await loadFile(null, handle);
-    } catch (error) {
-      if (error.name !== 'AbortError') showError(`Unable to open file: ${error.message}`);
-    }
   }
 
   // ---------------------------------------------------------------------------
@@ -109,11 +35,31 @@
     return `<div class="hours" role="img" aria-label="Activity by hour of day">${bars}</div><div class="hour-axis muted"><span>${esc(hourLabel(0))}</span><span>${esc(hourLabel(12))}</span><span>${esc(hourLabel(23))}</span></div>`;
   }
 
-  function render() {
+  // Renders Wrapped for the loaded records; the summary is computed once per record set.
+  function render(records, sourceLabel) {
+    if (records !== state.records) {
+      state.records = records;
+      state.wrapped = window.CopilotWrapped.computeWrapped(records);
+    }
+    state.sourceLabel = sourceLabel;
+    draw();
+  }
+
+  function hide() {
+    $('wrapped').hidden = true;
+    $('shareImage').hidden = true;
+    $('repoToggle').hidden = true;
+  }
+
+  function draw() {
     const w = state.wrapped;
-    $('loadError').hidden = true;
+    $('wrapped').hidden = false;
     if (w.empty) {
-      showEmpty();
+      $('stories').hidden = true;
+      $('coverage').hidden = true;
+      $('shareImage').hidden = true;
+      $('repoToggle').hidden = true;
+      $('source').textContent = state.sourceLabel;
       showError('This export has no timestamped model or tool calls to summarize. Try a larger or more recent export.');
       return;
     }
@@ -176,7 +122,6 @@
 
     $('stories').innerHTML = cards.join('');
     $('stories').hidden = false;
-    $('empty').hidden = true;
     $('shareImage').hidden = false;
     $('repoToggle').hidden = !w.repoCount;
     $('coverage').textContent = 'Wrapped covers only what your OTel export recorded: activity before OTel export was enabled, or from clients that ' +
@@ -248,31 +193,8 @@
   // Wiring
   // ---------------------------------------------------------------------------
 
-  $('openFile').addEventListener('click', chooseFile);
-  $('openEmptyFile').addEventListener('click', chooseFile);
-  $('reconnectFile').addEventListener('click', () => state.restoredHandle && loadFile(null, state.restoredHandle));
-  $('fileInput').addEventListener('change', e => {
-    const file = e.target.files[0];
-    e.target.value = '';
-    if (file) loadFile(file, null);
-  });
-  $('showRepos').addEventListener('change', () => state.wrapped && render());
+  $('showRepos').addEventListener('change', () => state.wrapped && !state.wrapped.empty && draw());
   $('shareImage').addEventListener('click', shareImage);
-  document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
-  document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
-  document.addEventListener('drop', async e => {
-    e.preventDefault();
-    document.body.classList.remove('dragging');
-    const file = e.dataTransfer.files[0];
-    const item = e.dataTransfer.items && e.dataTransfer.items[0];
-    if (!file) return;
-    try {
-      const handle = item && item.getAsFileSystemHandle ? await item.getAsFileSystemHandle() : null;
-      await loadFile(handle ? null : file, handle);
-    } catch (error) {
-      showError(`Unable to load data: ${error.message}`);
-    }
-  });
 
-  restoreFile();
+  window.WrappedView = { render, hide };
 })();

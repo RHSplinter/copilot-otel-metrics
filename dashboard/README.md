@@ -58,12 +58,13 @@ Only the selected file handle is stored by supported browsers; the telemetry its
 
 ## Copilot Wrapped
 
-Open **Copilot Wrapped** from the dashboard header, or go to `/wrapped/`, for a story-style summary of an export: active
-days and longest streak, busiest day and hour, favourite models and tools, tokens, lines changed, prompt modes, skills,
-subagents, clients and a playful persona. It reuses the file last opened in the dashboard when the browser allows it.
+Select **Copilot Wrapped** in the header, or open `index.html#wrapped`, for a story-style summary of the loaded export:
+active days and longest streak, busiest day and hour, favourite models and tools, tokens, lines changed, prompt modes,
+skills, subagents, clients and a playful persona. It is a view of the same single-page app, so it reuses the loaded file
+without reading it again; select **Dashboard** to return. `/wrapped/` redirects to it.
 
-- The summary covers the whole export. Activity counts model and tool calls with timestamps; metrics-only exports show no
-  Wrapped. Times use the browser's local time zone.
+- The summary always covers the whole export, regardless of the selected session. Activity counts model and tool calls
+  with timestamps; metrics-only exports show no Wrapped. Times use the browser's local time zone.
 - Repository names are hidden until **Show repository names** is selected.
 - **Download image** creates a PNG in the browser for sharing. It never includes repository names.
 

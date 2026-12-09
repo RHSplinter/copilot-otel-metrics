@@ -154,6 +154,7 @@
     $('empty').hidden = false;
     $('content').hidden = true;
     $('sessionControls').hidden = true;
+    window.WrappedView.hide();
   }
 
   async function downloadSession() {
@@ -221,13 +222,33 @@
     $('sessionTags').innerHTML = s ? s.tags.map(tagHtml).join('') : '';
   }
 
+  const isWrapped = () => location.hash === '#wrapped';
+
+  function updateView() {
+    const wrapped = isWrapped();
+    $('viewToggle').textContent = wrapped ? 'Dashboard' : 'Copilot Wrapped';
+    $('viewToggle').href = wrapped ? '#' : '#wrapped';
+    document.querySelector('.topbar h1').textContent = wrapped ? 'Copilot Wrapped' : 'GitHub Copilot · OpenTelemetry';
+    document.title = wrapped ? 'Copilot Wrapped' : 'Copilot OTel Dashboard';
+  }
+
   function render() {
+    $('empty').hidden = true;
+    if (isWrapped()) {
+      // Wrapped always summarizes the whole export, so the session controls don't apply.
+      $('content').hidden = true;
+      $('sessionControls').hidden = true;
+      $('downloadSession').hidden = true;
+      $('notices').innerHTML = '';
+      window.WrappedView.render(state.records, state.sourceLabel);
+      return;
+    }
+    window.WrappedView.hide();
     const a = window.CopilotOtel.analyze(state.records, { sessionId: $('sessionFilter').value || undefined });
     a.summary.lines = state.parsed.lines;
     a.summary.parseErrors = state.parsed.errors.length;
     window.__analysis = a; // handy for debugging in devtools
 
-    $('empty').hidden = true;
     $('content').hidden = false;
     $('sessionControls').hidden = state.records.length === 0;
     const sessionId = $('sessionFilter').value;
@@ -1059,5 +1080,13 @@
     }
   });
 
+  window.addEventListener('hashchange', () => {
+    updateView();
+    if (!state.parsed) return;
+    $('loadError').hidden = true;
+    render();
+  });
+
+  updateView();
   restoreFile();
 })();
