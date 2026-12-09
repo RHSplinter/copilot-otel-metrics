@@ -1162,8 +1162,8 @@
    */
   function analyzeInteractions(spans, logs) {
     const out = { prompts: 0, promptSources: {}, agentModes: {}, aborts: {}, skillTriggers: {}, skillSources: {} };
-    const visit = (name, a) => {
-      if (!isObject(a)) return;
+    const visit = (name, attrs) => {
+      const a = isObject(attrs) ? attrs : {};
       switch (name) {
         case 'github.copilot.user.message':
           out.prompts++;

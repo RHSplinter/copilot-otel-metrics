@@ -150,12 +150,13 @@ test('counts prompt sources, agent modes, skill triggers and aborts from span ev
       ev('github.copilot.user.message', { 'github.copilot.user.message.source': 'user' }),
       ev('github.copilot.skill.invoked', { 'gen_ai.skill.name': 'review', 'github.copilot.skill.invocation_trigger': 'user-invoked', 'github.copilot.skill.source': 'project' }),
       ev('github.copilot.session.abort', { 'github.copilot.abort_reason': 'user_initiated' }),
+      { name: 'github.copilot.user.message', time: [1790000001, 0] },
     ] } }),
   ];
   const ix = P.analyzeJsonl(jsonl(lines)).interactions;
-  assert.equal(ix.prompts, 3);
-  assert.deepEqual(ix.promptSources, { user: 2, autopilot: 1 });
-  assert.deepEqual(ix.agentModes, { autopilot: 2, 'not set (interactive)': 1 });
+  assert.equal(ix.prompts, 4);
+  assert.deepEqual(ix.promptSources, { user: 2, autopilot: 1, unknown: 1 });
+  assert.deepEqual(ix.agentModes, { autopilot: 2, 'not set (interactive)': 2 });
   assert.deepEqual(ix.skillTriggers, { 'user-invoked': 1 });
   assert.deepEqual(ix.skillSources, { project: 1 });
   assert.deepEqual(ix.aborts, { user_initiated: 1 });
