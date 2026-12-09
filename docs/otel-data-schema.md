@@ -65,6 +65,10 @@ The selected session shows **First seen** and **First activity** separately; **A
 to last recorded activity and does not imply continuous work.
 CLI sessions whose records are all lifecycle spans (start-up only, such as idle background processes) are marked
 empty and omitted from the selector; their telemetry is still included in the **All sessions** analysis.
+VS Code windows are marked empty the same way when none of their records are Copilot telemetry (no `gen_ai.*`,
+`copilot_chat.*`, `github.copilot*`, `copilot.*` or `vscode.chat.*` name or attribute). Other extensions in the same
+extension host share the Copilot Chat OTel exporter and resource `session.id`; for example, C# Dev Kit writes
+`csdevkit.*` spans and the `csdevkit.activity.duration` metric, so a window where only Dev Kit ran still gets a session.
 
 The session dropdown adds a `[Fusion]` tag (and pill badges for the selected session) for Copilot Fusion
 sessions (see below), and `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]` for retired model names; see

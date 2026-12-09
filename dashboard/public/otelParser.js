@@ -774,6 +774,11 @@
     return svc;
   }
 
+  // VS Code's extension host shares the Copilot Chat exporter with other extensions (e.g. C# Dev Kit `csdevkit.*`).
+  const COPILOT_NAME = /^(gen_ai\.|copilot_chat\.|github\.copilot|copilot\.|vscode\.chat\.)/;
+  const isCopilotRecord = r => (typeof r.name === 'string' && COPILOT_NAME.test(r.name)) ||
+    Object.keys(r.attributes || {}).some(k => COPILOT_NAME.test(k));
+
   const DEFAULT_BRANCH = /^(main|master|trunk|develop)$/;
   // Copilot CLI reports app tool names as sha256(name); this is sha256('rename_branch').
   const RENAME_BRANCH_TOOL = new Set(['rename_branch', '91a7f4196598fe2bc70c8910b88b9f7133a421fc7a0ebdb77d15cb9c867c4f84']);
@@ -797,7 +802,8 @@
    * `tags` is `['Fusion', ...legacy variants]` when the session matches the OTel Fusion signature (see fusionEvidence) or
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
    * `first` is the earliest telemetry timestamp; `firstActivity` excludes startup/lifecycle spans except `session.first_turn`.
-   * `empty` is true for CLI sessions with only lifecycle spans and no events, e.g. idle background processes.
+   * `empty` is true for CLI sessions with only lifecycle spans and no events, e.g. idle background processes, and for
+   * VS Code windows with no Copilot telemetry, e.g. only C# Dev Kit spans/metrics sharing the exporter.
    * `client` is the Copilot client that produced the session (see baseClient). A `github-copilot` session without a namespace is
    * the GitHub Copilot app when it has SDK-host provisioning spans (SDK_HOST_SPANS), else the terminal Copilot CLI.
    */
@@ -821,6 +827,7 @@
       const lifecycle = r.kind === 'span' && typeof r.name === 'string' &&
         ((r.name.startsWith('session.') && r.name !== 'session.first_turn') || r.name === 'vscode.agent_host.session');
       if (!lifecycle) s.active = true;
+      if (!s.copilot && isCopilotRecord(r)) s.copilot = true;
       const t = r.time ?? r.start ?? r.end;
       const end = r.time ?? r.end ?? r.start;
       if (Number.isFinite(t)) s.first = s.first === undefined ? t : Math.min(s.first, t);
@@ -864,8 +871,9 @@
     }
     for (const s of list) {
       s.fusion.legacy.sort();
-      s.empty = s.cli && !s.active;
+      s.empty = s.id !== NO_SESSION_ID && (s.cli ? !s.active : !s.copilot);
       delete s.active;
+      delete s.copilot;
       s.client = [...s.clients].map(c => c === CLI_OR_APP ? (s.sdkHost ? CLIENTS.app : CLIENTS.cli) : c).filter((c, i, l) => l.indexOf(c) === i).join(' + ') || undefined;
       delete s.clients;
       delete s.sdkHost;
