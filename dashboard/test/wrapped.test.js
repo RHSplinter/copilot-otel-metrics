@@ -1,0 +1,75 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const P = require('../public/otelParser.js');
+const { computeWrapped } = require('../public/wrapped/wrapped.js');
+
+const res = { attributes: { 'service.name': 'github-copilot', 'service.version': '1.0.115-0' } };
+const scope = { name: 'github.copilot' };
+let n = 0;
+const at = iso => { const ms = Date.parse(iso); return [Math.floor(ms / 1000), (ms % 1000) * 1e6]; };
+const span = (name, startIso, attributes, extra = {}) => ({
+  type: 'span', traceId: 't' + (extra.conv || 'c1'), spanId: 's' + n++, name, kind: 0, startTime: at(startIso),
+  endTime: extra.zeroDuration ? at(startIso) : at(new Date(Date.parse(startIso) + 2000).toISOString()),
+  attributes: { 'gen_ai.conversation.id': extra.conv || 'c1', ...attributes }, status: { code: 0 }, events: extra.events || [],
+  resource: res, instrumentationScope: scope,
+});
+const chat = (iso, model, conv) => span(`chat ${model}`, iso, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': model, 'gen_ai.response.model': model, 'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 10 }, { conv });
+const tool = (iso, name, conv) => span(`execute_tool ${name}`, iso, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': name, 'github.copilot.git.repository': 'https://github.com/octo/app' }, { conv });
+const wrap = lines => computeWrapped(P.parseJsonl(lines.map(l => JSON.stringify(l)).join('\n')).records, { utc: true });
+
+// Two consecutive late-night days, a gap, then one more day.
+const nightLines = () => [
+  chat('2026-03-02T23:00:00Z', 'claude-sonnet-5'),
+  tool('2026-03-02T23:01:00Z', 'bash'),
+  chat('2026-03-03T23:30:00Z', 'claude-sonnet-5'),
+  chat('2026-03-03T23:40:00Z', 'gpt-6-sol'),
+  tool('2026-03-03T23:41:00Z', 'bash'),
+  tool('2026-03-03T23:42:00Z', 'view'),
+  chat('2026-03-05T23:10:00Z', 'claude-sonnet-5', 'c2'),
+  // Auto selection placeholder: not a model call
+  span('chat auto', '2026-03-05T23:09:00Z', { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto' }, { conv: 'c2', zeroDuration: true }),
+];
+
+test('summarizes active days, streaks, rhythm, models, tools and repos', () => {
+  const w = wrap(nightLines());
+  assert.equal(w.empty, false);
+  assert.equal(w.activeDays, 3);
+  assert.equal(w.daysCovered, 4);
+  assert.equal(w.longestStreak, 2);
+  assert.deepEqual(w.busiestDay, { date: '2026-03-03', actions: 4, llmCalls: 2 });
+  assert.equal(w.peakHour, 23);
+  assert.equal(w.favoriteWeekday, 'Tuesday');
+  assert.equal(w.llmCalls, 4);
+  assert.deepEqual(w.models.map(m => [m.name, m.calls]), [['claude-sonnet-5', 3], ['gpt-6-sol', 1]]);
+  assert.deepEqual(w.tools, [{ name: 'bash', calls: 2 }, { name: 'view', calls: 1 }]);
+  assert.equal(w.sessions, 2);
+  assert.deepEqual(w.repos, [{ name: 'octo/app', count: 1 }]);
+  assert.equal(w.persona.name, 'Night Owl');
+});
+
+test('prompt modes drive the Autopilot persona', () => {
+  const prompt = mode => ({ name: 'github.copilot.user.message', time: at('2026-03-02T23:00:00Z'), attributes: mode ? { 'github.copilot.user.message.agent_mode': mode } : {} });
+  const lines = nightLines();
+  lines.push(span('invoke_agent', '2026-03-02T22:59:00Z', { 'gen_ai.operation.name': 'invoke_agent' },
+    { events: [prompt('autopilot'), prompt('autopilot'), prompt('autopilot'), prompt('plan'), prompt()] }));
+  const w = wrap(lines);
+  assert.equal(w.prompts, 5);
+  assert.deepEqual(w.modes, { autopilot: 3, plan: 1, interactive: 1 });
+  assert.equal(w.persona.name, 'Autopilot Pilot');
+});
+
+test('reports an empty result without timestamped model or tool calls', () => {
+  assert.deepEqual(wrap([span('session.start', '2026-03-02T10:00:00Z', {})]), { empty: true });
+});
+
+test('counts VS Code SDK file exports', () => {
+  const text = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');
+  const w = computeWrapped(P.parseJsonl(text).records, { utc: true });
+  assert.equal(w.llmCalls, 1);
+  assert.equal(w.toolCalls, 1);
+  assert.equal(w.linesAdded, 15);
+  assert.deepEqual(w.clients, [{ name: 'VS Code (Copilot Chat)', count: 1 }]);
+});

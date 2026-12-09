@@ -34,7 +34,8 @@ code { font-family: var(--mono); font-size: 12px; }
 .title { flex: 1 0 300px; min-width: 0; }
 #source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .controls { display: flex; gap: 10px; align-items: center; min-width: 0; }
-.controls > button { flex-shrink: 0; white-space: nowrap; }
+.controls > button, .controls > .button { flex-shrink: 0; white-space: nowrap; }
+.controls > .button { text-decoration: none; }
 .controls label { display: flex; gap: 6px; align-items: center; color: var(--muted); min-width: 0; }
 #sessionControls { white-space: nowrap; }
 #sessionFilter { min-width: 0; max-width: min(35vw, 640px); text-overflow: ellipsis; }
