@@ -20,21 +20,71 @@ jobs:
   test:
     uses: ./.github/workflows/dashboard-tests.yml
 
-  deploy:
+  build:
     needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dashboard/public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d #v6.0.0
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 #v5.0.0
-        with:
-          path: dashboard/public
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 #v5.0.1
+      - name: Deploy to GitHub Pages
         id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+  
+      - name: Smoke test
+        shell: bash
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          fail() {
+            printf '::error::%s\n' "$1" >&2
+            printf '**Dashboard smoke test failed:** %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+
+          fetch() {
+            local errors="$RUNNER_TEMP/dashboard-curl-errors.log"
+            curl --fail --silent --show-error --location --max-time 15 \
+              --retry 4 --retry-all-errors --retry-delay 3 --stderr "$errors" "$@" ||
+              fail "Could not fetch $1: $(tail -n 1 "$errors")"
+          }
+
+          page="$RUNNER_TEMP/dashboard.html"
+          fetch "$PAGE_URL" --output "$page"
+          for marker in 'id="openFile"' 'id="sessionFilter"' 'id="tokensByModel"' 'src="app.js"' 'href="styles.css"'; do
+            if ! grep -Fq "$marker" "$page"; then
+              fail "Dashboard at $PAGE_URL is missing $marker"
+            fi
+          done
+
+          check_asset() {
+            local asset=$1 expected_type=$2 content_type
+            content_type=$(fetch "${PAGE_URL%/}/$asset" --output /dev/null --write-out '%{content_type}')
+            if [[ "$content_type" != *"$expected_type"* ]]; then
+              fail "$asset returned '$content_type', expected $expected_type"
+            fi
+          }
+          check_asset app.js javascript
+          check_asset styles.css text/css
+          printf '**Dashboard smoke test passed:** [Dashboard](%s) contains the expected markup and serves its JavaScript and stylesheet with the expected content types.\n' "$PAGE_URL" >> "$GITHUB_STEP_SUMMARY"
