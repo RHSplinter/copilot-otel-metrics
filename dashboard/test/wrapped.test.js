@@ -152,7 +152,7 @@ function tourPlayer() {
   const nodes = new Map(), frames = new Map();
   const node = key => {
     if (!nodes.has(key)) nodes.set(key, {
-      style: {}, dataset: {}, classList: { toggle() {} }, setAttribute() {},
+      style: {}, dataset: {}, classList: { toggle(name, on) { this[name] = on; } }, setAttribute() {},
       addEventListener(event, fn) { this[event] = fn; },
     });
     return nodes.get(key);
@@ -164,16 +164,17 @@ function tourPlayer() {
   deck.querySelectorAll = s => s === '.slide' ? slides : [];
   const stories = node('stories');
   stories.querySelector = () => deck;
+  const animationTarget = () => ({ effects: [], animate(keyframes) {
+    const effect = { keyframes, cancelled: false, cancel() { this.cancelled = true; } };
+    this.effects.push(effect);
+    return effect;
+  } });
   Object.defineProperty(stories, 'innerHTML', { set(html) {
     slides.length = 0;
     for (const [, index] of html.matchAll(/data-go="(\d+)"/g)) {
       const counter = { dataset: { count: '120', prefix: '+' }, textContent: '+120' };
-      const lights = { effects: [], animate() {
-        const effect = { cancel() { this.cancelled = true; } };
-        this.effects.push(effect);
-        return effect;
-      } };
-      slides.push({ ...node(index), inert: true, counter, lights, animate: lights.animate.bind(lights),
+      const lights = animationTarget();
+      slides.push({ ...node(index), ...animationTarget(), inert: true, counter, lights,
         querySelector: () => lights,
         querySelectorAll: selector => selector === '[data-count]' ? [counter] : [],
       });
@@ -221,6 +222,30 @@ test('back and restart replay a slide, but staying on the current slide does not
   assert.equal(frames.size, 1);
   advance(2000);
   assert.equal(poster.textContent, '+120');
+});
+
+test('a long jump fades the outgoing slide over the destination until navigation interrupts it', () => {
+  const { node, document, slides } = tourPlayer();
+  const track = node('.deck-track');
+  const first = slides[0], last = slides.at(-1), offset = (slides.length - 1) * 100;
+  document.keydown({ key: 'End', target: {}, preventDefault() {} });
+
+  assert.equal(track.classList.glide, false);
+  assert.equal(track.style.transform, `translateX(-${offset}%)`);
+  assert.deepEqual(slides.filter(slide => !slide.inert), [last]);
+  assert.ok(slides.slice(1, -1).every(slide => !slide.lights.effects.length));
+  assert.equal(first.lights.effects[0].cancelled, true);
+  assert.equal(last.counter.textContent, '+0');
+  const [fade] = first.effects;
+  assert.equal(fade.cancelled, false);
+  assert.deepEqual(Array.from(fade.keyframes, f => [f.transform, f.opacity]), [
+    [`translateX(${offset}%)`, 1], [`translateX(${offset}%)`, 0],
+  ]);
+
+  node('.deck-prev').click();
+  assert.equal(fade.cancelled, true);
+  assert.equal(track.classList.glide, true);
+  assert.equal(slides.at(-2).inert, false);
 });
 
 test('leaving Wrapped or enabling reduced motion settles an interrupted count', () => {
