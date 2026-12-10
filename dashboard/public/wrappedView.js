@@ -9,7 +9,8 @@
   const $ = id => document.getElementById(id);
   const DAY_MS = 86400000;
   const state = { records: null, wrapped: null, index: 0, slides: [] };
-  const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let endVisit;
 
   const pct = v => Math.round(v * 100) + '%';
   const plural = (n, word, many) => `${fmt(n)} ${n === 1 ? word : many || word + 's'}`;
@@ -83,7 +84,7 @@
 
   function equalizer(w) {
     const max = Math.max(...w.hours) || 1;
-    const bars = w.hours.map((n, h) => `<div class="bar${h === w.peakHour ? ' peak' : ''}" style="--h:${Math.max(3, n / max * 100).toFixed(1)}%;--i:${h}" title="${esc(hourLabel(h))}: ${esc(plural(n, 'call'))}"></div>`).join('');
+    const bars = w.hours.map((n, h) => `<div class="bar${h === w.peakHour ? ' peak' : ''}" style="--h:${Math.max(3, n / max * 100).toFixed(1)}%" title="${esc(hourLabel(h))}: ${esc(plural(n, 'call'))}"></div>`).join('');
     return `<div class="equalizer reveal" role="img" aria-label="Activity by hour of day, peaking at ${esc(hourLabel(w.peakHour))}">${bars}</div>
       <div class="hour-axis"><span>${esc(hourLabel(0))}</span><span>${esc(hourLabel(12))}</span><span>${esc(hourLabel(23))}</span></div>`;
   }
@@ -196,37 +197,87 @@
   // Deck
   // ---------------------------------------------------------------------------
 
-  function countUp(slide) {
-    if (slide.dataset.counted) return;
-    slide.dataset.counted = '1';
-    if (reducedMotion() || !window.requestAnimationFrame) return;
-    for (const el of slide.querySelectorAll('[data-count]')) {
-      const target = Number(el.dataset.count), prefix = el.dataset.prefix || '';
-      if (!target) continue;
-      const start = performance.now();
-      const step = now => {
-        const p = Math.min(1, (now - start) / 900);
-        el.textContent = prefix + fmt(p < 1 ? Math.round(target * (1 - Math.pow(1 - p, 3))) : target);
-        if (p < 1) requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
+  function stopPlayback() {
+    endVisit?.();
+    endVisit = null;
+  }
+
+  function playSlide(slide, previous, distance) {
+    stopPlayback();
+    if (motionPreference?.matches) return;
+
+    const effects = [];
+    if (slide.animate) {
+      const direction = Math.sign(distance) || 1;
+      const animate = (el, frames, duration, delay = 0) => effects.push(el.animate(frames, {
+        duration, delay, easing: 'cubic-bezier(.22,.75,.22,1)', fill: 'backwards',
+      }));
+      // Dissolve directly to a distant stop instead of flying past every slide in between.
+      if (previous && Math.abs(distance) > 1) {
+        const transform = `translateX(${distance * 100}%)`;
+        animate(previous, [{ transform, opacity: 1, zIndex: 1 }, { transform, opacity: 0, zIndex: 1 }], 360);
+      }
+      animate(slide.querySelector('.stage-lights'), [
+        { transform: `translateX(${direction * 10}%) rotate(${direction * 6}deg) scale(1.12)`, opacity: .35 },
+        { transform: 'none', opacity: 1 },
+      ], 1250);
+      slide.querySelectorAll('.reveal').forEach((el, i) => animate(el, [
+        { transform: `perspective(800px) translate3d(${direction * 22}px, 16px, -38px) rotateY(${-direction * 4}deg)`, opacity: 0 },
+        { transform: 'none', opacity: 1 },
+      ], 640, Math.min(i, 6) * 55));
+      slide.querySelectorAll('.equalizer .bar').forEach((el, i) => animate(el, [
+        { transform: 'scaleY(0)' }, { transform: 'scaleY(1)' },
+      ], 680, 140 + i * 18));
     }
+
+    const counters = Array.from(slide.querySelectorAll('[data-count]'), el => ({
+      el, target: Number(el.dataset.count), prefix: el.dataset.prefix,
+    })).filter(c => c.target);
+    const setCounts = progress => {
+      for (const { el, target, prefix } of counters) {
+        el.textContent = prefix + fmt(progress < 1 ? Math.round(target * progress) : target);
+      }
+    };
+    let frame;
+    if (window.requestAnimationFrame && counters.length) {
+      const start = performance.now();
+      const tick = now => {
+        const t = Math.min(1, Math.max(0, (now - start) / 950));
+        setCounts(1 - (1 - t) ** 3);
+        frame = t < 1 ? window.requestAnimationFrame(tick) : null;
+      };
+      setCounts(0);
+      frame = window.requestAnimationFrame(tick);
+    }
+    endVisit = () => {
+      for (const effect of effects) effect.cancel();
+      if (frame != null) {
+        window.cancelAnimationFrame(frame);
+        setCounts(1);
+      }
+    };
   }
 
   function go(index) {
     const deck = $('stories').querySelector('.deck');
     if (!deck) return;
     const count = state.slides.length;
-    state.index = Math.max(0, Math.min(count - 1, index));
-    const i = state.index;
-    deck.querySelector('.deck-track').style.transform = `translateX(${-i * 100}%)`;
-    deck.querySelectorAll('.slide').forEach((slide, n) => {
+    const i = Math.max(0, Math.min(count - 1, index));
+    const distance = i - state.index;
+    const slides = deck.querySelectorAll('.slide');
+    const previous = deck.querySelector('.is-active');
+    const track = deck.querySelector('.deck-track');
+    track.classList.toggle('glide', previous !== null && Math.abs(distance) <= 1);
+    track.style.transform = `translateX(${-i * 100}%)`;
+    if (previous === slides[i]) return; // A cancelled drag still needs to snap back.
+    state.index = i;
+    slides.forEach((slide, n) => {
       const active = n === i;
       slide.classList.toggle('is-active', active);
       slide.setAttribute('aria-hidden', String(!active));
       slide.inert = !active;
-      if (active) countUp(slide);
     });
+    playSlide(slides[i], previous, distance);
     deck.querySelectorAll('.deck-pip').forEach((pip, n) => {
       pip.classList.toggle('done', n < i);
       pip.classList.toggle('active', n === i);
@@ -300,14 +351,17 @@
   }
 
   function hide() {
+    stopPlayback();
     $('wrapped').hidden = true;
     $('shareImage').hidden = true;
   }
 
   function draw() {
+    stopPlayback();
     const w = state.wrapped;
     $('wrapped').hidden = false;
     if (w.empty) {
+      state.slides = [];
       $('stories').hidden = true;
       $('coverage').hidden = true;
       $('shareImage').hidden = true;
@@ -322,7 +376,7 @@
     $('stories').innerHTML = `<div class="deck" role="region" aria-roledescription="carousel" aria-label="Your Copilot World Tour">
       <div class="deck-progress">${state.slides.map((s, i) => `<button type="button" class="deck-pip" data-go="${i}" aria-label="Slide ${i + 1}: ${esc(s.title)}"><span></span></button>`).join('')}</div>
       <div class="deck-viewport">
-        <div class="deck-track">${state.slides.map((s, i) => `<section class="slide slide-${s.theme}" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${count}: ${esc(s.title)}"><div class="slide-body">${s.html}</div></section>`).join('')}</div>
+        <div class="deck-track">${state.slides.map((s, i) => `<section class="slide slide-${s.theme}" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${count}: ${esc(s.title)}"><div class="stage-lights" aria-hidden="true"></div><div class="slide-body">${s.html}</div></section>`).join('')}</div>
       </div>
       <div class="deck-nav">
         <button type="button" class="deck-prev" aria-label="Previous slide">‹</button>
@@ -330,10 +384,10 @@
         <button type="button" class="deck-next" aria-label="Next slide">›</button>
       </div>
     </div>`;
+    $('stories').hidden = false;
     wireDeck($('stories').querySelector('.deck'));
     go(state.index);
 
-    $('stories').hidden = false;
     $('shareImage').hidden = false;
     $('coverage').textContent = 'Wrapped covers only what your OTel export recorded: activity before OTel export was enabled, or from clients that ' +
       'export different telemetry, is not included. Days and hours use your local time zone.';
@@ -413,6 +467,7 @@
   // ---------------------------------------------------------------------------
 
   $('shareImage').addEventListener('click', shareImage);
+  motionPreference?.addEventListener?.('change', e => { if (e.matches) stopPlayback(); });
   document.addEventListener('keydown', e => {
     if ($('wrapped').hidden || !state.slides.length || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.target.closest && e.target.closest('input, textarea, select')) return;

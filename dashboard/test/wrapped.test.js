@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const P = require('../public/otelParser.js');
 const { computeWrapped } = require('../public/wrapped.js');
 
@@ -145,4 +146,96 @@ test('counts VS Code SDK file exports', () => {
   assert.equal(w.toolCalls, 1);
   assert.equal(w.linesAdded, 15);
   assert.deepEqual(w.clients, [{ name: 'VS Code (Copilot Chat)', count: 1 }]);
+});
+
+function tourPlayer() {
+  const nodes = new Map(), frames = new Map();
+  const node = key => {
+    if (!nodes.has(key)) nodes.set(key, {
+      style: {}, dataset: {}, classList: { toggle() {} }, setAttribute() {},
+      addEventListener(event, fn) { this[event] = fn; },
+    });
+    return nodes.get(key);
+  };
+  const summary = wrap(nightLines());
+  const slides = [];
+  const deck = node('deck');
+  deck.querySelector = s => s === '.is-active' ? slides.find(slide => !slide.inert) || null : node(s);
+  deck.querySelectorAll = s => s === '.slide' ? slides : [];
+  const stories = node('stories');
+  stories.querySelector = () => deck;
+  Object.defineProperty(stories, 'innerHTML', { set(html) {
+    slides.length = 0;
+    for (const [, index] of html.matchAll(/data-go="(\d+)"/g)) {
+      const counter = { dataset: { count: '120', prefix: '+' }, textContent: '+120' };
+      const lights = { effects: [], animate() {
+        const effect = { cancel() { this.cancelled = true; } };
+        this.effects.push(effect);
+        return effect;
+      } };
+      slides.push({ ...node(index), inert: true, counter, lights, animate: lights.animate.bind(lights),
+        querySelector: () => lights,
+        querySelectorAll: selector => selector === '[data-count]' ? [counter] : [],
+      });
+    }
+  } });
+  let nextFrame = 0;
+  const preference = { ...node('motion'), matches: false };
+  const window = {
+    Charts: { fmt: String, esc: String }, CopilotWrapped: { computeWrapped: () => summary },
+    matchMedia: () => preference,
+    requestAnimationFrame: fn => { frames.set(++nextFrame, fn); return nextFrame; },
+    cancelAnimationFrame: id => frames.delete(id),
+  };
+  const document = { ...node('document'), getElementById: node };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/wrappedView.js'), 'utf8'), {
+    document, window, performance: { now: () => 0 },
+  });
+  window.WrappedView.render([], 'tour');
+  return { node, deck, document, slides, frames, preference, view: window.WrappedView, advance(ms) {
+    for (const [id, fn] of [...frames]) { frames.delete(id); fn(ms); }
+  } };
+}
+
+test('back and restart replay a slide, but staying on the current slide does not', () => {
+  const { node, deck, document, slides, frames, advance } = tourPlayer();
+  const { counter: poster, lights } = slides[0];
+  advance(2000);
+  assert.equal(poster.textContent, '+120');
+  node('.deck-next').click();
+  node('.deck-prev').click();
+  assert.equal(poster.textContent, '+0');
+  assert.equal(lights.effects[0].cancelled, true);
+  assert.equal(lights.effects.length, 2);
+  assert.equal(frames.size, 1);
+  advance(400);
+  const midway = poster.textContent;
+  assert.ok(+midway > 0 && +midway < 120);
+  document.keydown({ key: 'Home', target: {}, preventDefault() {} });
+  assert.equal(poster.textContent, midway);
+  assert.equal(lights.effects.length, 2);
+  for (let i = 1; i < slides.length; i++) node('.deck-next').click();
+  deck.click({ target: { closest: () => ({ dataset: { action: 'restart' } }) } });
+  assert.equal(poster.textContent, '+0');
+  assert.equal(lights.effects.length, 3);
+  assert.equal(frames.size, 1);
+  advance(2000);
+  assert.equal(poster.textContent, '+120');
+});
+
+test('leaving Wrapped or enabling reduced motion settles an interrupted count', () => {
+  const { node, slides, frames, preference, view } = tourPlayer();
+  view.hide();
+  assert.equal(frames.size, 0);
+  assert.equal(slides[0].counter.textContent, '+120');
+  view.render([], 'tour');
+  assert.equal(slides[0].counter.textContent, '+0');
+  preference.matches = true;
+  preference.change(preference);
+  assert.equal(slides[0].counter.textContent, '+120');
+  node('.deck-next').click();
+  node('.deck-prev').click();
+  assert.equal(slides[0].counter.textContent, '+120');
+  assert.equal(slides[1].lights.effects.length, 0);
+  assert.equal(frames.size, 0);
 });
