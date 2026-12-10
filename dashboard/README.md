@@ -76,8 +76,10 @@ loaded export. Each slide is one moment of "The Copilot World Tour":
 | Encore | Your band act and genre, with the evidence behind it |
 
 Slides without data are skipped. Swipe, tap the left or right edge, use the arrow, Home and End keys, the progress pips
-or the previous and next buttons to move through the deck. It is a view of the same single-page app, so it reuses the
-loaded file without reading it again; select **Dashboard** to return. `/wrapped/` redirects to it.
+or the previous and next buttons to move through the deck. Stage lights, reveals and counters replay whenever you
+revisit a slide or select **Play it again** on the Encore slide. With reduced motion enabled, slides show their final
+values immediately and switch without animation. Wrapped reuses the loaded file without reading it again;
+select **Dashboard** to return. `/wrapped/` redirects to Wrapped.
 
 - The summary always covers the whole export, regardless of the selected session. Activity counts model and tool calls
   with timestamps, including the lineup and tool rankings. Aggregate token totals can still appear, but metrics-only
