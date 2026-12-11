@@ -581,6 +581,94 @@ function realCharts() {
   return self.Charts;
 }
 
+test('Tokens by model omits routing names without changing call counts or latency', async () => {
+  const routingModels = ['auto', 'hydrafusion', 'hydrafusion-max'];
+  const lines = [...routingModels, 'auto'].map((model, i) => JSON.stringify({
+    type: 'span', traceId: 'trace', spanId: `call-${i}`, name: `chat ${model}`,
+    startTime: [1791969000 + i, 0], endTime: [1791969001 + i, 0],
+    resource: { attributes: { 'service.name': 'github-copilot' } },
+    attributes: {
+      'gen_ai.operation.name': 'chat', 'gen_ai.request.model': model,
+      'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 10,
+      ...(i === routingModels.length && { 'gen_ai.response.model': 'gpt-4o' }),
+    },
+  }));
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('routing-models.jsonl', lines.join('\n')));
+
+  const tokens = ui.get('tokensByModel').innerHTML;
+  assert.ok(tokens.includes('>gpt-4o</div>'), 'a concrete response model is shown even when the request uses Auto');
+  for (const model of routingModels) {
+    assert.ok(!tokens.includes(`>${model}</div>`), `${model} is hidden in the token chart`);
+    assert.ok(ui.get('callsByModel').innerHTML.includes(`>${model}</div>`));
+    assert.ok(ui.get('latency').innerHTML.includes(`>${model}</td>`));
+  }
+  assert.equal(ui.window.__analysis.summary.inputTokens, 400);
+});
+
+test('Next Edit Suggestions models are shown in their own card, not in the model charts', async () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  assert.match(html, /<section class="card" id="nesCard" hidden>/);
+  const res = { attributes: { 'service.name': 'copilot-chat' } };
+  const event = (model, inTok, outTok, responseModel) => JSON.stringify({ hrTime: [1791969000, 0], resource: res,
+    attributes: { 'event.name': 'gen_ai.client.inference.operation.details', 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': model, 'gen_ai.response.model': responseModel, 'gen_ai.usage.input_tokens': inTok, 'gen_ai.usage.output_tokens': outTok } });
+  const hist = (name, model, value, attrs) => JSON.stringify({ type: 'metric', name, unit: 's', resource: res,
+    dataPoints: [{ attributes: { 'gen_ai.request.model': model, ...attrs }, startTime: [1791969000, 0], endTime: [1791969100, 0], value }] });
+  const lines = [event('copilot-nes-pandia-25', 2000, 60, 'claude-opus-5.5'), event('gpt-4o', 1000, 40, 'copilot-nes-pandia-25'), event('claude-opus-5.5', 500, 50),
+    hist('gen_ai.client.operation.duration', 'copilot-nes-pandia-25', { count: 2, sum: 1, max: 0.6 }),
+    hist('gen_ai.client.operation.duration', 'claude-opus-5.5', { count: 1, sum: 3, max: 3 })];
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('nes.jsonl', lines.join('\n')));
+  assert.equal(ui.get('nesCard').hidden, false);
+  for (const id of ['tokensByModel', 'callsByModel', 'latency']) {
+    assert.match(ui.get(id).innerHTML, /claude-opus-5\.5/);
+    assert.doesNotMatch(ui.get(id).innerHTML, /copilot-nes/, `${id} excludes NES models`);
+  }
+  assert.match(ui.get('nesTokens').innerHTML, /copilot-nes-pandia-25/);
+  assert.doesNotMatch(ui.get('nesTokens').innerHTML + ui.get('nesTable').innerHTML, /claude/);
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-pandia-25[\s\S]*>2<[\s\S]*>1,500<[\s\S]*>50<[\s\S]*500 ms/);
+  assert.match(ui.get('kpis').innerHTML, />3<\/div><div class="sub">1 model\(s\) \+ 1 NES</);
+
+  const durationOnly = hist('gen_ai.client.operation.duration', 'copilot-nes-lysithea-24', { count: 4, sum: 3, max: 1 });
+  await select(ui, localFile('mixed-nes.jsonl', [...lines, durationOnly].join('\n')));
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-pandia-25/);
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-lysithea-24<\/td><td class="num">4<\/td><td class="num">–<\/td><td class="num">–<\/td><td class="num">750 ms<\/td>/);
+  assert.doesNotMatch(ui.get('nesTokens').innerHTML, /copilot-nes-lysithea-24/);
+  assert.match(ui.get('kpis').innerHTML, /LLM calls<\/div><div class="value">7<\/div><div class="sub">1 model\(s\) \+ 2 NES</);
+  assert.match(ui.get('kpis').innerHTML, /Input tokens<\/div><div class="value">3,500<\/div><div class="sub">1,167 per call</);
+  assert.equal(ui.window.__analysis.timeline.buckets.reduce((sum, bucket) => sum + bucket.llmCalls, 0), 3);
+
+  await select(ui, localFile('latency-only.jsonl', durationOnly));
+  assert.equal(ui.get('nesCard').hidden, false);
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-lysithea-24/);
+  assert.doesNotMatch(ui.get('latency').innerHTML, /copilot-nes/);
+  assert.match(ui.get('kpis').innerHTML, /LLM calls<\/div><div class="value">4<\/div><div class="sub">0 model\(s\) \+ 1 NES</);
+
+  const tokenUsage = hist('gen_ai.client.token.usage', 'copilot-nes-lysithea-24', { count: 4, sum: 400, max: 100 });
+  await select(ui, localFile('metrics-only.jsonl', [durationOnly, tokenUsage].join('\n')));
+  assert.equal(ui.window.__analysis.summary.llmCalls, 4, 'duration metrics do not duplicate calls counted from token usage');
+
+  const outputOnly = hist('gen_ai.client.token.usage', 'copilot-nes-lysithea-24', { count: 4, sum: 50, max: 20 },
+    { 'gen_ai.token.type': 'output', 'gen_ai.response.model': 'gpt-4o' });
+  await select(ui, localFile('output-only.jsonl', [outputOnly, durationOnly].join('\n')));
+  assert.match(ui.get('kpis').innerHTML, /LLM calls<\/div><div class="value">4<\/div><div class="sub">0 model\(s\) \+ 1 NES</);
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-lysithea-24<\/td><td class="num">4<\/td>/);
+  assert.match(ui.get('nesTokens').innerHTML, /50 out/);
+
+  const aliased = event('copilot-nes-pandia-25', 100, 10, 'copilot-nes-lysithea-24');
+  await select(ui, localFile('aliased-nes.jsonl', [aliased, durationOnly].join('\n')));
+  assert.equal(ui.window.__analysis.summary.llmCalls, 1, 'a duration series keyed by the other NES ID does not add calls');
+  assert.match(ui.get('nesTable').innerHTML, /750 ms/, 'duration remains visible without adding to the total');
+
+  const durationWithAlias = hist('gen_ai.client.operation.duration', 'copilot-nes-lysithea-24', { count: 1, sum: 0.8, max: 0.8 },
+    { 'gen_ai.response.model': 'copilot-nes-pandia-25' });
+  await select(ui, localFile('aliased-duration.jsonl', [event('copilot-nes-pandia-25', 100, 10), durationWithAlias].join('\n')));
+  assert.equal(ui.window.__analysis.summary.llmCalls, 1, 'a call counted under either NES ID on a duration series is not added again');
+
+  await select(ui, localFile('plain.jsonl', event('claude-opus-5.5', 1, 1)));
+  assert.equal(ui.get('nesCard').hidden, true);
+});
+
 test('Fusion panel sits below the KPIs, visualizes escaped model activity and clears on session switch', async () => {
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   const at = id => html.indexOf(`id="${id}"`);

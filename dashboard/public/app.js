@@ -285,8 +285,16 @@
     return `<div class="kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`;
   }
 
+  function modelCountLabel({ byModel, latency }) {
+    const nes = new Set(byModel.filter(m => m.nes).map(m => m.model));
+    const otherModels = byModel.length - nes.size;
+    for (const l of latency) if (l.fallbackCalls) nes.add(l.model);
+    return `${otherModels} model(s)` + (nes.size ? ` + ${nes.size} NES` : '');
+  }
+
   function renderKpis(a) {
     const s = a.summary;
+    const { usageCalls } = a.llm;
     const editsAcc = a.edits.bySource.reduce((t, x) => t + x.accepted, 0);
     const editsRej = a.edits.bySource.reduce((t, x) => t + x.rejected, 0);
     // Copilot CLI / agent host sessions emit no session-start events, edit outcomes or per-session line counts
@@ -295,9 +303,9 @@
     $('kpis').innerHTML = [
       cliSession ? '' : kpi('Chat sessions', fmt(s.chatSessions), `${s.sessions} window/CLI session(s)`),
       kpi('Agent invocations', fmt(a.agent.invocations), a.agent.avgTurnsPerInvocation ? `${a.agent.avgTurnsPerInvocation.toFixed(1)} turns avg` : ''),
-      kpi('LLM calls', fmt(s.llmCalls), `${Object.keys(a.llm.byModel).length} model(s)`),
-      kpi('Input tokens', fmt(s.inputTokens), s.llmCalls ? `${fmt(s.inputTokens / s.llmCalls, 0)} per call` : ''),
-      kpi('Output tokens', fmt(s.outputTokens), s.llmCalls ? `${fmt(s.outputTokens / s.llmCalls, 0)} per call` : ''),
+      kpi('LLM calls', fmt(s.llmCalls), modelCountLabel(a.llm)),
+      kpi('Input tokens', fmt(s.inputTokens), usageCalls ? `${fmt(s.inputTokens / usageCalls, 0)} per call` : ''),
+      kpi('Output tokens', fmt(s.outputTokens), usageCalls ? `${fmt(s.outputTokens / usageCalls, 0)} per call` : ''),
       kpi('Tool calls', fmt(s.toolCalls), s.toolCalls ? `${pct((s.toolCalls - s.toolFailures) / s.toolCalls)} success` : ''),
       cliSession ? '' : kpi('Lines added / removed', `+${fmt(s.linesAdded)} / −${fmt(s.linesRemoved)}`, 'accepted agent edits'),
       cliSession ? '' : kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
@@ -821,12 +829,15 @@
 
   function renderLlm(a) {
     $('llmSource').textContent = 'from ' + a.sources.llm;
-    const models = a.llm.byModel;
-    hbar($('tokensByModel'), models.map(m => ({
+    const models = a.llm.byModel.filter(m => !m.nes);
+    const tokenBars = list => list.map(m => ({
       label: m.model,
       values: [m.inputTokens, m.outputTokens],
       text: `<span class="sub-val">${esc(fmt(m.inputTokens))} in</span><span class="sub-val">${esc(fmt(m.outputTokens))} out${m.inputTokens ? ` · ${esc(pct(m.outputTokens / m.inputTokens))}` : ''}</span>`,
-    })), [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c3)' }], { independent: true });
+    }));
+    const tokenSeries = [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c3)' }];
+    const tokenModels = models.filter(m => !/^(?:auto|hydrafusion|hydrafusion-max)$/i.test(m.model));
+    hbar($('tokensByModel'), tokenBars(tokenModels), tokenSeries, { independent: true });
     donut($('callsByModel'), models.map(m => ({ label: m.model, value: m.calls })));
     countBars($('finishReasons'), a.llm.finishReasons, { color: 'var(--c3)', empty: 'No finish reasons recorded' });
     countBars($('errors'), a.errors, { color: 'var(--c6)', empty: 'No errors 🎉' });
@@ -836,7 +847,26 @@
       { key: 'avgDurationS', label: 'Avg duration', num: true, render: r => secs(r.avgDurationS) },
       { key: 'maxDurationS', label: 'Max', num: true, render: r => secs(r.maxDurationS) },
       { key: 'avgTtftS', label: 'Avg time to first token', num: true, render: r => secs(r.avgTtftS) },
-    ], a.llm.latency, { empty: 'No latency metrics (gen_ai.client.operation.duration)' });
+    ], a.llm.latency.filter(l => !l.nes), { empty: 'No latency metrics (gen_ai.client.operation.duration)' });
+
+    const nesUsage = new Map(a.llm.byModel.filter(m => m.nes).map(m => [m.model, m]));
+    const nesLatency = new Map(a.llm.latency.filter(l => l.nes).map(l => [l.model, l]));
+    const nesModels = [...new Set([...nesUsage.keys(), ...nesLatency.keys()])];
+    $('nesCard').hidden = !nesModels.length;
+    hbar($('nesTokens'), tokenBars([...nesUsage.values()]), tokenSeries, { independent: true, empty: 'No Next Edit Suggestions token usage recorded' });
+    table($('nesTable'), [
+      { key: 'model', label: 'Model' },
+      { key: 'calls', label: 'Calls', num: true },
+      { key: 'avgIn', label: 'Avg input tokens', num: true, render: r => fmt(r.avgIn, 0) },
+      { key: 'avgOut', label: 'Avg output tokens', num: true, render: r => fmt(r.avgOut, 0) },
+      { key: 'avgDurationS', label: 'Avg duration', num: true, render: r => secs(r.avgDurationS) },
+      { key: 'avgTtftS', label: 'Avg time to first token', num: true, render: r => secs(r.avgTtftS) },
+    ], nesModels.map(model => {
+      const m = nesUsage.get(model);
+      const l = nesLatency.get(model);
+      return { model, calls: l?.fallbackCalls ?? m?.calls, avgIn: m?.calls ? m.inputTokens / m.calls : undefined,
+        avgOut: m?.calls ? m.outputTokens / m.calls : undefined, avgDurationS: l?.avgDurationS, avgTtftS: l?.avgTtftS };
+    }), { empty: 'No Next Edit Suggestions calls' });
   }
 
   function renderTools(a) {
