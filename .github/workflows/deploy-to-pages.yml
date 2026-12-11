@@ -14,13 +14,14 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   test:
     uses: ./.github/workflows/dashboard-tests.yml
 
-  build:
+  package:
+    name: Package dashboard
     needs: test
     runs-on: ubuntu-latest
     permissions:
@@ -30,7 +31,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       
-      - name: Configure GitHub Pages
+      - name: Setup GitHub Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       
       - name: Upload Pages artifact
@@ -39,7 +40,7 @@ jobs:
           path: dashboard/public
 
   deploy:
-    needs: build
+    needs: package
     runs-on: ubuntu-latest
     permissions:
       pages: write
