@@ -37,6 +37,8 @@ line must fit in memory.
 - VS Code uses Next Edit Suggestions models (`copilot-nes-*`, e.g. `copilot-nes-pandia-25`) to generate inline code
   suggestions. They are shown in a separate **Next Edit Suggestions models** card instead of the per-model charts;
   totals and the activity timeline still include them.
+- **Tokens by model** omits the routing names `auto`, `hydrafusion`, and `hydrafusion-max`. A concrete response model
+  still appears when reported, and the token totals are unchanged.
 - A missing chart or value usually means that the export did not include that telemetry; it does not by itself mean the
   activity never occurred. VS Code Copilot Chat and the Copilot CLI/VS Code Agent Host emit different data formats and
   details. See the [data schema](../docs/otel-data-schema.md) for what is available and how records are interpreted.

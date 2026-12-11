@@ -833,7 +833,8 @@
       text: `<span class="sub-val">${esc(fmt(m.inputTokens))} in</span><span class="sub-val">${esc(fmt(m.outputTokens))} out${m.inputTokens ? ` · ${esc(pct(m.outputTokens / m.inputTokens))}` : ''}</span>`,
     }));
     const tokenSeries = [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c3)' }];
-    hbar($('tokensByModel'), tokenBars(models), tokenSeries, { independent: true });
+    const tokenModels = models.filter(m => !/^(?:auto|hydrafusion|hydrafusion-max)$/i.test(m.model));
+    hbar($('tokensByModel'), tokenBars(tokenModels), tokenSeries, { independent: true });
     donut($('callsByModel'), models.map(m => ({ label: m.model, value: m.calls })));
     countBars($('finishReasons'), a.llm.finishReasons, { color: 'var(--c3)', empty: 'No finish reasons recorded' });
     countBars($('errors'), a.errors, { color: 'var(--c6)', empty: 'No errors 🎉' });

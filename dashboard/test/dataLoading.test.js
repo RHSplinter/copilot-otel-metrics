@@ -581,6 +581,31 @@ function realCharts() {
   return self.Charts;
 }
 
+test('Tokens by model omits routing names without changing call counts or latency', async () => {
+  const routingModels = ['auto', 'hydrafusion', 'hydrafusion-max'];
+  const lines = [...routingModels, 'auto'].map((model, i) => JSON.stringify({
+    type: 'span', traceId: 'trace', spanId: `call-${i}`, name: `chat ${model}`,
+    startTime: [1791969000 + i, 0], endTime: [1791969001 + i, 0],
+    resource: { attributes: { 'service.name': 'github-copilot' } },
+    attributes: {
+      'gen_ai.operation.name': 'chat', 'gen_ai.request.model': model,
+      'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 10,
+      ...(i === routingModels.length && { 'gen_ai.response.model': 'gpt-4o' }),
+    },
+  }));
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('routing-models.jsonl', lines.join('\n')));
+
+  const tokens = ui.get('tokensByModel').innerHTML;
+  assert.ok(tokens.includes('>gpt-4o</div>'), 'a concrete response model is shown even when the request uses Auto');
+  for (const model of routingModels) {
+    assert.ok(!tokens.includes(`>${model}</div>`), `${model} is hidden in the token chart`);
+    assert.ok(ui.get('callsByModel').innerHTML.includes(`>${model}</div>`));
+    assert.ok(ui.get('latency').innerHTML.includes(`>${model}</td>`));
+  }
+  assert.equal(ui.window.__analysis.summary.inputTokens, 400);
+});
+
 test('Next Edit Suggestions models are shown in their own card, not in the model charts', async () => {
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   assert.match(html, /<section class="card" id="nesCard" hidden>/);
