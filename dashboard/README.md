@@ -34,8 +34,9 @@ line must fit in memory.
   errors, tools, agents, skills, MCP servers, permissions, prompt sources and agent modes, skill triggers, session
   aborts, edits, and feedback. These reflect what the selected harness
   exported, not necessarily every action in a Copilot session.
-- VS Code Next Edit Suggestions models (`copilot-nes-*`, e.g. `copilot-nes-pandia-25`) are shown in a separate
-  **Next Edit Suggestions models** card instead of the per-model charts. Totals and the activity timeline still include them.
+- VS Code uses Next Edit Suggestions models (`copilot-nes-*`, e.g. `copilot-nes-pandia-25`) to generate inline code
+  suggestions. They are shown in a separate **Next Edit Suggestions models** card instead of the per-model charts;
+  totals and the activity timeline still include them.
 - A missing chart or value usually means that the export did not include that telemetry; it does not by itself mean the
   activity never occurred. VS Code Copilot Chat and the Copilot CLI/VS Code Agent Host emit different data formats and
   details. See the [data schema](../docs/otel-data-schema.md) for what is available and how records are interpreted.

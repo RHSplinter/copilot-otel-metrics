@@ -163,7 +163,7 @@ VS Code (`copilot-chat`) chat spans can also carry `gen_ai.agent.name` (e.g. `pa
 Affected historical file exporters lose these spans as `{}`; observed fixed exports preserve them. VS Code MCP
 tools appear in tool events as `mcp_<server>_<tool>`.
 
-**Next Edit Suggestions models.** `XtabProvider` is VS Code's Next Edit Suggestions (NES) provider. Its calls use
+**Next Edit Suggestions models.** `XtabProvider` is VS Code's inline code suggestion provider. Its calls use
 `copilot-nes-*` models (observed: `copilot-nes-lysithea-24` in extension 0.70–0.71, then `copilot-nes-pandia-25` from
 0.75), with roughly 2,000 input and 40–60 output tokens each. The inference events for these calls carry no agent name, so the
 dashboard recognizes NES calls by the `copilot-nes-` model prefix and shows them separately from the chat models. The
