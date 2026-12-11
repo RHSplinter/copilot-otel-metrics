@@ -142,6 +142,35 @@ test('stream parsing matches text parsing across byte, UTF-8, CRLF and final-lin
   }
 });
 
+test('detects a single multiline JSON document without confusing JSONL or a truncated first line with one', async () => {
+  const log = JSON.stringify(sdkLog('x', { message: 'Escaped "quote", \\ and brackets: } ] {' }));
+  for (const [text, multilineDocument] of [
+    [`[\n${log}\n]`, true],
+    [`\uFEFF \r\n{"records": [\r\n${log}\r\n] }\r\n`, true],
+    [JSON.stringify(JSON.parse(log), null, 2), true],
+    ['[\n{"resourceSpans": 1}\n]', true],
+    [log, false],
+    [`${log}\n${log}`, false],
+    [`{"body":\n${log}`, false],
+    [`{bad}\n${log}`, false],
+    [`{\n}\n${log}`, false],
+  ]) {
+    const expected = P.parseJsonl(text);
+    assert.equal(expected.multilineDocument, multilineDocument, text);
+    const bytes = new TextEncoder().encode(text);
+    let offset = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (offset === bytes.length) return controller.close();
+        controller.enqueue(bytes.subarray(offset, ++offset));
+      },
+    });
+    assert.deepEqual(await P.parseJsonlStream(stream), expected);
+    if (!multilineDocument) assert.ok(expected.records.some(record => record.kind === 'log'));
+  }
+  assert.throws(() => P.parseJsonl('[\n{"resourceSpans": 1}'), /not iterable/);
+});
+
 test('stream parsing propagates read errors and cancels a pending read when aborted', async () => {
   const broken = new ReadableStream({
     start(controller) { controller.error(new Error('Read failed')); },

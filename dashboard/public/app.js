@@ -6,6 +6,9 @@
   const $ = id => document.getElementById(id);
 
   const state = { records: [], parsed: null, sourceLabel: '', fileHandle: null, loadId: 0, loadController: null, sessions: [] };
+  const JSONL_HINT = 'Choose a Copilot OTel JSON Lines (.jsonl) export with one JSON object per line.';
+  // Rejected files return the page to its start state instead of showing an empty analysis.
+  const invalidFile = message => Object.assign(new Error(`${message} ${JSONL_HINT}`), { invalidFile: true });
 
   // ---------------------------------------------------------------------------
   // Loading
@@ -60,7 +63,6 @@
       if (!window.indexedDB) return;
       const handle = await window.FileAccess.restore();
       if (id !== state.loadId || !handle) return;
-      state.fileHandle = handle;
       await loadFile(null, handle, false);
     } catch (error) {
       if (id === state.loadId) fileAccessNotice(`Unable to restore the previous file: ${error.message}. Use Open JSONL to select it.`);
@@ -68,9 +70,12 @@
   }
 
   async function loadFile(file, handle = null, interactive = true) {
-    const id = startLoading(handle ? handle.name : file.name);
+    const name = handle ? handle.name : file.name;
+    const id = startLoading(name);
     try {
+      if (!name.toLowerCase().endsWith('.jsonl')) throw new Error(`"${name}" is not a .jsonl file. ${JSONL_HINT}`);
       if (handle) {
+        if (!interactive) state.fileHandle = handle; // Allow Reload to reconnect a restored file.
         let permission = await handle.queryPermission({ mode: 'read' });
         if (id !== state.loadId) return;
         // Permission prompts require a user gesture, so startup only checks existing access.
@@ -83,6 +88,13 @@
       $('loadingDetail').textContent = `${fmtBytes(file.size)} (local file)`;
       const parsed = await readData(file.stream(), id, file.size);
       if (id !== state.loadId) return;
+      if (parsed.multilineDocument) throw invalidFile(`"${name}" contains a multiline JSON document, not JSONL.`);
+      const skipped = parsed.errors.length;
+      // Empty exports and lost {} spans are valid Copilot output.
+      const recognized = parsed.records.some(r => r.kind !== 'unknown');
+      if (!recognized && (skipped || parsed.records.length)) {
+        throw invalidFile(`No Copilot OTel records were found in "${name}"${skipped ? `; ${fmt(skipped)} ${skipped === 1 ? 'line is' : 'lines are'} not valid JSON` : ''}.`);
+      }
       $('loadingDetail').textContent = `Analyzing ${fmt(parsed.lines)} lines…`;
       await nextPaint();
       if (id !== state.loadId) return;
@@ -99,13 +111,27 @@
         fileAccessNotice('File loaded. Browser storage is unavailable; select the file again next time.');
       }
     } catch (error) {
-      if (stopLoading(id)) showLoadError(error);
+      if (!stopLoading(id)) return;
+      if (error.invalidFile) {
+        clearData();
+        showLoadError(error);
+        if (window.indexedDB) {
+          try {
+            await window.FileAccess.remember(null);
+          } catch (error) {
+            if (id === state.loadId) fileAccessNotice(`Unable to clear the startup file preference: ${error.message}`);
+          }
+        }
+      } else showLoadError(error);
     }
   }
 
   async function openFile() {
     try {
-      const [handle] = await window.showOpenFilePicker({ id: 'copilot-otel', multiple: false });
+      const [handle] = await window.showOpenFilePicker({
+        id: 'copilot-otel', multiple: false, excludeAcceptAllOption: true,
+        types: [{ description: 'JSON Lines', accept: { 'application/x-ndjson': ['.jsonl'] } }],
+      });
       await loadFile(null, handle);
     } catch (error) {
       if (error.name !== 'AbortError') showLoadError(error);
@@ -118,10 +144,10 @@
     } else if (window.showOpenFilePicker) {
       return openFile();
     } else {
-      $('loadError').textContent = state.parsed
+      $('loadError').hidden = true;
+      fileAccessNotice(state.parsed
         ? 'This browser requires you to select the loaded file again to read its current contents.'
-        : 'Select an OTel export to load data.';
-      $('loadError').hidden = false;
+        : JSONL_HINT);
       $('fileInput').click();
     }
   }
@@ -133,8 +159,30 @@
     $('loadError').hidden = false;
   }
 
+  function clearData() {
+    Object.assign(state, { records: [], parsed: null, sourceLabel: '', fileHandle: null, sessions: [] });
+    window.__analysis = undefined;
+    $('source').textContent = 'No data loaded';
+    $('sessionFilter').value = '';
+    $('sessionFilter').innerHTML = '<option value="">All sessions</option>';
+    $('sessionTags').innerHTML = '';
+    $('downloadSession').hidden = true;
+    $('notices').innerHTML = '';
+    $('loadError').hidden = true;
+    $('loadError').textContent = '';
+    $('fileAccessNotice').hidden = true;
+    $('jsonlError').hidden = true;
+    $('jsonlError').textContent = '';
+    showEmpty();
+  }
+
   function ingest(parsed, label) {
     $('loadError').hidden = true;
+    const skipped = parsed.errors.length;
+    $('jsonlError').textContent = skipped
+      ? `JSONL format error: skipped ${fmt(skipped)} invalid ${skipped === 1 ? 'line' : 'lines'}. Each line must contain one complete JSON object.`
+      : '';
+    $('jsonlError').hidden = !skipped;
     state.parsed = parsed;
     state.records = state.parsed.records;
     state.sourceLabel = label;
@@ -276,7 +324,6 @@
     if (s.lostSpans && !s.spans) {
       notes.push(`<div class="notice"><b>${fmt(s.lostSpans)} span records are empty <code>{}</code>.</b> The Copilot Chat file exporter cannot serialize SDK spans (circular reference — <a href="https://github.com/microsoft/vscode/issues/319993" target="_blank" rel="noopener">microsoft/vscode#319993</a>), so per-span trace trees and durations are unavailable. This dashboard uses log events and metrics instead. Enable <code>github.copilot.chat.otel.dbSpanExporter.enabled</code> or an OTLP exporter for full traces.</div>`);
     }
-    if (s.parseErrors) notes.push(`<div class="notice">${s.parseErrors} line(s) could not be parsed as JSON.</div>`);
     if (s.unknown) notes.push(`<div class="notice info">${s.unknown} record(s) have an unrecognized shape; see the record explorer.</div>`);
     $('notices').innerHTML = notes.join('');
   }

@@ -428,20 +428,48 @@
     const compact = createInterner();
     let lines = 0, line = 0;
     let fragments = [];
+    let documentState = null;
+    let normalizationError;
+
+    // Detect one multiline container without buffering the file or mistaking its nested objects for JSONL.
+    function trackDocument(row) {
+      for (const char of row) {
+        if (documentState.quoted) {
+          if (documentState.escaped) documentState.escaped = false;
+          else if (char === '\\') documentState.escaped = true;
+          else if (char === '"') documentState.quoted = false;
+        } else if (documentState.depth === 0) {
+          if (char.trim()) { documentState = null; return; }
+        } else if (char === '"') documentState.quoted = true;
+        else if (char === '{' || char === '[') documentState.depth++;
+        else if (char === '}' || char === ']') documentState.depth--;
+      }
+    }
 
     function parseLine(text) {
       line++;
       const row = text.trim();
       if (!row) return;
       lines++;
+      if (documentState) trackDocument(row);
       let obj;
       try {
         obj = JSON.parse(row);
       } catch (e) {
         errors.push({ line, message: e.message });
+        if (lines === 1 && (row[0] === '{' || row[0] === '[')) {
+          documentState = { depth: 1, quoted: false, escaped: false };
+          trackDocument(row.slice(1));
+        }
         return;
       }
-      for (const r of normalizeObject(obj, line)) records.push(compact(r));
+      try {
+        for (const r of normalizeObject(obj, line)) records.push(compact(r));
+      } catch (error) {
+        // A nested object in a JSON document need not have a valid OTel shape.
+        if (!documentState) throw error;
+        normalizationError ||= error;
+      }
     }
 
     return {
@@ -463,7 +491,9 @@
       finish() {
         if (fragments.length) parseLine(fragments.join(''));
         fragments = [];
-        return { records, lines, errors };
+        const multilineDocument = lines > 1 && documentState?.depth === 0;
+        if (!multilineDocument && normalizationError) throw normalizationError;
+        return { records, lines, errors, multilineDocument };
       },
       progress() { return { lines, records: records.length }; },
     };
@@ -471,7 +501,7 @@
 
   /**
    * Parses JSONL text into normalized records.
-   * @returns {{ records: object[], lines: number, errors: {line:number, message:string}[] }}
+   * @returns {{ records: object[], lines: number, errors: {line:number, message:string}[], multilineDocument: boolean }}
    */
   function parseJsonl(text) {
     const parser = createJsonlParser();

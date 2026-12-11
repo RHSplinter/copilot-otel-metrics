@@ -77,6 +77,7 @@ button:disabled { opacity: 0.6; cursor: progress; }
 
 .notice { border: 1px solid var(--c5); background: color-mix(in srgb, var(--c5) 12%, transparent); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
 .notice.info { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.notice.error { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
