@@ -35,8 +35,9 @@ line must fit in memory.
   aborts, edits, and feedback. These reflect what the selected harness
   exported, not necessarily every action in a Copilot session.
 - VS Code uses Next Edit Suggestions models (`copilot-nes-*`, e.g. `copilot-nes-pandia-25`) to generate inline code
-  suggestions. They are shown in a separate **Next Edit Suggestions models** card instead of the per-model charts;
-  totals and the activity timeline still include them.
+  suggestions. They are shown in a separate **Next Edit Suggestions models** card instead of the per-model charts.
+  For NES models without usage records, call totals use duration metric counts. These counts do not contribute to
+  tokens per call or to the activity timeline, which requires individual call timestamps.
 - **Tokens by model** omits the routing names `auto`, `hydrafusion`, and `hydrafusion-max`. A concrete response model
   still appears when reported, and the token totals are unchanged.
 - A missing chart or value usually means that the export did not include that telemetry; it does not by itself mean the

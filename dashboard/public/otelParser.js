@@ -1772,6 +1772,12 @@
       };
     }).sort((a, b) => b.calls - a.calls);
 
+    // Duration counts fill in NES models missing usage records. The record-level timeline and call subsets
+    // cannot use these aggregate counts because they do not have per-call timestamps.
+    const nesLatencyOnly = callRecords ? [] : latency.filter(l => l.nes && !Object.hasOwn(byModel, l.model));
+    const usageCalls = llmItems.length || Object.values(byModel).reduce((s, m) => s + m.calls, 0);
+    const llmCalls = usageCalls + nesLatencyOnly.reduce((s, l) => s + l.calls, 0);
+
     // --- timeline
     const bucketMs = hasTime ? pickBucketMs(minT, maxT) : 0;
     const timeline = [];
@@ -1953,7 +1959,7 @@
         timeRange: hasTime ? { start: minT, end: maxT } : undefined,
         sessions: sessions.filter(s => s.id !== NO_SESSION_ID).length,
         chatSessions: sessionStarts.length || (sessionCountMetric ? num(sessionCountMetric.value) : 0),
-        llmCalls: llmItems.length || Object.values(byModel).reduce((s, m) => s + m.calls, 0),
+        llmCalls,
         inputTokens: inTok,
         outputTokens: outTok,
         toolCalls,
@@ -1970,7 +1976,7 @@
         metrics: metricCatalog,
         spans: finalizeCatalog(spanCatalog).map(e => Object.assign(e, { avgMs: e.count ? e.totalMs / e.count : undefined })),
       },
-      llm: { byModel: Object.values(byModel).sort((a, b) => b.calls - a.calls), finishReasons, errors: llmErrors, latency },
+      llm: { byModel: Object.values(byModel).sort((a, b) => b.calls - a.calls), usageCalls, finishReasons, errors: llmErrors, latency, nesLatencyOnly },
       timeline: { bucketMs, buckets: timeline },
       tools: { list: toolList, errors: toolErrors },
       agent,

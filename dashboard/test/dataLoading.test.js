@@ -634,11 +634,19 @@ test('Next Edit Suggestions models are shown in their own card, not in the model
   assert.match(ui.get('nesTable').innerHTML, /copilot-nes-pandia-25/);
   assert.match(ui.get('nesTable').innerHTML, /copilot-nes-lysithea-24<\/td><td class="num">4<\/td><td class="num">–<\/td><td class="num">–<\/td><td class="num">750 ms<\/td>/);
   assert.doesNotMatch(ui.get('nesTokens').innerHTML, /copilot-nes-lysithea-24/);
+  assert.match(ui.get('kpis').innerHTML, /LLM calls<\/div><div class="value">7<\/div><div class="sub">1 model\(s\) \+ 2 NES</);
+  assert.match(ui.get('kpis').innerHTML, /Input tokens<\/div><div class="value">3,500<\/div><div class="sub">1,167 per call</);
+  assert.equal(ui.window.__analysis.timeline.buckets.reduce((sum, bucket) => sum + bucket.llmCalls, 0), 3);
 
   await select(ui, localFile('latency-only.jsonl', durationOnly));
   assert.equal(ui.get('nesCard').hidden, false);
   assert.match(ui.get('nesTable').innerHTML, /copilot-nes-lysithea-24/);
   assert.doesNotMatch(ui.get('latency').innerHTML, /copilot-nes/);
+  assert.match(ui.get('kpis').innerHTML, /LLM calls<\/div><div class="value">4<\/div><div class="sub">0 model\(s\) \+ 1 NES</);
+
+  const tokenUsage = hist('gen_ai.client.token.usage', 'copilot-nes-lysithea-24', { count: 4, sum: 400, max: 100 });
+  await select(ui, localFile('metrics-only.jsonl', [durationOnly, tokenUsage].join('\n')));
+  assert.equal(ui.window.__analysis.summary.llmCalls, 4, 'duration metrics do not duplicate calls counted from token usage');
 
   await select(ui, localFile('plain.jsonl', event('claude-opus-5.5', 1, 1)));
   assert.equal(ui.get('nesCard').hidden, true);

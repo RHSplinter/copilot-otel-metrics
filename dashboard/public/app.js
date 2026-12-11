@@ -285,13 +285,15 @@
     return `<div class="kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`;
   }
 
-  function modelCountLabel(models) {
-    const nes = models.filter(m => m.nes).length;
-    return `${models.length - nes} model(s)` + (nes ? ` + ${nes} NES` : '');
+  function modelCountLabel({ byModel, nesLatencyOnly }) {
+    const nesFromUsage = byModel.filter(m => m.nes).length;
+    const nes = nesFromUsage + nesLatencyOnly.filter(l => l.calls > 0).length;
+    return `${byModel.length - nesFromUsage} model(s)` + (nes ? ` + ${nes} NES` : '');
   }
 
   function renderKpis(a) {
     const s = a.summary;
+    const { usageCalls } = a.llm;
     const editsAcc = a.edits.bySource.reduce((t, x) => t + x.accepted, 0);
     const editsRej = a.edits.bySource.reduce((t, x) => t + x.rejected, 0);
     // Copilot CLI / agent host sessions emit no session-start events, edit outcomes or per-session line counts
@@ -300,9 +302,9 @@
     $('kpis').innerHTML = [
       cliSession ? '' : kpi('Chat sessions', fmt(s.chatSessions), `${s.sessions} window/CLI session(s)`),
       kpi('Agent invocations', fmt(a.agent.invocations), a.agent.avgTurnsPerInvocation ? `${a.agent.avgTurnsPerInvocation.toFixed(1)} turns avg` : ''),
-      kpi('LLM calls', fmt(s.llmCalls), modelCountLabel(a.llm.byModel)),
-      kpi('Input tokens', fmt(s.inputTokens), s.llmCalls ? `${fmt(s.inputTokens / s.llmCalls, 0)} per call` : ''),
-      kpi('Output tokens', fmt(s.outputTokens), s.llmCalls ? `${fmt(s.outputTokens / s.llmCalls, 0)} per call` : ''),
+      kpi('LLM calls', fmt(s.llmCalls), modelCountLabel(a.llm)),
+      kpi('Input tokens', fmt(s.inputTokens), usageCalls ? `${fmt(s.inputTokens / usageCalls, 0)} per call` : ''),
+      kpi('Output tokens', fmt(s.outputTokens), usageCalls ? `${fmt(s.outputTokens / usageCalls, 0)} per call` : ''),
       kpi('Tool calls', fmt(s.toolCalls), s.toolCalls ? `${pct((s.toolCalls - s.toolFailures) / s.toolCalls)} success` : ''),
       cliSession ? '' : kpi('Lines added / removed', `+${fmt(s.linesAdded)} / −${fmt(s.linesRemoved)}`, 'accepted agent edits'),
       cliSession ? '' : kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
@@ -848,7 +850,7 @@
 
     const nesUsage = new Map(a.llm.byModel.filter(m => m.nes).map(m => [m.model, m]));
     const nesLatency = new Map(a.llm.latency.filter(l => l.nes).map(l => [l.model, l]));
-    const nesModels = [...new Set([...nesUsage.keys(), ...nesLatency.keys()])];
+    const nesModels = [...nesUsage.keys(), ...a.llm.nesLatencyOnly.map(l => l.model)];
     $('nesCard').hidden = !nesModels.length;
     hbar($('nesTokens'), tokenBars([...nesUsage.values()]), tokenSeries, { independent: true, empty: 'No Next Edit Suggestions token usage recorded' });
     table($('nesTable'), [
