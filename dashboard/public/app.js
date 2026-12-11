@@ -73,7 +73,10 @@
     const name = handle ? handle.name : file.name;
     const id = startLoading(name);
     try {
-      if (!name.toLowerCase().endsWith('.jsonl')) throw new Error(`"${name}" is not a .jsonl file. ${JSONL_HINT}`);
+      if (!name.toLowerCase().endsWith('.jsonl')) {
+        const message = `"${name}" is not a .jsonl file.`;
+        throw interactive ? new Error(`${message} ${JSONL_HINT}`) : invalidFile(message);
+      }
       if (handle) {
         if (!interactive) state.fileHandle = handle; // Allow Reload to reconnect a restored file.
         let permission = await handle.queryPermission({ mode: 'read' });

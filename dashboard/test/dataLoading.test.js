@@ -114,17 +114,23 @@ test('unsupported filenames are rejected before reading, even when dropped or re
   let reads = 0;
   const file = { name: 'export.json', stream() { reads++; return new Blob(['{}']).stream(); } };
   const handle = fileHandle(file.name, async () => { reads++; return file; });
-  const ui = dashboard({ storage: storageFor(handle) });
+  const storage = storageFor(handle);
+  const ui = dashboard({ storage });
   await settle();
   assert.equal(reads, 0);
   assert.match(ui.get('loadError').textContent, /export\.json.*not a \.jsonl file.*one JSON object per line/);
-  await select(ui, localFile('valid.JSONL', '{}'));
+  assert.equal(await storage.restore(), null);
+  const validHandle = fileHandle('valid.JSONL', async () => localFile('valid.JSONL', '{}'));
+  ui.window.showOpenFilePicker = async () => [validHandle];
+  await ui.get('openFile').click();
   assert.equal(ui.window.__analysis.summary.lines, 1);
+  assert.equal(await storage.restore(), validHandle);
   await ui.document.drop({ preventDefault() {}, dataTransfer: { files: [file] } });
   assert.equal(reads, 0);
   assert.equal(ui.get('loadError').hidden, false);
   assert.equal(ui.window.__analysis.summary.lines, 1);
   assert.equal(ui.get('content').hidden, false);
+  assert.equal(await storage.restore(), validHandle);
 });
 
 test('files without OTel records clear previously loaded data and show an error on the start page', async () => {
