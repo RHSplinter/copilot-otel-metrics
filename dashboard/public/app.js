@@ -845,10 +845,11 @@
       { key: 'avgTtftS', label: 'Avg time to first token', num: true, render: r => secs(r.avgTtftS) },
     ], a.llm.latency.filter(l => !l.nes), { empty: 'No latency metrics (gen_ai.client.operation.duration)' });
 
-    const nes = a.llm.byModel.filter(m => m.nes);
-    $('nesCard').hidden = !nes.length;
+    const nesUsage = new Map(a.llm.byModel.filter(m => m.nes).map(m => [m.model, m]));
     const nesLatency = new Map(a.llm.latency.filter(l => l.nes).map(l => [l.model, l]));
-    hbar($('nesTokens'), tokenBars(nes), tokenSeries, { independent: true });
+    const nesModels = [...new Set([...nesUsage.keys(), ...nesLatency.keys()])];
+    $('nesCard').hidden = !nesModels.length;
+    hbar($('nesTokens'), tokenBars([...nesUsage.values()]), tokenSeries, { independent: true, empty: 'No Next Edit Suggestions token usage recorded' });
     table($('nesTable'), [
       { key: 'model', label: 'Model' },
       { key: 'calls', label: 'Calls', num: true },
@@ -856,10 +857,11 @@
       { key: 'avgOut', label: 'Avg output tokens', num: true, render: r => fmt(r.avgOut, 0) },
       { key: 'avgDurationS', label: 'Avg duration', num: true, render: r => secs(r.avgDurationS) },
       { key: 'avgTtftS', label: 'Avg time to first token', num: true, render: r => secs(r.avgTtftS) },
-    ], nes.map(m => {
-      const l = nesLatency.get(m.model) || {};
-      return { model: m.model, calls: m.calls, avgIn: m.calls ? m.inputTokens / m.calls : undefined, avgOut: m.calls ? m.outputTokens / m.calls : undefined,
-        avgDurationS: l.avgDurationS, avgTtftS: l.avgTtftS };
+    ], nesModels.map(model => {
+      const m = nesUsage.get(model);
+      const l = nesLatency.get(model);
+      return { model, calls: m?.calls ?? (l?.calls || undefined), avgIn: m?.calls ? m.inputTokens / m.calls : undefined,
+        avgOut: m?.calls ? m.outputTokens / m.calls : undefined, avgDurationS: l?.avgDurationS, avgTtftS: l?.avgTtftS };
     }), { empty: 'No Next Edit Suggestions calls' });
   }
 

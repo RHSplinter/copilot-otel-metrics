@@ -604,6 +604,17 @@ test('Next Edit Suggestions models are shown in their own card, not in the model
   assert.match(ui.get('nesTable').innerHTML, /copilot-nes-pandia-25[\s\S]*>2<[\s\S]*>1,500<[\s\S]*>50<[\s\S]*500 ms/);
   assert.match(ui.get('kpis').innerHTML, />3<\/div><div class="sub">1 model\(s\) \+ 1 NES</);
 
+  const durationOnly = hist('gen_ai.client.operation.duration', 'copilot-nes-lysithea-24', { count: 4, sum: 3, max: 1 });
+  await select(ui, localFile('mixed-nes.jsonl', [...lines, durationOnly].join('\n')));
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-pandia-25/);
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-lysithea-24<\/td><td class="num">4<\/td><td class="num">–<\/td><td class="num">–<\/td><td class="num">750 ms<\/td>/);
+  assert.doesNotMatch(ui.get('nesTokens').innerHTML, /copilot-nes-lysithea-24/);
+
+  await select(ui, localFile('latency-only.jsonl', durationOnly));
+  assert.equal(ui.get('nesCard').hidden, false);
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-lysithea-24/);
+  assert.doesNotMatch(ui.get('latency').innerHTML, /copilot-nes/);
+
   await select(ui, localFile('plain.jsonl', event('claude-opus-5.5', 1, 1)));
   assert.equal(ui.get('nesCard').hidden, true);
 });
