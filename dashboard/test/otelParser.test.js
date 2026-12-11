@@ -118,6 +118,26 @@ test('treats empty objects as lost spans and reports invalid JSON', () => {
   assert.equal(errors[0].line, 3);
 });
 
+test('malformed OTel shapes are per-line errors and do not discard later valid records', async () => {
+  const invalid = [
+    { resourceSpans: 1 },
+    { resourceLogs: [{ scopeLogs: [{ logRecords: [{ body: { stringValue: 'partial' } }, null] }] }] },
+    { resourceMetrics: [{ scopeMetrics: [{ metrics: [{ name: 'broken', sum: { dataPoints: 1 } }] }] }] },
+    { scopeMetrics: [null] },
+    { type: 'metric', name: 'broken', dataPoints: [null] },
+    { body: 'broken', resource: { attributes: [{ key: 'x', value: { arrayValue: { values: 1 } } }] } },
+  ];
+  const log = JSON.stringify(sdkLog('valid', {}));
+  const text = invalid.flatMap(record => [JSON.stringify(record), log]).join('\n');
+  const parsed = P.parseJsonl(text);
+  assert.equal(parsed.lines, invalid.length * 2);
+  assert.deepEqual(parsed.errors.map(error => error.line), [1, 3, 5, 7, 9, 11]);
+  assert.ok(parsed.errors.every(error => error.message.startsWith('Invalid OTel record: ')));
+  assert.deepEqual(parsed.records.map(record => [record.kind, record.name, record.line]),
+    invalid.map((_, i) => ['log', 'valid', i * 2 + 2]));
+  assert.deepEqual(await P.parseJsonlStream(new Blob([text]).stream()), parsed);
+});
+
 test('stream parsing matches text parsing across byte, UTF-8, CRLF and final-line boundaries', async () => {
   const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');
   const text = '\uFEFF{}\r\n \r\nnot json\r\n' + fixture + '\r\n' +
@@ -168,7 +188,11 @@ test('detects a single multiline JSON document without confusing JSONL or a trun
     assert.deepEqual(await P.parseJsonlStream(stream), expected);
     if (!multilineDocument) assert.ok(expected.records.some(record => record.kind === 'log'));
   }
-  assert.throws(() => P.parseJsonl('[\n{"resourceSpans": 1}'), /not iterable/);
+  const incomplete = P.parseJsonl('[\n{"resourceSpans": 1}');
+  assert.equal(incomplete.multilineDocument, false);
+  assert.equal(incomplete.records.length, 0);
+  assert.equal(incomplete.errors.length, 2);
+  assert.match(incomplete.errors[1].message, /^Invalid OTel record: /);
 });
 
 test('stream parsing propagates read errors and cancels a pending read when aborted', async () => {

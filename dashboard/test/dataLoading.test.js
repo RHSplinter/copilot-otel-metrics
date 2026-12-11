@@ -130,7 +130,7 @@ test('unsupported filenames are rejected before reading, even when dropped or re
 test('files without OTel records clear previously loaded data and show an error on the start page', async () => {
   const log = JSON.stringify({ body: 'test', resource: { attributes: { 'session.id': 'one' } }, attributes: {} });
   const json = JSON.stringify({ items: ['first', 'last'], count: 2 });
-  for (const text of [JSON.stringify(JSON.parse(json), null, 2), json, 'not json']) {
+  for (const text of [JSON.stringify(JSON.parse(json), null, 2), json, 'not json', '{"resourceSpans":1}']) {
     const handle = fileHandle('partial.jsonl', async () => localFile('partial.jsonl', `not a record\n${log}\n"unknown"`));
     const storage = storageFor(null);
     const ui = dashboard({ storage, picker: async () => [handle] });
@@ -201,6 +201,17 @@ test('invalid lines do not prevent loading a JSONL export containing only lost s
   assert.equal(ui.get('content').hidden, false);
   assert.equal(ui.get('jsonlError').hidden, false);
   assert.match(ui.get('jsonlError').textContent, /skipped 2 invalid lines/);
+});
+
+test('malformed OTel records use the skipped-line notice while valid telemetry is analyzed', async () => {
+  const ui = dashboard();
+  await select(ui, localFile('partial.jsonl', '{"resourceSpans":1}\n{"body":"valid telemetry"}'));
+  assert.equal(ui.window.__analysis.summary.logs, 1);
+  assert.equal(ui.window.__analysis.summary.parseErrors, 1);
+  assert.equal(ui.get('content').hidden, false);
+  assert.equal(ui.get('loadError').hidden, true);
+  assert.equal(ui.get('jsonlError').hidden, false);
+  assert.match(ui.get('jsonlError').textContent, /skipped 1 invalid line/);
 });
 
 test('session controls appear with data and downloads contain only the selected session', async () => {

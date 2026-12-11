@@ -93,7 +93,7 @@
       // Empty exports and lost {} spans are valid Copilot output.
       const recognized = parsed.records.some(r => r.kind !== 'unknown');
       if (!recognized && (skipped || parsed.records.length)) {
-        throw invalidFile(`No Copilot OTel records were found in "${name}"${skipped ? `; ${fmt(skipped)} ${skipped === 1 ? 'line is' : 'lines are'} not valid JSON` : ''}.`);
+        throw invalidFile(`No Copilot OTel records were found in "${name}"${skipped ? `; ${fmt(skipped)} ${skipped === 1 ? 'line could' : 'lines could'} not be read as JSONL records` : ''}.`);
       }
       $('loadingDetail').textContent = `Analyzing ${fmt(parsed.lines)} lines…`;
       await nextPaint();
@@ -180,7 +180,7 @@
     $('loadError').hidden = true;
     const skipped = parsed.errors.length;
     $('jsonlError').textContent = skipped
-      ? `JSONL format error: skipped ${fmt(skipped)} invalid ${skipped === 1 ? 'line' : 'lines'}. Each line must contain one complete JSON object.`
+      ? `JSONL format error: skipped ${fmt(skipped)} invalid ${skipped === 1 ? 'line' : 'lines'}. Each line must contain one complete JSON object with OTel data.`
       : '';
     $('jsonlError').hidden = !skipped;
     state.parsed = parsed;

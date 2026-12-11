@@ -429,7 +429,6 @@
     let lines = 0, line = 0;
     let fragments = [];
     let documentState = null;
-    let normalizationError;
 
     // Detect one multiline container without buffering the file or mistaking its nested objects for JSONL.
     function trackDocument(row) {
@@ -463,13 +462,15 @@
         }
         return;
       }
+      let normalized;
       try {
-        for (const r of normalizeObject(obj, line)) records.push(compact(r));
+        normalized = normalizeObject(obj, line);
       } catch (error) {
-        // A nested object in a JSON document need not have a valid OTel shape.
-        if (!documentState) throw error;
-        normalizationError ||= error;
+        if (!(error instanceof TypeError)) throw error;
+        errors.push({ line, message: `Invalid OTel record: ${error.message}` });
+        return;
       }
+      for (const r of normalized) records.push(compact(r));
     }
 
     return {
@@ -492,7 +493,6 @@
         if (fragments.length) parseLine(fragments.join(''));
         fragments = [];
         const multilineDocument = lines > 1 && documentState?.depth === 0;
-        if (!multilineDocument && normalizationError) throw normalizationError;
         return { records, lines, errors, multilineDocument };
       },
       progress() { return { lines, records: records.length }; },
