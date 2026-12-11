@@ -909,8 +909,8 @@
     return list;
   }
 
-  function sourceLabel(events, spans) {
-    return events && spans ? 'events + spans' : events ? 'events' : spans ? 'spans' : 'metrics';
+  function sourceLabel(events, spans, fallback = 'metrics') {
+    return events && spans ? 'events + spans' : events ? 'events' : spans ? 'spans' : fallback;
   }
 
   function histTotals(list) {
@@ -1628,8 +1628,9 @@
   /**
    * Builds dashboard-ready statistics from normalized records.
    * @param {object[]} allRecords output of parseJsonl().records
-   * @param {{ sessionId?: string, knownNames?: string[] }} [options] optional filter on resource `session.id`;
-   *   `knownNames` are extra plain names (e.g. MCP servers from local configs) used to resolve sha256-hashed names
+   * @param {{ sessionId?: string, knownNames?: string[], callRecords?: Set<object> }} [options]
+   *   `sessionId` filters sessions; `knownNames` are extra plain names used to resolve sha256-hashed names.
+   *   `callRecords` limits model and tool call statistics to the selected records, without aggregate call fallbacks.
    */
   function analyze(allRecords, options) {
     const opts = options || {};
@@ -1688,9 +1689,11 @@
     // --- LLM usage (prefer per-call events, then spans, then aggregate metrics). Services that emit events also emit
     // spans for the same calls, so spans are only used for services without events (e.g. Copilot CLI next to VS Code).
     const serviceOf = r => serviceKey(r.resource);
-    const inferenceEvents = logs.filter(l => l.name === 'gen_ai.client.inference.operation.details');
+    const { callRecords } = opts;
+    const includeCall = r => !callRecords || callRecords.has(r);
+    const inferenceEvents = logs.filter(l => l.name === 'gen_ai.client.inference.operation.details' && includeCall(l));
     const llmEventServices = new Set(inferenceEvents.map(serviceOf));
-    const chatSpans = spans.filter(s => s.attributes[OP] === 'chat' && !llmEventServices.has(serviceOf(s)));
+    const chatSpans = spans.filter(s => s.attributes[OP] === 'chat' && includeCall(s) && !llmEventServices.has(serviceOf(s)));
     const llmSource = sourceLabel(inferenceEvents.length, chatSpans.length);
     const llmItems = inferenceEvents.map(e => ({ t: e.time, a: e.attributes }))
       .concat(chatSpans.map(s => ({ t: s.start, a: s.attributes })));
@@ -1717,7 +1720,10 @@
         const m = modelEntry(a.attributes[MODEL_RES] || a.attributes[MODEL_REQ] || 'unknown');
         const sum = num(a.value && a.value.sum);
         if (a.attributes['gen_ai.token.type'] === 'output') { m.outputTokens += sum; outTok += sum; }
-        else { m.inputTokens += sum; inTok += sum; m.calls += num(a.value && a.value.count); }
+        else {
+          m.inputTokens += sum; inTok += sum;
+          if (!callRecords) m.calls += num(a.value && a.value.count);
+        }
       }
     }
 
@@ -1783,11 +1789,11 @@
 
     // --- tools (same events-over-spans rule per service as LLM usage)
     const resolveName = createNameResolver(allRecords, opts.knownNames);
-    const toolEvents = logs.filter(l => l.name === 'copilot_chat.tool.call');
+    const toolEvents = logs.filter(l => l.name === 'copilot_chat.tool.call' && includeCall(l));
     const toolEventServices = new Set(toolEvents.map(serviceOf));
-    const allToolSpans = spans.filter(s => s.attributes[OP] === 'execute_tool');
+    const allToolSpans = spans.filter(s => s.attributes[OP] === 'execute_tool' && includeCall(s));
     const toolSpans = allToolSpans.filter(s => !toolEventServices.has(serviceOf(s)));
-    const toolSource = sourceLabel(toolEvents.length, toolSpans.length);
+    const toolSource = sourceLabel(toolEvents.length, toolSpans.length, callRecords ? 'none' : 'metrics');
     const toolItems = toolEvents.map(e => ({
       name: e.attributes[TOOL] || 'unknown', t: e.time, ms: num(e.attributes.duration_ms), attributes: e.attributes,
       failed: !truthy(e.attributes.success), errorType: e.attributes['error.type'] || 'unknown',
@@ -1806,7 +1812,7 @@
         t.totalMs += it.ms; t.timedCalls++; t.maxMs = Math.max(t.maxMs, it.ms);
         const b = bucketAt(it.t); if (b) b.toolCalls++;
       }
-    } else {
+    } else if (toolSource === 'metrics') {
       for (const a of aggregated) {
         if (a.name === 'copilot_chat.tool.call.count') {
           const t = toolEntry(a.attributes[TOOL] || 'unknown');
@@ -1988,5 +1994,5 @@
     return result;
   }
 
-  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, sha256Hex, isNesModel };
+  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel };
 });

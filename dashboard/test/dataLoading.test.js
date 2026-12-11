@@ -19,9 +19,10 @@ const fileHandle = (name, getFile) => ({
   requestPermission: async () => 'granted',
 });
 
-function dashboard({ storage, picker, charts } = {}) {
+function dashboard({ storage, picker, charts, hash = '' } = {}) {
   const elements = new Map();
   const downloads = [];
+  const wrappedCalls = [];
   const get = id => {
     if (!elements.has(id)) elements.set(id, {
       value: '', hidden: false, textContent: '', innerHTML: '', clicks: 0,
@@ -32,6 +33,7 @@ function dashboard({ storage, picker, charts } = {}) {
   };
   const document = {
     getElementById: get,
+    querySelector: selector => get(selector),
     createElement(tag) {
       assert.equal(tag, 'a');
       return { click() { downloads.push({ href: this.href, name: this.download }); } };
@@ -39,17 +41,23 @@ function dashboard({ storage, picker, charts } = {}) {
     addEventListener(name, handler) { this[name] = handler; },
     body: { classList: { add() {}, remove() {} } },
   };
+  const location = { hash };
   const window = {
     CopilotOtel: parser,
     Charts: charts || new Proxy({ fmt: String, esc: String }, { get: (target, key) => target[key] || (() => '') }),
+    WrappedView: {
+      render: (records, label) => { wrappedCalls.push({ records, label }); get('wrapped').hidden = false; },
+      hide: () => { get('wrapped').hidden = true; },
+    },
+    addEventListener(name, handler) { this[name] = handler; },
     ...(storage && { indexedDB: {}, FileAccess: storage }),
     ...(picker && { showOpenFilePicker: picker }),
   };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8'), {
-    window, document, setTimeout, clearTimeout, AbortController, Blob, URL,
+    window, document, location, setTimeout, clearTimeout, AbortController, Blob, URL,
     fetch() { assert.fail('A static dashboard must not fetch telemetry or local metadata'); },
   });
-  return { window, document, get, downloads };
+  return { window, document, location, get, downloads, wrappedCalls };
 }
 
 function storageFor(handle) {
@@ -441,6 +449,33 @@ test('session dates use first activity while retaining provisioning time separat
   assert.equal(rows.get('First activity'), format(active));
   assert.equal(rows.get('Last activity'), format(last));
   assert.equal(rows.get('Activity span'), '14m 3s');
+});
+
+test('the #wrapped route renders Wrapped from loaded records without reading the file again', async () => {
+  const log = id => JSON.stringify({ hrTime: [1750000000, 0], body: 'test', resource: { attributes: { 'session.id': id } }, attributes: {} });
+  let reads = 0;
+  const text = [log('one'), log('two')].join('\n');
+  const ui = dashboard({ hash: '#wrapped' });
+  assert.equal(ui.get('viewToggle').textContent, 'Dashboard');
+  await select(ui, { name: 'data.jsonl', size: text.length, stream: () => { reads++; return new Blob([text]).stream(); } });
+  assert.equal(ui.wrappedCalls.length, 1);
+  assert.equal(ui.wrappedCalls[0].records.length, 2);
+  assert.match(ui.wrappedCalls[0].label, /^data\.jsonl/);
+  assert.equal(ui.get('content').hidden, true);
+  assert.equal(ui.get('sessionControls').hidden, true);
+
+  ui.location.hash = '';
+  ui.window.hashchange();
+  assert.equal(ui.get('viewToggle').textContent, 'Copilot Wrapped');
+  assert.equal(ui.get('wrapped').hidden, true);
+  assert.equal(ui.get('content').hidden, false);
+  assert.equal(ui.get('sessionControls').hidden, false);
+
+  ui.location.hash = '#wrapped';
+  ui.window.hashchange();
+  assert.equal(ui.get('content').hidden, true);
+  assert.equal(ui.wrappedCalls[1].records, ui.wrappedCalls[0].records);
+  assert.equal(reads, 1);
 });
 
 test('static entry point contains all scripts and styles within the deployable directory', () => {
