@@ -633,6 +633,8 @@
   // VS Code Next Edit Suggestions (XtabProvider) models, e.g. copilot-nes-pandia-25. Inference events carry no agent
   // name, so the model name is the only signal available on every record.
   const isNesModel = model => /^copilot-nes-/i.test(String(model || ''));
+  // Keep the NES request ID even if the response reports a different model.
+  const llmModel = a => isNesModel(a[MODEL_REQ]) ? a[MODEL_REQ] : a[MODEL_RES] || a[MODEL_REQ];
   const IN_TOK = 'gen_ai.usage.input_tokens';
   const OUT_TOK = 'gen_ai.usage.output_tokens';
   const TOOL = 'gen_ai.tool.name';
@@ -1699,12 +1701,18 @@
       .concat(chatSpans.map(s => ({ t: s.start, a: s.attributes })));
     const byModel = {};
     const modelEntry = model => byModel[model] || (byModel[model] = { model, nes: isNesModel(model), calls: 0, inputTokens: 0, outputTokens: 0, errors: 0 });
+    const countedNesModels = new Set();
+    const markCountedNesModels = a => {
+      if (isNesModel(a[MODEL_REQ])) countedNesModels.add(a[MODEL_REQ]);
+      if (isNesModel(a[MODEL_RES])) countedNesModels.add(a[MODEL_RES]);
+    };
     const finishReasons = {};
     const llmErrors = {};
     let inTok = 0, outTok = 0;
     for (const it of llmItems) {
-      const m = modelEntry(it.a[MODEL_RES] || it.a[MODEL_REQ] || 'unknown');
+      const m = modelEntry(llmModel(it.a) || 'unknown');
       m.calls++;
+      if (m.nes) markCountedNesModels(it.a);
       m.inputTokens += num(it.a[IN_TOK]);
       m.outputTokens += num(it.a[OUT_TOK]);
       inTok += num(it.a[IN_TOK]);
@@ -1717,12 +1725,16 @@
     if (llmSource === 'metrics') {
       for (const a of aggregated) {
         if (a.name !== 'gen_ai.client.token.usage') continue;
-        const m = modelEntry(a.attributes[MODEL_RES] || a.attributes[MODEL_REQ] || 'unknown');
+        const m = modelEntry(llmModel(a.attributes) || 'unknown');
         const sum = num(a.value && a.value.sum);
         if (a.attributes['gen_ai.token.type'] === 'output') { m.outputTokens += sum; outTok += sum; }
         else {
           m.inputTokens += sum; inTok += sum;
-          if (!callRecords) m.calls += num(a.value && a.value.count);
+          if (!callRecords) {
+            const calls = num(a.value && a.value.count);
+            m.calls += calls;
+            if (m.nes && calls > 0) markCountedNesModels(a.attributes);
+          }
         }
       }
     }
@@ -1735,11 +1747,14 @@
     const isTtft = a => a.name === 'copilot_chat.time_to_first_token' ||
       ((a.name === 'gen_ai.client.operation.time_to_first_chunk' || a.name === 'gen_ai.client.inference.time_to_first_chunk') && !ttftTokenServices.has(a.service));
     for (const a of aggregated) {
-      const model = a.attributes[MODEL_RES] || a.attributes[MODEL_REQ];
+      const model = llmModel(a.attributes);
       if (!model || !isObject(a.value)) continue;
       if (a.name === 'gen_ai.client.operation.duration') {
         const l = latEntry(model);
         l.durationCount += a.value.count; l.durationSum += num(a.value.sum); l.durationMax = Math.max(l.durationMax, num(a.value.max));
+        if (a.value.count > 0 && (countedNesModels.has(a.attributes[MODEL_REQ]) || countedNesModels.has(a.attributes[MODEL_RES]))) {
+          l.hasCountedUsage = true;
+        }
       } else if (isTtft(a)) {
         const l = latEntry(model);
         l.ttftCount += a.value.count; l.ttftSum += num(a.value.sum);
@@ -1750,7 +1765,7 @@
     const ttftServices = new Set(aggregated.filter(isTtft).map(a => a.service));
     for (const s of chatSpans) {
       const svc = serviceOf(s);
-      const l = latEntry(s.attributes[MODEL_RES] || s.attributes[MODEL_REQ] || 'unknown');
+      const l = latEntry(llmModel(s.attributes) || 'unknown');
       if (!durationServices.has(svc)) {
         const d = num(s.durationMs) / 1000;
         l.durationCount++; l.durationSum += d; l.durationMax = Math.max(l.durationMax, d);
@@ -1761,10 +1776,15 @@
     }
     const latency = Object.values(latencyByModel).map(l => {
       const ttft = l.ttftCount ? l.ttftSum / l.ttftCount : undefined;
+      const nes = isNesModel(l.model);
+      // Aggregate duration counts can fill in missing NES calls, but not a record-level call subset.
+      const fallbackCalls = nes && !callRecords && !l.hasCountedUsage && !countedNesModels.has(l.model) && l.durationCount > 0
+        ? l.durationCount : undefined;
       return {
         model: l.model,
-        nes: isNesModel(l.model),
+        nes,
         calls: l.durationCount,
+        fallbackCalls,
         avgDurationS: l.durationCount ? l.durationSum / l.durationCount : undefined,
         maxDurationS: l.durationMax || undefined,
         // Docs say seconds, but some builds record ms: treat averages > 100 as ms.
@@ -1772,11 +1792,8 @@
       };
     }).sort((a, b) => b.calls - a.calls);
 
-    // Duration counts fill in NES models missing usage records. The record-level timeline and call subsets
-    // cannot use these aggregate counts because they do not have per-call timestamps.
-    const nesLatencyOnly = callRecords ? [] : latency.filter(l => l.nes && !Object.hasOwn(byModel, l.model));
     const usageCalls = llmItems.length || Object.values(byModel).reduce((s, m) => s + m.calls, 0);
-    const llmCalls = usageCalls + nesLatencyOnly.reduce((s, l) => s + l.calls, 0);
+    const llmCalls = usageCalls + latency.reduce((s, l) => s + (l.fallbackCalls ?? 0), 0);
 
     // --- timeline
     const bucketMs = hasTime ? pickBucketMs(minT, maxT) : 0;
@@ -1976,7 +1993,7 @@
         metrics: metricCatalog,
         spans: finalizeCatalog(spanCatalog).map(e => Object.assign(e, { avgMs: e.count ? e.totalMs / e.count : undefined })),
       },
-      llm: { byModel: Object.values(byModel).sort((a, b) => b.calls - a.calls), usageCalls, finishReasons, errors: llmErrors, latency, nesLatencyOnly },
+      llm: { byModel: Object.values(byModel).sort((a, b) => b.calls - a.calls), usageCalls, finishReasons, errors: llmErrors, latency },
       timeline: { bucketMs, buckets: timeline },
       tools: { list: toolList, errors: toolErrors },
       agent,

@@ -285,10 +285,11 @@
     return `<div class="kpi"><div class="label">${esc(label)}</div><div class="value">${esc(value)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`;
   }
 
-  function modelCountLabel({ byModel, nesLatencyOnly }) {
-    const nesFromUsage = byModel.filter(m => m.nes).length;
-    const nes = nesFromUsage + nesLatencyOnly.filter(l => l.calls > 0).length;
-    return `${byModel.length - nesFromUsage} model(s)` + (nes ? ` + ${nes} NES` : '');
+  function modelCountLabel({ byModel, latency }) {
+    const nes = new Set(byModel.filter(m => m.nes).map(m => m.model));
+    const otherModels = byModel.length - nes.size;
+    for (const l of latency) if (l.fallbackCalls) nes.add(l.model);
+    return `${otherModels} model(s)` + (nes.size ? ` + ${nes.size} NES` : '');
   }
 
   function renderKpis(a) {
@@ -850,7 +851,7 @@
 
     const nesUsage = new Map(a.llm.byModel.filter(m => m.nes).map(m => [m.model, m]));
     const nesLatency = new Map(a.llm.latency.filter(l => l.nes).map(l => [l.model, l]));
-    const nesModels = [...nesUsage.keys(), ...a.llm.nesLatencyOnly.map(l => l.model)];
+    const nesModels = [...new Set([...nesUsage.keys(), ...nesLatency.keys()])];
     $('nesCard').hidden = !nesModels.length;
     hbar($('nesTokens'), tokenBars([...nesUsage.values()]), tokenSeries, { independent: true, empty: 'No Next Edit Suggestions token usage recorded' });
     table($('nesTable'), [
@@ -863,7 +864,7 @@
     ], nesModels.map(model => {
       const m = nesUsage.get(model);
       const l = nesLatency.get(model);
-      return { model, calls: m?.calls ?? (l?.calls || undefined), avgIn: m?.calls ? m.inputTokens / m.calls : undefined,
+      return { model, calls: l?.fallbackCalls ?? m?.calls, avgIn: m?.calls ? m.inputTokens / m.calls : undefined,
         avgOut: m?.calls ? m.outputTokens / m.calls : undefined, avgDurationS: l?.avgDurationS, avgTtftS: l?.avgTtftS };
     }), { empty: 'No Next Edit Suggestions calls' });
   }

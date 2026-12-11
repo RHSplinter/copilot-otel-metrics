@@ -610,11 +610,11 @@ test('Next Edit Suggestions models are shown in their own card, not in the model
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   assert.match(html, /<section class="card" id="nesCard" hidden>/);
   const res = { attributes: { 'service.name': 'copilot-chat' } };
-  const event = (model, inTok, outTok) => JSON.stringify({ hrTime: [1791969000, 0], resource: res,
-    attributes: { 'event.name': 'gen_ai.client.inference.operation.details', 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': model, 'gen_ai.usage.input_tokens': inTok, 'gen_ai.usage.output_tokens': outTok } });
-  const hist = (name, model, value) => JSON.stringify({ type: 'metric', name, unit: 's', resource: res,
-    dataPoints: [{ attributes: { 'gen_ai.request.model': model }, startTime: [1791969000, 0], endTime: [1791969100, 0], value }] });
-  const lines = [event('copilot-nes-pandia-25', 2000, 60), event('copilot-nes-pandia-25', 1000, 40), event('claude-opus-5.5', 500, 50),
+  const event = (model, inTok, outTok, responseModel) => JSON.stringify({ hrTime: [1791969000, 0], resource: res,
+    attributes: { 'event.name': 'gen_ai.client.inference.operation.details', 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': model, 'gen_ai.response.model': responseModel, 'gen_ai.usage.input_tokens': inTok, 'gen_ai.usage.output_tokens': outTok } });
+  const hist = (name, model, value, attrs) => JSON.stringify({ type: 'metric', name, unit: 's', resource: res,
+    dataPoints: [{ attributes: { 'gen_ai.request.model': model, ...attrs }, startTime: [1791969000, 0], endTime: [1791969100, 0], value }] });
+  const lines = [event('copilot-nes-pandia-25', 2000, 60, 'claude-opus-5.5'), event('gpt-4o', 1000, 40, 'copilot-nes-pandia-25'), event('claude-opus-5.5', 500, 50),
     hist('gen_ai.client.operation.duration', 'copilot-nes-pandia-25', { count: 2, sum: 1, max: 0.6 }),
     hist('gen_ai.client.operation.duration', 'claude-opus-5.5', { count: 1, sum: 3, max: 3 })];
   const ui = dashboard({ charts: realCharts() });
@@ -647,6 +647,23 @@ test('Next Edit Suggestions models are shown in their own card, not in the model
   const tokenUsage = hist('gen_ai.client.token.usage', 'copilot-nes-lysithea-24', { count: 4, sum: 400, max: 100 });
   await select(ui, localFile('metrics-only.jsonl', [durationOnly, tokenUsage].join('\n')));
   assert.equal(ui.window.__analysis.summary.llmCalls, 4, 'duration metrics do not duplicate calls counted from token usage');
+
+  const outputOnly = hist('gen_ai.client.token.usage', 'copilot-nes-lysithea-24', { count: 4, sum: 50, max: 20 },
+    { 'gen_ai.token.type': 'output', 'gen_ai.response.model': 'gpt-4o' });
+  await select(ui, localFile('output-only.jsonl', [outputOnly, durationOnly].join('\n')));
+  assert.match(ui.get('kpis').innerHTML, /LLM calls<\/div><div class="value">4<\/div><div class="sub">0 model\(s\) \+ 1 NES</);
+  assert.match(ui.get('nesTable').innerHTML, /copilot-nes-lysithea-24<\/td><td class="num">4<\/td>/);
+  assert.match(ui.get('nesTokens').innerHTML, /50 out/);
+
+  const aliased = event('copilot-nes-pandia-25', 100, 10, 'copilot-nes-lysithea-24');
+  await select(ui, localFile('aliased-nes.jsonl', [aliased, durationOnly].join('\n')));
+  assert.equal(ui.window.__analysis.summary.llmCalls, 1, 'a duration series keyed by the other NES ID does not add calls');
+  assert.match(ui.get('nesTable').innerHTML, /750 ms/, 'duration remains visible without adding to the total');
+
+  const durationWithAlias = hist('gen_ai.client.operation.duration', 'copilot-nes-lysithea-24', { count: 1, sum: 0.8, max: 0.8 },
+    { 'gen_ai.response.model': 'copilot-nes-pandia-25' });
+  await select(ui, localFile('aliased-duration.jsonl', [event('copilot-nes-pandia-25', 100, 10), durationWithAlias].join('\n')));
+  assert.equal(ui.window.__analysis.summary.llmCalls, 1, 'a call counted under either NES ID on a duration series is not added again');
 
   await select(ui, localFile('plain.jsonl', event('claude-opus-5.5', 1, 1)));
   assert.equal(ui.get('nesCard').hidden, true);
