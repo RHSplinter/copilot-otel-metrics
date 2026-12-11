@@ -107,7 +107,117 @@ test('static page starts empty without a saved file and provides a keyboard-acce
   assert.equal(ui.window.__analysis.summary.lines, 1);
   await ui.get('reload').click();
   assert.equal(ui.get('fileInput').clicks, 2);
-  assert.match(ui.get('loadError').textContent, /select the loaded file again/);
+  assert.match(ui.get('fileAccessNotice').textContent, /select the loaded file again/);
+});
+
+test('unsupported filenames are rejected before reading, even when dropped or restored', async () => {
+  let reads = 0;
+  const file = { name: 'export.json', stream() { reads++; return new Blob(['{}']).stream(); } };
+  const handle = fileHandle(file.name, async () => { reads++; return file; });
+  const storage = storageFor(handle);
+  const ui = dashboard({ storage });
+  await settle();
+  assert.equal(reads, 0);
+  assert.match(ui.get('loadError').textContent, /export\.json.*not a \.jsonl file.*one JSON object per line/);
+  assert.equal(await storage.restore(), null);
+  const validHandle = fileHandle('valid.JSONL', async () => localFile('valid.JSONL', '{}'));
+  ui.window.showOpenFilePicker = async () => [validHandle];
+  await ui.get('openFile').click();
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+  assert.equal(await storage.restore(), validHandle);
+  await ui.document.drop({ preventDefault() {}, dataTransfer: { files: [file] } });
+  assert.equal(reads, 0);
+  assert.equal(ui.get('loadError').hidden, false);
+  assert.equal(ui.window.__analysis.summary.lines, 1);
+  assert.equal(ui.get('content').hidden, false);
+  assert.equal(await storage.restore(), validHandle);
+});
+
+test('files without OTel records clear previously loaded data and show an error on the start page', async () => {
+  const log = JSON.stringify({ body: 'test', resource: { attributes: { 'session.id': 'one' } }, attributes: {} });
+  const json = JSON.stringify({ items: ['first', 'last'], count: 2 });
+  for (const text of [JSON.stringify(JSON.parse(json), null, 2), json, 'not json', '{"resourceSpans":1}']) {
+    const handle = fileHandle('partial.jsonl', async () => localFile('partial.jsonl', `not a record\n${log}\n"unknown"`));
+    const storage = storageFor(null);
+    const ui = dashboard({ storage, picker: async () => [handle] });
+    await ui.get('openFile').click();
+    assert.equal(ui.get('jsonlError').hidden, false);
+    assert.match(ui.get('jsonlError').textContent, /JSONL format error: skipped 1 invalid line\./);
+    assert.match(ui.get('notices').innerHTML, /unrecognized shape/);
+    ui.get('sessionFilter').value = 'one';
+    ui.get('sessionFilter').change();
+    assert.equal(ui.get('downloadSession').hidden, false);
+    assert.equal(await storage.restore(), handle);
+    await select(ui, localFile('renamed.jsonl', text));
+    assert.equal(ui.get('loadError').hidden, false);
+    assert.match(ui.get('loadError').textContent, /Unable to load data:.*(?:not JSONL|No Copilot OTel records).*one JSON object per line/);
+    assert.equal(ui.get('fileAccessNotice').hidden, true);
+    assert.equal(ui.window.__analysis, undefined);
+    assert.equal(ui.get('empty').hidden, false);
+    assert.equal(ui.get('content').hidden, true);
+    assert.equal(ui.get('sessionControls').hidden, true);
+    assert.equal(ui.get('sessionFilter').value, '');
+    assert.equal(ui.get('downloadSession').hidden, true);
+    assert.equal(ui.get('jsonlError').hidden, true);
+    assert.equal(ui.get('notices').innerHTML, '');
+    assert.equal(ui.get('source').textContent, 'No data loaded');
+    assert.equal(await storage.restore(), null);
+    ui.location.hash = '#wrapped';
+    ui.window.hashchange();
+    assert.equal(ui.wrappedCalls.length, 0);
+    assert.equal(ui.get('empty').hidden, false);
+    assert.equal(ui.get('loadError').hidden, false);
+    let pickerCalls = 0;
+    ui.window.showOpenFilePicker = async () => { pickerCalls++; throw Object.assign(new Error('Cancelled'), { name: 'AbortError' }); };
+    await ui.get('reload').click();
+    assert.equal(pickerCalls, 1);
+  }
+});
+
+test('renamed multiline JSON documents cannot load nested telemetry as JSONL', async () => {
+  const log = JSON.stringify({ body: 'test', attributes: { 'session.id': 'one' } });
+  for (const text of [
+    `[\n${log}\n]`,
+    ` \n{ "records": [\n${log}\n] }\n`,
+    JSON.stringify({ items: ['first', 'last'], count: 2 }, null, 2),
+    `[${log}]`,
+    '[\n{"resourceSpans": 1}\n]',
+  ]) {
+    const ui = dashboard();
+    await select(ui, localFile('renamed.jsonl', text));
+    assert.equal(ui.get('empty').hidden, false);
+    assert.equal(ui.get('content').hidden, true);
+    assert.equal(ui.get('sessionControls').hidden, true);
+    assert.equal(ui.get('loadError').hidden, false);
+    assert.match(ui.get('loadError').textContent, /Unable to load data:.*JSON Lines \(\.jsonl\).*one JSON object per line/);
+    assert.equal(ui.get('jsonlError').hidden, true);
+    assert.equal(ui.get('source').textContent, 'No data loaded');
+    assert.equal(ui.window.__analysis, undefined);
+    await select(ui, localFile('valid.jsonl', log));
+    assert.equal(ui.get('empty').hidden, true);
+    assert.equal(ui.get('loadError').hidden, true);
+    assert.equal(ui.window.__analysis.summary.logs, 1);
+  }
+});
+
+test('invalid lines do not prevent loading a JSONL export containing only lost spans', async () => {
+  const ui = dashboard();
+  await select(ui, localFile('partial.jsonl', '{"incomplete":\n{}\nnot json'));
+  assert.equal(ui.window.__analysis.summary.lostSpans, 1);
+  assert.equal(ui.get('content').hidden, false);
+  assert.equal(ui.get('jsonlError').hidden, false);
+  assert.match(ui.get('jsonlError').textContent, /skipped 2 invalid lines/);
+});
+
+test('malformed OTel records use the skipped-line notice while valid telemetry is analyzed', async () => {
+  const ui = dashboard();
+  await select(ui, localFile('partial.jsonl', '{"resourceSpans":1}\n{"body":"valid telemetry"}'));
+  assert.equal(ui.window.__analysis.summary.logs, 1);
+  assert.equal(ui.window.__analysis.summary.parseErrors, 1);
+  assert.equal(ui.get('content').hidden, false);
+  assert.equal(ui.get('loadError').hidden, true);
+  assert.equal(ui.get('jsonlError').hidden, false);
+  assert.match(ui.get('jsonlError').textContent, /skipped 1 invalid line/);
 });
 
 test('session controls appear with data and downloads contain only the selected session', async () => {
@@ -208,7 +318,12 @@ test('picker remembers a handle, cancellation preserves data, and manual selecti
   let pickerCalls = 0;
   const storage = storageFor(null);
   const handle = fileHandle('picked.jsonl', async () => localFile('picked.jsonl', '{}\n{}\n'));
-  const ui = dashboard({ storage, picker: async () => { pickerCalls++; return [handle]; } });
+  const ui = dashboard({ storage, picker: async options => {
+    pickerCalls++;
+    assert.equal(options.excludeAcceptAllOption, true);
+    assert.deepEqual(Array.from(options.types[0].accept['application/x-ndjson']), ['.jsonl']);
+    return [handle];
+  } });
   await ui.get('openFile').click();
   assert.equal(pickerCalls, 1);
   assert.equal(await storage.restore(), handle);

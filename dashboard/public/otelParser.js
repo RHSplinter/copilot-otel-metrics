@@ -428,20 +428,49 @@
     const compact = createInterner();
     let lines = 0, line = 0;
     let fragments = [];
+    let documentState = null;
+
+    // Detect one multiline container without buffering the file or mistaking its nested objects for JSONL.
+    function trackDocument(row) {
+      for (const char of row) {
+        if (documentState.quoted) {
+          if (documentState.escaped) documentState.escaped = false;
+          else if (char === '\\') documentState.escaped = true;
+          else if (char === '"') documentState.quoted = false;
+        } else if (documentState.depth === 0) {
+          if (char.trim()) { documentState = null; return; }
+        } else if (char === '"') documentState.quoted = true;
+        else if (char === '{' || char === '[') documentState.depth++;
+        else if (char === '}' || char === ']') documentState.depth--;
+      }
+    }
 
     function parseLine(text) {
       line++;
       const row = text.trim();
       if (!row) return;
       lines++;
+      if (documentState) trackDocument(row);
       let obj;
       try {
         obj = JSON.parse(row);
       } catch (e) {
         errors.push({ line, message: e.message });
+        if (lines === 1 && (row[0] === '{' || row[0] === '[')) {
+          documentState = { depth: 1, quoted: false, escaped: false };
+          trackDocument(row.slice(1));
+        }
         return;
       }
-      for (const r of normalizeObject(obj, line)) records.push(compact(r));
+      let normalized;
+      try {
+        normalized = normalizeObject(obj, line);
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+        errors.push({ line, message: `Invalid OTel record: ${error.message}` });
+        return;
+      }
+      for (const r of normalized) records.push(compact(r));
     }
 
     return {
@@ -463,7 +492,8 @@
       finish() {
         if (fragments.length) parseLine(fragments.join(''));
         fragments = [];
-        return { records, lines, errors };
+        const multilineDocument = lines > 1 && documentState?.depth === 0;
+        return { records, lines, errors, multilineDocument };
       },
       progress() { return { lines, records: records.length }; },
     };
@@ -471,7 +501,7 @@
 
   /**
    * Parses JSONL text into normalized records.
-   * @returns {{ records: object[], lines: number, errors: {line:number, message:string}[] }}
+   * @returns {{ records: object[], lines: number, errors: {line:number, message:string}[], multilineDocument: boolean }}
    */
   function parseJsonl(text) {
     const parser = createJsonlParser();

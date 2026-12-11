@@ -20,15 +20,16 @@
       <button id="downloadSession" type="button" hidden>Download session</button>
       <button id="shareImage" type="button" hidden>Download tour poster</button>
       <button id="openFile" type="button">Open JSONL…</button>
-      <input type="file" id="fileInput" accept=".jsonl,.json,.ndjson,.log,.txt" hidden />
+      <input type="file" id="fileInput" accept=".jsonl" hidden />
       <button id="reload" type="button">Reload</button>
       <a class="button" id="viewToggle" href="#wrapped">Copilot Wrapped</a>
     </div>
   </header>
 
   <main id="main">
-    <div id="loadError" class="notice" role="alert" hidden></div>
+    <div id="loadError" class="notice error" role="alert" hidden></div>
     <div id="fileAccessNotice" class="notice info" role="status" hidden></div>
+    <div id="jsonlError" class="notice error" role="alert" hidden></div>
     <div id="notices"></div>
 
     <section id="loading" class="card loading" role="status" aria-live="polite" hidden>
@@ -41,7 +42,7 @@
 
     <section id="empty" class="card empty">
       <h2>Drop a <code>copilot-otel.jsonl</code> file here</h2>
-      <p>Or use <button id="openEmptyFile" type="button">Open JSONL…</button> to select <code>.copilot/otel/copilot-otel.jsonl</code> from your user profile, or any other OTel export.</p>
+      <p>Or use <button id="openEmptyFile" type="button">Open JSONL…</button> to select <code>.copilot/otel/copilot-otel.jsonl</code> from your user profile, or another <code>.jsonl</code> OTel export with one JSON object per line.</p>
       <p>Need an export file? <a href="https://github.com/RHSplinter/copilot-otel-metrics/blob/main/docs/configure-copilot-otel.md">Configure OpenTelemetry for GitHub Copilot</a>.</p>
       <p>All telemetry is processed in your browser and never uploaded. No local server is needed.</p>
     </section>

@@ -7,6 +7,8 @@ export. It is a static app: there is no installation, build, server, or telemetr
 ## Open an export
 
 Open [`public/index.html`](public/index.html) in a browser, or use the [deployed GitHub Pages dashboard](https://rhsplinter.github.io/copilot-otel-metrics). Drop a `.jsonl` export onto the page or choose `Open JSONL…`. 
+Use a `.jsonl` file with one complete JSON object per line, not a `.json` document. If some lines contain invalid JSON or malformed OTel records, the dashboard reports how many it skipped and analyzes the remaining records.
+Multiline JSON documents renamed to `.jsonl` and unsupported non-telemetry files return the dashboard to its start page with an error explaining why the file was rejected, rather than empty charts. Previously loaded data and the remembered file are cleared.
 To create an export, follow the [Copilot OTel setup guide](../docs/configure-copilot-otel.md). 
 The setup guide's example file path is `~/.copilot/otel/copilot-otel.jsonl` on macOS/Linux and
 `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows. For VS Code settings or a custom path, select the location
