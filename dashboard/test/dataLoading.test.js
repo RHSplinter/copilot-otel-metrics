@@ -542,6 +542,26 @@ test('unassigned telemetry is separate from dated sessions and never shown as se
   assert.equal(sel.value, parser.NO_SESSION_ID, 'repopulating preserves the unassigned selection');
 });
 
+test('weekly client tooltips show Monday through Sunday and activity tooltips omit the UTC suffix', async () => {
+  const ui = dashboard({ charts: realCharts() });
+  const log = date => JSON.stringify({ hrTime: [date.getTime() / 1000, 0],
+    resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': date.toISOString() } },
+    attributes: { 'event.name': 'copilot_chat.session.start' } });
+  const start = new Date(2026, 9, 26, 12);
+  const day = date => date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const loadThrough = end => select(ui, localFile('sessions.jsonl', [log(start), log(end)].join('\n')));
+
+  await loadThrough(new Date(2027, 0, 4, 12));
+  assert.ok(ui.get('clientSide').innerHTML.includes(`${day(start)} – ${day(new Date(2026, 10, 1))}`));
+  assert.equal(ui.get('clientContext').textContent, '');
+  assert.equal(ui.get('bucketLabel').textContent, 'per 7 day');
+  assert.doesNotMatch(ui.get('timeline').innerHTML, /\(UTC\)/);
+
+  await loadThrough(new Date(2026, 10, 16, 12));
+  assert.equal(ui.get('bucketLabel').textContent, 'per 1 day');
+  assert.doesNotMatch(ui.get('timeline').innerHTML, /\(UTC\)/);
+});
+
 test('session dates use first activity while retaining provisioning time separately', async () => {
   const ui = dashboard({ charts: new Proxy({
     fmt: String, esc: String,
@@ -725,6 +745,7 @@ test('Tokens by model omits routing names without changing call counts or latenc
 test('Next Edit Suggestions models are shown in their own card, not in the model charts', async () => {
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   assert.match(html, /<section class="card" id="nesCard" hidden>/);
+  assert.match(html, /Next Edit Suggestion \(NES\) models are used to generate inline code suggestions in your IDE while you are writing\./);
   const res = { attributes: { 'service.name': 'copilot-chat' } };
   const event = (model, inTok, outTok, responseModel) => JSON.stringify({ hrTime: [1791969000, 0], resource: res,
     attributes: { 'event.name': 'gen_ai.client.inference.operation.details', 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': model, 'gen_ai.response.model': responseModel, 'gen_ai.usage.input_tokens': inTok, 'gen_ai.usage.output_tokens': outTok } });
@@ -850,7 +871,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.match(ui.get('fusionModelUsage').innerHTML, /300 in/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /title="gpt-4o"[\s\S]*?<span class="sub-val">0 in<\/span><span class="sub-val">– out<\/span>/, 'recorded zero differs from missing token usage');
   assert.match(html, /Tokens and AI credits per model/);
-  assert.match(html, /Copilot's billing units for model use/);
+  assert.doesNotMatch(html, /AI credits are Copilot's billing units for model use|fusionCreditsNote/);
   assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /separate from tokens|Fusion decisions|Cost is estimated at|Bars show start time|Expand a chat turn/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /60 credits/);
   assert.doesNotMatch(text(all + ui.get('fusionModelUsage').innerHTML), /\bAIU\b/);
@@ -867,7 +888,6 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.equal(panel.hidden, false, 'shown for any session with model calls');
   assert.equal(ui.get('fusionBadge').hidden, true, 'without the Fusion label');
   assert.equal(ui.get('fusionUsageTitle').textContent, 'Tokens per model', 'credits are omitted when none are recorded');
-  assert.equal(ui.get('fusionCreditsNote').hidden, true);
   assert.doesNotMatch(ui.get('fusionModelUsage').innerHTML, /credits/i);
   assert.doesNotMatch(inv.innerHTML, /Chat turn 1/, 'stale contents are replaced');
   assert.doesNotMatch(ui.get('fusionRouting').innerHTML, /Model routing|switch/i, 'no routing chips without switches');
@@ -980,7 +1000,7 @@ test('the shared timeline shows compact chat-turn durations at unit boundaries',
   assert.deepEqual(labels, ['0s', '&lt;1s', '1s', '59s', '1m 0s', '59m 59s', '1h 0m', '1h 1m', '–']);
 });
 
-test('shows tool calls per turn for a span-only session and clears the note without turn boundaries', async () => {
+test('shows tool calls per turn for sessions with and without turn boundaries', async () => {
   const resource = { attributes: { 'service.name': 'github-copilot' } };
   const span = (session, id, parentSpanId, op, start, end, extra = {}) => ({
     type: 'span', traceId: session, spanId: id, parentSpanId, name: op, resource,
@@ -999,10 +1019,7 @@ test('shows tool calls per turn for a span-only session and clears the note with
   const sel = ui.get('sessionFilter');
   sel.value = 'with-turns'; sel.change();
   assert.match(ui.get('toolsPerTurn').innerHTML, /2 tool calls/);
-  assert.equal(ui.get('toolsPerTurnNote').hidden, false);
-  assert.match(ui.get('toolsPerTurnNote').textContent, /1 turn reconstructed from spans/);
 
   sel.value = 'without-turns'; sel.change();
   assert.match(ui.get('toolsPerTurn').innerHTML, /No usable agent turn boundaries/);
-  assert.equal(ui.get('toolsPerTurnNote').hidden, true);
 });
