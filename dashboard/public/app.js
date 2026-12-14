@@ -332,7 +332,7 @@
     const s = a.summary;
     const notes = [];
     if (s.lostSpans && !s.spans) {
-      notes.push(`<div class="notice"><b>${fmt(s.lostSpans)} span records are empty <code>{}</code>.</b> The Copilot Chat file exporter cannot serialize SDK spans (circular reference — <a href="https://github.com/microsoft/vscode/issues/319993" target="_blank" rel="noopener">microsoft/vscode#319993</a>), so per-span trace trees and durations are unavailable. This dashboard uses log events and metrics instead. Enable <code>github.copilot.chat.otel.dbSpanExporter.enabled</code> or an OTLP exporter for full traces.</div>`);
+      notes.push(`<div class="notice"><b>${fmt(s.lostSpans)} span records are empty <code>{}</code>.</b> The Copilot Chat file exporter cannot serialize SDK spans (circular reference — <a href="https://github.com/microsoft/vscode/issues/319993" target="_blank" rel="noopener">microsoft/vscode#319993</a>), so per-span trace trees and durations are unavailable. Enable <code>github.copilot.chat.otel.dbSpanExporter.enabled</code> or an OTLP exporter for full traces.</div>`);
     }
     if (s.unknown) notes.push(`<div class="notice info">${s.unknown} record(s) have an unrecognized shape; see the record explorer.</div>`);
     $('notices').innerHTML = notes.join('');
@@ -404,7 +404,7 @@
       return;
     }
 
-    context.textContent = 'Sessions per client';
+    context.textContent = '';
     const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && s.client);
     const counts = {};
     for (const s of sessions) counts[s.client] = (counts[s.client] || 0) + 1;
@@ -442,7 +442,12 @@
     }
     const day = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
     columns($('clientSide'), buckets, clients.map((c, i) => ({ key: keys[i], label: c, legend: `${c} (${fmt(rows[i][1])})` })), {
-      formatX: t => (weekly ? 'Week of ' : '') + day(t),
+      formatX: t => {
+        if (!weekly) return day(t);
+        const end = new Date(t);
+        end.setDate(end.getDate() + 6);
+        return `${day(t)} – ${day(end)}`;
+      },
       formatTick: day,
       empty: 'No timestamped sessions',
     });
@@ -518,7 +523,6 @@
     $('fusionBadge').hidden = !f.detected;
     const hasCredits = models.some(m => m.nanoAiu !== undefined);
     $('fusionUsageTitle').textContent = hasCredits ? 'Tokens and AI credits per model' : 'Tokens per model';
-    $('fusionCreditsNote').hidden = !hasCredits;
     const sessionId = $('sessionFilter').value;
     $('fusionSessionId').hidden = !sessionId;
     $('fusionSessionIdValue').textContent = sessionId;
@@ -876,16 +880,15 @@
       { key: 'toolCalls', label: 'Tool calls', color: 'var(--c2)' },
     ], {
       line: { key: 'inputTokens', label: 'Input tokens (right axis)', tipLabel: 'Input tokens', color: 'var(--c5)' },
-      formatX: t => (bucketMs > 86400e3 ? `${shortDate(t)} – ${shortDate(t + bucketMs - 1)} (UTC)`
-        : bucketMs === 86400e3 ? `${shortDate(t, { weekday: 'short' })} (UTC)`
+      formatX: t => (bucketMs > 86400e3 ? `${shortDate(t)} – ${shortDate(t + bucketMs - 1)}`
+        : bucketMs === 86400e3 ? shortDate(t, { weekday: 'short' })
           : `${dateTime(t)} – ${new Date(t).toDateString() === new Date(t + bucketMs).toDateString() ? clockTime(t + bucketMs) : dateTime(t + bucketMs)}`),
       formatTick: t => (bucketMs >= 86400e3 ? shortDate(t) : dateTime(t)),
-      empty: 'No timestamped events',
+      empty: 'No timestamped activity',
     });
   }
 
   function renderLlm(a) {
-    $('llmSource').textContent = 'from ' + a.sources.llm;
     const models = a.llm.byModel.filter(m => !m.nes);
     const tokenBars = list => list.map(m => ({
       label: m.model,
@@ -904,7 +907,7 @@
       { key: 'avgDurationS', label: 'Avg duration', num: true, render: r => secs(r.avgDurationS) },
       { key: 'maxDurationS', label: 'Max', num: true, render: r => secs(r.maxDurationS) },
       { key: 'avgTtftS', label: 'Avg time to first token', num: true, render: r => secs(r.avgTtftS) },
-    ], a.llm.latency.filter(l => !l.nes), { empty: 'No latency metrics (gen_ai.client.operation.duration)' });
+    ], a.llm.latency.filter(l => !l.nes), { empty: 'No latency data' });
 
     const nesUsage = new Map(a.llm.byModel.filter(m => m.nes).map(m => [m.model, m]));
     const nesLatency = new Map(a.llm.latency.filter(l => l.nes).map(l => [l.model, l]));
@@ -927,7 +930,6 @@
   }
 
   function renderTools(a) {
-    $('toolSource').textContent = 'from ' + a.sources.tools;
     const list = a.tools.list;
     hbar($('toolCalls'), list.map(t => ({ label: t.name, values: [t.calls - t.failures, t.failures] })),
       [{ label: 'Succeeded', color: 'var(--c3)' }, { label: 'Failed', color: 'var(--c6)' }], { empty: 'No tool calls' });
@@ -948,38 +950,35 @@
       ['Avg duration', secs(g.avgInvocationS)],
       ['Longest', secs(g.maxInvocationS)],
       ['Avg LLM turns / invocation', g.avgTurnsPerInvocation === undefined ? '–' : g.avgTurnsPerInvocation.toFixed(2)],
-      ['Agent turns (events)', fmt(g.turnEvents)],
+      ['Agent turns', fmt(g.turnEvents)],
       ['Avg input tokens / turn', fmt(g.avgInputTokensPerTurn, 0)],
       ['Avg output tokens / turn', fmt(g.avgOutputTokensPerTurn, 0)],
       ...Object.entries(g.byAgent).map(([k, v]) => [`Invocations · ${k}`, fmt(v)]),
     ]);
     const perTurn = Object.entries(g.toolCallsPerTurn).sort((x, y) => Number(x[0]) - Number(y[0])).map(([k, v]) => ({ label: `${k} tool call${k === '1' ? '' : 's'}`, values: [v] }));
-    const note = $('toolsPerTurnNote');
-    note.hidden = !g.toolCallTurnsFromSpans;
-    note.textContent = g.toolCallTurnsFromSpans ? `Includes ${fmt(g.toolCallTurnsFromSpans)} ${g.toolCallTurnsFromSpans === 1 ? 'turn' : 'turns'} reconstructed from spans.` : '';
     hbar($('toolsPerTurn'), perTurn, [{ label: 'turns', color: 'var(--c2)' }], { empty: 'No usable agent turn boundaries in this export' });
-    donut($('chatSessions'), Object.entries(a.chatSessions.byModel).map(([label, value]) => ({ label, value })), { empty: 'No copilot_chat.session.start events' });
+    donut($('chatSessions'), Object.entries(a.chatSessions.byModel).map(([label, value]) => ({ label, value })), { empty: 'No chat sessions' });
   }
 
   function renderEdits(a) {
     const e = a.edits;
     hbar($('editsByLanguage'), e.byLanguage.map(l => ({ label: l.language, values: [l.added, l.removed], text: `+${fmt(l.added)} / −${fmt(l.removed)}` })),
-      [{ label: 'Lines added', color: 'var(--c3)' }, { label: 'Lines removed', color: 'var(--c6)' }], { empty: 'No copilot_chat.lines_of_code.count metric' });
+      [{ label: 'Lines added', color: 'var(--c3)' }, { label: 'Lines removed', color: 'var(--c6)' }], { empty: 'No code edit data' });
 
     const rows = e.bySource.map(s => ({ label: s.source, values: [s.accepted, s.rejected], text: `${pct(s.accepted / ((s.accepted + s.rejected) || 1))} accepted` }));
     const extra = [];
-    if (Object.keys(e.inline).length) extra.push(['Inline chat (events)', `${fmt(e.inline.accepted || 0)} accepted · ${fmt(e.inline.rejected || 0)} rejected`]);
-    if (Object.keys(e.feedback).length) extra.push(['File-level agent edits (events)', `${fmt(e.feedback.accepted || 0)} accepted · ${fmt(e.feedback.rejected || 0)} rejected`]);
-    if (Object.keys(e.hunks).length) extra.push(['Hunks (events)', `${fmt(e.hunks.accepted || 0)} accepted · ${fmt(e.hunks.rejected || 0)} rejected`]);
+    if (Object.keys(e.inline).length) extra.push(['Inline chat', `${fmt(e.inline.accepted || 0)} accepted · ${fmt(e.inline.rejected || 0)} rejected`]);
+    if (Object.keys(e.feedback).length) extra.push(['File-level agent edits', `${fmt(e.feedback.accepted || 0)} accepted · ${fmt(e.feedback.rejected || 0)} rejected`]);
+    if (Object.keys(e.hunks).length) extra.push(['Hunks', `${fmt(e.hunks.accepted || 0)} accepted · ${fmt(e.hunks.rejected || 0)} rejected`]);
     const el = $('editOutcomes');
     el.innerHTML = '<div id="editOutcomeBars"></div><div id="editOutcomeStats" style="margin-top:14px"></div>';
-    hbar($('editOutcomeBars'), rows, [{ label: 'Accepted', color: 'var(--c3)' }, { label: 'Rejected', color: 'var(--c6)' }], { empty: 'No copilot_chat.edit.acceptance.count metric' });
+    hbar($('editOutcomeBars'), rows, [{ label: 'Accepted', color: 'var(--c3)' }, { label: 'Rejected', color: 'var(--c6)' }], { empty: 'No edit outcomes' });
     if (extra.length) statList($('editOutcomeStats'), extra);
 
     const label = d => (d >= 60000 ? d / 60000 + ' min' : d / 1000 + ' s');
     lines($('survival'), e.survival.map(s => ({ label: label(s.delayMs), values: [s.avgFourGram, s.avgNoRevert] })),
       [{ label: '4-gram survival', color: 'var(--c1)' }, { label: 'No-revert survival', color: 'var(--c3)' }],
-      { percent: true, min: Math.min(0.5, ...e.survival.map(s => Math.min(s.avgFourGram, s.avgNoRevert))), max: 1, empty: 'No copilot_chat.edit.survival events' });
+      { percent: true, min: Math.min(0.5, ...e.survival.map(s => Math.min(s.avgFourGram, s.avgNoRevert))), max: 1, empty: 'No edit survival data' });
 
     const fb = Object.entries(e.userFeedback).map(([label, value]) => ({ label: label === 'positive' ? '👍 positive' : label === 'negative' ? '👎 negative' : label, value, color: label === 'positive' ? 'var(--c3)' : label === 'negative' ? 'var(--c6)' : undefined }));
     const actionColors = ['var(--c1)', 'var(--c2)', 'var(--c4)', 'var(--c5)', 'var(--c7)', 'var(--c8)'];
@@ -987,13 +986,10 @@
     donut($('feedback'), fb.concat(ua), { empty: 'No feedback or user actions recorded' });
   }
 
-  const FULL_SPANS_HINT = 'only in full-span exports (Copilot CLI / VS Code agent host)';
   const badge = (text, cls) => ` <span class="tag ${cls || ''}">${esc(text)}</span>`;
 
   function renderCapabilities(a) {
     const c = a.capabilities;
-    $('capContext').textContent = c.contextConversations ? `${fmt(c.contextConversations)} conversation(s) with a capability snapshot` : '';
-
     table($('capAgents'), [
       { key: 'name', label: 'Agent', render: r => esc(r.name) + (r.subagent ? badge('subagent') : '') + (r.custom ? badge('custom', 'custom') : '') },
       { key: 'count', label: 'Invocations', num: true },
@@ -1002,8 +998,8 @@
       { key: 'inputTokens', label: 'Tokens in / out', num: true, render: r => `${esc(fmt(r.inputTokens))} / ${esc(fmt(r.outputTokens))}` },
       { key: 'cost', label: 'Cost', num: true, render: r => fmt(r.cost || undefined) },
       { key: 'failures', label: 'Failed', num: true },
-    ], c.agents, { empty: `No invoke_agent spans (${FULL_SPANS_HINT})` });
-    countBars($('llmByAgent'), c.llmCallsByAgent, { color: 'var(--c4)', label: 'LLM calls', empty: 'No chat spans with gen_ai.agent.name' });
+    ], c.agents, { empty: 'No agent invocations' });
+    countBars($('llmByAgent'), c.llmCallsByAgent, { color: 'var(--c4)', label: 'LLM calls', empty: 'No agent-attributed LLM calls' });
 
     const used = c.skills.filter(s => s.count);
     const unused = c.skills.filter(s => !s.count);
@@ -1013,7 +1009,7 @@
       { key: 'avgMs', label: 'Avg', num: true, render: r => ms(r.avgMs) },
       { key: 'failures', label: 'Failed', num: true },
       { key: 'availableIn', label: 'Loaded in', num: true, render: r => (r.availableIn ? `${fmt(r.availableIn)} conv.` : '–') },
-    ], used, { empty: c.skills.length ? 'No skill invocations' : `No skill data (${FULL_SPANS_HINT})` });
+    ], used, { empty: c.skills.length ? 'No skill invocations' : 'No skill data' });
     $('capSkillsUnused').innerHTML = unused.length
       ? `<div class="muted sub-head">Loaded but never invoked (${unused.length})</div><div class="attrs">${unused.map(s => `<span class="attr" title="${esc(`loaded in ${s.availableIn} conversation(s)`)}">${esc(s.name)}</span>`).join('')}</div>`
       : '';
@@ -1026,7 +1022,7 @@
       { key: 'avgMs', label: 'Avg', num: true, render: r => ms(r.avgMs) },
       { key: 'tools', label: 'Tools used', num: true, render: r => fmt(r.tools.length) },
       { key: 'availableIn', label: 'Loaded in', num: true, render: r => (r.availableIn ? `${fmt(r.availableIn)} conv.` : '–') },
-    ], c.mcp.servers, { empty: `No MCP servers or MCP tool calls (${FULL_SPANS_HINT})` });
+    ], c.mcp.servers, { empty: 'No MCP servers or tool calls' });
     const conn = c.mcp.connections;
     const connTotal = Object.values(conn).reduce((s, v) => s + v, 0);
     $('mcpConnections').innerHTML = connTotal
@@ -1040,27 +1036,27 @@
       { key: 'name', label: 'Custom agent' },
       { key: 'invocations', label: 'Invocations', num: true },
       { key: 'availableIn', label: 'Loaded in', num: true, render: r => `${fmt(r.availableIn)} conv.` },
-    ], c.customAgents, { empty: `No custom agents (${FULL_SPANS_HINT})` });
+    ], c.customAgents, { empty: 'No custom agents' });
 
     hbar($('permissions'), c.permissions.map(p => ({ label: p.kind, values: [p.approved, p.denied, p.other] })),
       [{ label: 'Approved', color: 'var(--c3)' }, { label: 'Denied', color: 'var(--c6)' }, { label: 'Other', color: 'var(--c5)' }],
-      { empty: `No permission requests (${FULL_SPANS_HINT})` });
+      { empty: 'No permission requests' });
 
     table($('capTimings'), [
       { key: 'name', label: 'Phase', render: r => `<code>${esc(r.name)}</code>` },
       { key: 'count', label: 'Sessions', num: true },
       { key: 'avgMs', label: 'Avg', num: true, render: r => ms(r.avgMs) },
       { key: 'maxMs', label: 'Max', num: true, render: r => ms(r.maxMs) },
-    ], c.startupTimings, { empty: `No session.timing.* spans (${FULL_SPANS_HINT})` });
+    ], c.startupTimings, { empty: 'No startup timings' });
 
     const ix = a.interactions;
-    countBars($('promptSources'), ix.promptSources, { color: 'var(--c1)', label: 'prompts', empty: `No github.copilot.user.message events (${FULL_SPANS_HINT})` });
-    countBars($('agentModes'), ix.agentModes, { color: 'var(--c2)', label: 'prompts', empty: `No github.copilot.user.message events (${FULL_SPANS_HINT})` });
+    countBars($('promptSources'), ix.promptSources, { color: 'var(--c1)', label: 'prompts', empty: 'No prompts by source' });
+    countBars($('agentModes'), ix.agentModes, { color: 'var(--c2)', label: 'prompts', empty: 'No prompts by agent mode' });
     const triggers = Object.fromEntries([
       ...Object.entries(ix.skillTriggers).map(([k, v]) => [`skill: ${k}`, v]),
       ...Object.entries(ix.aborts).map(([k, v]) => [`abort: ${k}`, v]),
     ]);
-    countBars($('skillTriggers'), triggers, { color: 'var(--c4)', label: 'events', empty: `No skill.invoked or session.abort events (${FULL_SPANS_HINT})` });
+    countBars($('skillTriggers'), triggers, { color: 'var(--c4)', label: 'triggers', empty: 'No skill triggers or session aborts' });
   }
 
   function attrChips(attrs) {

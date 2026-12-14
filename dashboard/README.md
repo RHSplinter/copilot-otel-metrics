@@ -32,6 +32,8 @@ line must fit in memory.
   an additional session. Its coverage can span the whole export; these records remain included in **All sessions**.
 - Session dates use the first recorded activity, excluding provisioning/startup spans. **First seen** retains the earliest
   telemetry timestamp, which can precede the first turn. **Activity span** is elapsed time, not continuous working time.
+- **Sessions per client** groups session starts by local calendar day, or by Monday–Sunday week for ranges longer than
+  60 days. **Activity over time** uses UTC boundaries for daily and weekly bars.
 - The KPIs and charts summarize recorded activity: activity over time, tokens and calls by model, latency, finish reasons,
   errors, tools, agents, skills, MCP servers, permissions, prompt sources and agent modes, skill triggers, session
   aborts, edits, and feedback. These reflect what the selected harness

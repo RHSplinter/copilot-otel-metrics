@@ -51,7 +51,7 @@
       <section class="kpis" id="kpis"></section>
 
       <section class="card" id="clientPanel">
-        <h2>Clients <span class="muted" id="clientContext"></span></h2>
+        <h2>Sessions per client <span class="muted" id="clientContext"></span></h2>
         <div class="grid two inner">
           <div id="clientOverview"></div>
           <div>
@@ -64,7 +64,7 @@
       <section class="card fusion" id="fusionPanel" hidden>
         <h2>Session details <span class="badge" id="fusionBadge" hidden>Copilot Fusion</span></h2>
         <div id="fusionPattern"></div>
-        <h3 id="fusionUsageTitle">Tokens and AI credits per model</h3><p class="muted" id="fusionCreditsNote">AI credits are Copilot's billing units for model use.</p><div id="fusionModelUsage"></div>
+        <h3 id="fusionUsageTitle">Tokens and AI credits per model</h3><div id="fusionModelUsage"></div>
         <div id="fusionRouting"></div>
         <h3>Chat turns in order</h3>
         <div id="fusionRequestOverview" role="group" aria-label="Chat turn timeline"></div>
@@ -79,7 +79,7 @@
 
       <div class="grid two">
         <section class="card">
-          <h2>Tokens by model <span class="badge" id="llmSource"></span></h2>
+          <h2>Tokens by model</h2>
           <div id="tokensByModel"></div>
         </section>
         <section class="card">
@@ -105,7 +105,7 @@
 
       <section class="card" id="nesCard" hidden>
         <h2>Next Edit Suggestions models</h2>
-        <p class="muted">VS Code uses <code>copilot-nes-*</code> models to generate inline code suggestions as you edit. They are listed here instead of in the model charts above. Totals include them; the activity timeline shows timestamped calls only.</p>
+        <p class="muted">Next Edit Suggestion (NES) models are used to generate inline code suggestions in your IDE while you are writing.</p>
         <div class="grid two inner">
           <div id="nesTokens"></div>
           <div id="nesTable"></div>
@@ -113,7 +113,7 @@
       </section>
 
       <section class="card">
-        <h2>Tool usage <span class="badge" id="toolSource"></span></h2>
+        <h2>Tool usage</h2>
         <div class="grid two inner">
           <div id="toolCalls"></div>
           <div id="toolTable"></div>
@@ -127,7 +127,6 @@
         </section>
         <section class="card">
           <h2>Tool calls per agent turn</h2>
-          <p class="muted" id="toolsPerTurnNote" hidden></p>
           <div id="toolsPerTurn"></div>
         </section>
         <section class="card">
@@ -136,7 +135,7 @@
         </section>
       </div>
 
-      <h2 class="section-title">Agents, skills &amp; MCP servers <span class="muted" id="capContext"></span></h2>
+      <h2 class="section-title">Agents, skills &amp; MCP servers</h2>
       <section class="card">
         <h2>Agents</h2>
         <div id="capAgents"></div>
