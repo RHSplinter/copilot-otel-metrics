@@ -307,7 +307,8 @@ test('startup does not prompt for permission; Reload reconnects using a user ges
   await settle();
   assert.equal(prompts, 0);
   assert.equal(ui.get('empty').hidden, false);
-  assert.match(ui.get('loadError').textContent, /Click Reload to reconnect/);
+  assert.equal(ui.get('loadError').hidden, true);
+  assert.equal(ui.get('loadError').textContent, '');
   await ui.get('reload').click();
   assert.equal(prompts, 1);
   assert.equal(ui.get('loadError').hidden, true);

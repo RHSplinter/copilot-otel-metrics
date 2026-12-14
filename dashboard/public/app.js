@@ -84,6 +84,13 @@
         // Permission prompts require a user gesture, so startup only checks existing access.
         if (permission !== 'granted' && interactive) permission = await handle.requestPermission({ mode: 'read' });
         if (id !== state.loadId) return;
+        if (permission !== 'granted' && !interactive) {
+          // Startup without granted access shows the empty state silently; Reload can still reconnect.
+          stopLoading(id);
+          showEmpty();
+          $('source').textContent = 'No data loaded';
+          return;
+        }
         if (permission !== 'granted') throw new Error('File access requires permission. Click Reload to reconnect, or use Open JSONL to select a file.');
         file = await handle.getFile();
         if (id !== state.loadId) return;
