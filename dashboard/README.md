@@ -32,8 +32,9 @@ line must fit in memory.
   an additional session. Its coverage can span the whole export; these records remain included in **All sessions**.
 - Session dates use the first recorded activity, excluding provisioning/startup spans. **First seen** retains the earliest
   telemetry timestamp, which can precede the first turn. **Activity span** is elapsed time, not continuous working time.
-- **Sessions per client** groups session starts by local calendar day, or by Monday–Sunday week for ranges longer than
-  60 days. **Activity over time** uses UTC boundaries for daily and weekly bars.
+- **Sessions per client** groups session starts by local calendar day, switching to weekly bars for ranges longer than
+  60 days. **Activity over time** uses UTC boundaries for daily and weekly bars. Both charts group weeks Monday through
+  Sunday.
 - The KPIs and charts summarize recorded activity: activity over time, tokens and calls by model, latency, finish reasons,
   errors, tools, agents, skills, MCP servers, permissions, prompt sources and agent modes, skill triggers, session
   aborts, edits, and feedback. These reflect what the selected harness
@@ -57,9 +58,7 @@ line must fit in memory.
   histogram buckets or exemplars. Unassigned telemetry, including CLI metrics aggregated across sessions, is excluded
   because it cannot be attributed to that session.
 - AI credits are Copilot's usage units. Any USD cost shown is an estimate based on `$0.01` per credit, not the amount
-  billed. The Agents table estimates USD from AI credits recorded on invocation spans (`github.copilot.nano_aiu`).
-  Estimates are marked partial when some invocations don't report credits and left blank when none do. Don't add
-  parent and subagent rows together: parent totals may already include subagent usage. **Turns** sums model
+  billed. Don't add parent and subagent usage together: parent totals may already include subagent usage. **Turns** sums model
   round-trips reported on invocation spans (`github.copilot.turn_count`); a dash means there is no nonzero reported
   total, not necessarily that the agent made no model calls. Routing and edit-survival data are only shown when the
   export records them; a model switch is not a verdict on the model.

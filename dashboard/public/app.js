@@ -244,6 +244,9 @@
   // ---------------------------------------------------------------------------
 
   const dateTime = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const capabilityDate = t => (Number.isFinite(t) ? new Date(t).toLocaleDateString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric',
+  }) : '–');
   const pct = v => (v === undefined ? '–' : (v * 100).toFixed(1) + '%');
   const secs = v => (v === undefined ? '–' : v < 1 ? Math.round(v * 1000) + ' ms' : v.toFixed(2) + ' s');
   const ms = v => (v === undefined ? '–' : v >= 1000 ? (v / 1000).toFixed(2) + ' s' : Math.round(v) + ' ms');
@@ -872,7 +875,7 @@
     const bucketMs = a.timeline.bucketMs;
     const label = bucketMs >= 86400e3 ? `${bucketMs / 86400e3} day` : bucketMs >= 3600e3 ? `${bucketMs / 3600e3} hour` : `${bucketMs / 60e3} min`;
     $('bucketLabel').textContent = bucketMs ? `per ${label}` : '';
-    // Day-or-larger buckets are epoch-aligned (UTC midnight), so label them in UTC to show the exact days covered.
+    // Daily and weekly buckets start at UTC midnight, so label them in UTC to show the exact days covered.
     const shortDate = (t, extra) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', ...extra });
     const clockTime = t => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     columns($('timeline'), a.timeline.buckets, [
@@ -1013,42 +1016,46 @@
 
   function renderCapabilities(a) {
     const c = a.capabilities;
+    const lastUsed = { key: 'lastUsed', label: 'Last used', render: r => esc(capabilityDate(r.lastUsed)) };
+    const recencyColumns = [
+      { key: 'lastLoaded', label: 'Last loaded', render: r => esc(capabilityDate(r.lastLoaded)) },
+      lastUsed,
+    ];
     table($('capAgents'), [
       { key: 'name', label: 'Agent', render: r => esc(r.name) + (r.subagent ? badge('subagent') : '') + (r.custom ? badge('custom', 'custom') : '') },
       { key: 'count', label: 'Invocations', num: true },
-      { key: 'avgMs', label: 'Avg duration', num: true, render: r => ms(r.avgMs) },
       { key: 'turns', label: 'Turns', num: true, render: r => fmt(r.turns || undefined) },
-      { key: 'inputTokens', label: 'Tokens in / out', num: true, render: r => `${esc(fmt(r.inputTokens))} / ${esc(fmt(r.outputTokens))}` },
-      { key: 'nanoAiu', label: 'Est. total cost (USD)', num: true, render: r => {
-        const cost = esc(dash(r.nanoAiu, estimatedCost));
-        if (!r.invocationsWithCredits || r.invocationsWithCredits === r.count) return cost;
-        return `${cost} <span class="muted" title="Credits reported for ${r.invocationsWithCredits} of ${r.count} invocations">(partial)</span>`;
-      } },
       { key: 'failures', label: 'Failed', num: true },
+      { key: 'avgMs', label: 'Avg duration', num: true, render: r => ms(r.avgMs) },
+      { key: 'inputTokens', label: 'Tokens in / out', num: true, render: r => `${esc(fmt(r.inputTokens))} / ${esc(fmt(r.outputTokens))}` },
+      lastUsed,
     ], c.agents, { empty: 'No agent invocations' });
     countBars($('llmByAgent'), c.llmCallsByAgent, { color: 'var(--c4)', label: 'LLM calls', empty: 'No agent-attributed LLM calls' });
 
-    const used = c.skills.filter(s => s.count);
-    const unused = c.skills.filter(s => !s.count);
+    const hasUse = s => s.count > 0 || s.lastUsed !== undefined;
+    const used = c.skills.filter(hasUse);
+    const unused = c.skills.filter(s => !hasUse(s));
     table($('capSkills'), [
       { key: 'name', label: 'Skill', render: r => `<code>${esc(r.name)}</code>` },
-      { key: 'count', label: 'Invocations', num: true },
-      { key: 'avgMs', label: 'Avg', num: true, render: r => ms(r.avgMs) },
-      { key: 'failures', label: 'Failed', num: true },
+      { key: 'count', label: 'Invocations', num: true, render: r => fmt(r.count || undefined) },
+      { key: 'failures', label: 'Failed', num: true, render: r => fmt(r.count ? r.failures : undefined) },
+      { key: 'avgMs', label: 'Avg duration', num: true, render: r => ms(r.avgMs) },
       { key: 'availableIn', label: 'Loaded in', num: true, render: r => (r.availableIn ? `${fmt(r.availableIn)} conv.` : '–') },
+      ...recencyColumns,
     ], used, { empty: c.skills.length ? 'No skill invocations' : 'No skill data' });
     $('capSkillsUnused').innerHTML = unused.length
-      ? `<div class="muted sub-head">Loaded but never invoked (${unused.length})</div><div class="attrs">${unused.map(s => `<span class="attr" title="${esc(`loaded in ${s.availableIn} conversation(s)`)}">${esc(s.name)}</span>`).join('')}</div>`
+      ? `<div class="muted sub-head">Loaded but never invoked (${unused.length})</div><div class="attrs">${unused.map(s => `<span class="attr" title="${esc(`Loaded in ${s.availableIn} conversation(s). Last loaded: ${capabilityDate(s.lastLoaded)}. Last used: ${capabilityDate(s.lastUsed)}.`)}">${esc(s.name)}</span>`).join('')}</div>`
       : '';
 
     const serverName = s => (s.resolved ? esc(s.name) : `<code title="${esc('sha256 ' + s.id + ' — add the server to a local MCP config to resolve it')}">${esc(s.name)}</code>`);
     table($('capMcp'), [
       { key: 'name', label: 'MCP server', render: serverName },
       { key: 'calls', label: 'Tool calls', num: true },
-      { key: 'failures', label: 'Failed', num: true },
-      { key: 'avgMs', label: 'Avg', num: true, render: r => ms(r.avgMs) },
       { key: 'tools', label: 'Tools used', num: true, render: r => fmt(r.tools.length) },
+      { key: 'failures', label: 'Failed', num: true },
+      { key: 'avgMs', label: 'Avg duration', num: true, render: r => ms(r.avgMs) },
       { key: 'availableIn', label: 'Loaded in', num: true, render: r => (r.availableIn ? `${fmt(r.availableIn)} conv.` : '–') },
+      ...recencyColumns,
     ], c.mcp.servers, { empty: 'No MCP servers or tool calls' });
     const conn = c.mcp.connections;
     const connTotal = Object.values(conn).reduce((s, v) => s + v, 0);
@@ -1062,6 +1069,7 @@
     table($('capCustomAgents'), [
       { key: 'name', label: 'Custom agent' },
       { key: 'invocations', label: 'Invocations', num: true },
+      ...recencyColumns,
       { key: 'availableIn', label: 'Loaded in', num: true, render: r => `${fmt(r.availableIn)} conv.` },
     ], c.customAgents, { empty: 'No custom agents' });
 

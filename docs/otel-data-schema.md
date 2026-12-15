@@ -153,11 +153,34 @@ Span events on CLI spans that the dashboard reads for **Prompts by source**, **P
 | `github.copilot.skill.invoked` | `gen_ai.skill.name`, `github.copilot.skill.invocation_trigger` (`user-invoked`/`agent-invoked`), `github.copilot.skill.source` (`project`, `personal-copilot`, `plugin`, …). |
 | `github.copilot.session.abort` | `github.copilot.abort_reason` (e.g. `user_initiated`). |
 
+**Availability, use, and context cost.** In **Custom agents**, **Skills**, and **MCP servers**, **Last loaded** is
+the local date of the latest `invoke_agent` span start whose capability snapshot lists the item. The **Agents**
+table shows **Last used** only: agent invocations record use, but the snapshots don't list built-in agents.
+For skills and MCP servers, **Last used** is the local date of the latest recorded skill invocation or MCP tool call.
+Skill invocation events and logs can supply this date without changing the tool-span invocation count.
+An MCP connection alone isn't use. A dash means no date was recorded.
+
+`gen_ai.usage.input_tokens` counts the whole model request on a `chat` span or all turns on an `invoke_agent` span.
+It doesn't attribute input tokens to individual agents, skills, or MCP tool schemas. [Optional content capture](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference#content-capture)
+can help inspect which content was sent and estimate its size where it can be identified, but it does not report
+an exact per-capability token count and can include sensitive content.
+
 **VS Code host entries.** In **Custom agents**, the dashboard groups opaque `vscode-agent-<hex>` IDs and
-`VS Code Synced Data:` names from the capability snapshots. The latter come from a plugin VS Code generates
+`VS Code Synced Data:` names from the capability snapshots. VS Code agent host `invoke_agent` spans name a custom
+agent by its opaque ID, but `gen_ai.agent.description` starts with `<name>: `. When a capability snapshot in the
+loaded export also lists that name, the dashboard attributes invocations and availability for both forms to the named
+agent, even when viewing a single session. Counts and dates still reflect the selected session. Otherwise,
+the opaque ID is kept. The `VS Code Synced Data:` names come from a plugin VS Code generates
 to sync customizations to the agent host, which can include extension-contributed agents. The number in
 parentheses counts distinct reported entries, not all VS Code agents or the agents available in the picker.
 **Loaded in** counts each conversation only once for the group.
+
+**Custom-agent origin.** In the inspected OTel export, capability snapshots list names or opaque IDs only.
+Invocations can report the agent type and description, but not whether its definition came from a repository,
+an extension, or a user folder. Git repository attributes describe where the session ran, not where the agent
+was defined. The `custom_agent_local`, `custom_agent_plugins`, and `custom_agent_remote` startup spans time discovery
+phases without identifying individual agents. A `VS Code Synced Data:` entry identifies the sync mechanism, not the
+original source.
 
 VS Code (`copilot-chat`) chat spans can also carry `gen_ai.agent.name` (e.g. `panel/editAgent`, `XtabProvider`).
 Affected historical file exporters lose these spans as `{}`; observed fixed exports preserve them. VS Code MCP
@@ -292,7 +315,7 @@ help validate which signals are specific to Fusion.
 
 - ✅ Usage per model, tokens, LLM latency and time-to-first-token, tool usage/failures/durations, agent turns,
   edit acceptance, lines of code by language, edit survival, user feedback, versions and windows.
-- ✅ From Copilot CLI / agent host spans: agents and subagents, custom agents, skills (loaded vs. invoked), MCP servers
+- ✅ From Copilot CLI / agent host spans: agents and subagents, custom agents, skills (available vs. invoked), MCP servers
   and tool calls, MCP connection outcomes, permission requests and capability startup timings.
 - ✅ Span durations and recorded trace relationships in serialized CLI/app and fixed VS Code exports.
 - ❌ Span hierarchy and per-request span durations in affected historical VS Code file exports that write spans as `{}`.

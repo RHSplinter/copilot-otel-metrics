@@ -136,6 +136,7 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--bord
 th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td code { word-break: break-all; }
+#capCustomAgents th, #capCustomAgents td:first-child { white-space: normal; overflow-wrap: anywhere; }
 .attrs { display: flex; flex-wrap: wrap; gap: 4px; }
 .attr { font-family: var(--mono); font-size: 11px; border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; cursor: help; }
 .stat-list { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; }

@@ -274,6 +274,22 @@ test('parses real SDK file-exporter output (fixture produced with Copilot export
   assert.equal(dur.value.sum, 6.5);
 });
 
+test('weekly activity buckets split Sunday and Monday at UTC midnight', () => {
+  const monday = Date.UTC(2027, 0, 4);
+  const text = [
+    sdkLog('copilot_chat.session.start', {}, Date.UTC(2026, 9, 4) / 1000),
+    { ...sdkLog('gen_ai.client.inference.operation.details', { 'gen_ai.usage.input_tokens': 42 }),
+      hrTime: [monday / 1000 - 1, 999000000] },
+    { ...sdkLog('copilot_chat.tool.call', { success: true }), hrTime: [monday / 1000, 0] },
+  ].map(JSON.stringify).join('\n');
+  const { buckets } = P.analyzeJsonl(text).timeline;
+  assert.equal(buckets[0].t, Date.UTC(2026, 8, 28), 'a Sunday start belongs to the preceding Monday');
+  assert.deepEqual(buckets.slice(-2), [
+    { t: Date.UTC(2026, 11, 28), llmCalls: 1, inputTokens: 42, outputTokens: 0, toolCalls: 0 },
+    { t: monday, llmCalls: 0, inputTokens: 0, outputTokens: 0, toolCalls: 1 },
+  ]);
+});
+
 test('counts Copilot CLI github.copilot.code.lines_added/removed metrics without double counting cumulative exports', () => {
   const res = { attributes: { 'service.name': 'github-copilot', 'service.version': '1.0.115' } };
   const point = (name, model, end, value) => ({ type: 'metric', name, unit: '{line}', dataPoints: [{ attributes: { 'gen_ai.provider.name': 'github', 'gen_ai.request.model': model }, startTime: [1791289975, 0], endTime: [end, 0], value }], resource: res });
