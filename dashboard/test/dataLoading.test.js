@@ -717,6 +717,19 @@ function realCharts() {
   return self.Charts;
 }
 
+test('histogram labels distinct whole counts and aligns gridlines with matching bars', () => {
+  const { histogram } = realCharts();
+  for (const [max, count, expected] of [[1, 1, [0, 1]], [5, 4, [0, 2, 4]]]) {
+    const el = { innerHTML: '' };
+    histogram(el, [{ label: '0', count: max }, { label: '1', count }]);
+    const ticks = [...el.innerHTML.matchAll(/text-anchor="end">(\d+)<\/text>/g)].map(([, value]) => Number(value));
+    const gridlines = [...el.innerHTML.matchAll(/class="grid-line"[^>]+ y1="([^"]+)"/g)];
+    const bars = [...el.innerHTML.matchAll(/<rect [^>]+ y="([^"]+)"[^>]+style="fill:/g)];
+    assert.deepEqual(ticks, expected);
+    assert.equal(gridlines[ticks.indexOf(count)][1], bars[1][1]);
+  }
+});
+
 test('Tokens by model omits routing names without changing call counts or latency', async () => {
   const routingModels = ['auto', 'hydrafusion', 'hydrafusion-max'];
   const lines = [...routingModels, 'auto'].map((model, i) => JSON.stringify({

@@ -254,6 +254,40 @@
     el.innerHTML = legend(series) + `<div class="chart"><svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`;
   }
 
+  /**
+   * Vertical histogram for a discrete distribution.
+   * bins: [{ label, count, values?: [{ value, count }] }] in axis order; opts: { unit, xLabel, color, empty }
+   */
+  function histogram(el, bins, opts) {
+    const o = opts || {};
+    const total = bins.reduce((s, b) => s + (b.count || 0), 0);
+    if (!total) { el.innerHTML = none(o.empty); return; }
+    const H = 240, padT = 10, padB = o.xLabel ? 38 : 20;
+    const ih = H - padT - padB;
+    const max = Math.max(...bins.map(b => b.count || 0));
+    const bw = 100 / bins.length;
+    const color = o.color || COLORS[0];
+    const share = v => `${((100 * v) / total).toFixed(1)}%`;
+    let axis = '', plot = '';
+    const tickStep = Math.ceil(max / 4);
+    for (let tick = 0; tick <= max; tick += tickStep) {
+      const y = padT + ih - (ih * tick) / max;
+      plot += `<line class="grid-line" x1="0" x2="100%" y1="${y}" y2="${y}" />`;
+      axis += `<text x="100%" y="${y + 4}" dx="-6" text-anchor="end">${fmt(tick, 0)}</text>`;
+    }
+    bins.forEach((b, i) => {
+      const h = (ih * (b.count || 0)) / max;
+      const x = i * bw;
+      const rows = [{ label: o.unit || 'Count', value: fmt(b.count || 0), color, strong: true }, { label: 'Share', value: share(b.count || 0) }];
+      const note = b.values && b.values.length ? b.values.map(v => `${v.value}: ${fmt(v.count)}`).join(' · ') : '';
+      plot += `<g class="col"${tipAttr({ title: o.formatX ? o.formatX(b) : b.label, rows, note })}><rect x="${x}%" y="${padT}" width="${bw}%" height="${ih}" fill="transparent" />` +
+        (h > 0 ? `<rect x="${x + bw * 0.1}%" y="${padT + ih - Math.max(h, 1)}" width="${bw * 0.8}%" height="${Math.max(h, 1)}" rx="1.5" style="fill:${color}" />` : '') + '</g>';
+      plot += `<text x="${x + bw / 2}%" y="${padT + ih + 16}" text-anchor="middle">${esc(b.label)}</text>`;
+    });
+    if (o.xLabel) plot += `<text x="50%" y="${H - 4}" text-anchor="middle">${esc(o.xLabel)}</text>`;
+    el.innerHTML = `<div class="histogram"><svg width="100%" height="${H}">${axis}</svg><svg width="100%" height="${H}">${plot}</svg></div>`;
+  }
+
   /** columns: [{ key, label, num?, render?(row) }] */
   function table(el, cols, rows, opts) {
     const o = opts || {};
@@ -267,6 +301,6 @@
     el.innerHTML = '<div class="stat-list">' + pairs.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(v)}</div>`).join('') + '</div>';
   }
 
-  root.Charts = { hbar, countBars, donut, columns, lines, table, statList, fmt, esc, none, tipAttr, COLORS };
+  root.Charts = { hbar, countBars, donut, columns, lines, histogram, table, statList, fmt, esc, none, tipAttr, COLORS };
   if (typeof document !== 'undefined') initTooltips(document);
 })(typeof self !== 'undefined' ? self : this);

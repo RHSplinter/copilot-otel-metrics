@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const { hbar, countBars, donut, columns, lines, table, statList, fmt, esc } = window.Charts;
+  const { hbar, countBars, donut, columns, lines, histogram, table, statList, fmt, esc } = window.Charts;
   const $ = id => document.getElementById(id);
 
   const state = { records: [], parsed: null, sourceLabel: '', fileHandle: null, loadId: 0, loadController: null, sessions: [] };
@@ -955,9 +955,20 @@
       ['Avg output tokens / turn', fmt(g.avgOutputTokensPerTurn, 0)],
       ...Object.entries(g.byAgent).map(([k, v]) => [`Invocations · ${k}`, fmt(v)]),
     ]);
-    const perTurn = Object.entries(g.toolCallsPerTurn).sort((x, y) => Number(x[0]) - Number(y[0])).map(([k, v]) => ({ label: `${k} tool call${k === '1' ? '' : 's'}`, values: [v] }));
-    hbar($('toolsPerTurn'), perTurn, [{ label: 'turns', color: 'var(--c2)' }], { empty: 'No usable agent turn boundaries in this export' });
-    donut($('chatSessions'), Object.entries(a.chatSessions.byModel).map(([label, value]) => ({ label, value })), { empty: 'No chat sessions' });
+    const dist = g.toolCallsPerTurnDistribution;
+    const s = dist.stats;
+    const el = $('toolsPerTurn');
+    if (!s.total) { el.innerHTML = window.Charts.none('No usable agent turn boundaries in this export'); } else {
+      const stat = (label, value) => `<div><span class="muted">${esc(label)}</span><b>${esc(value)}</b></div>`;
+      histogram(el, dist.bins, {
+        unit: 'Turns', xLabel: 'Tool calls in turn', color: 'var(--c2)',
+        formatX: b => (b.values ? `${fmt(b.from)}–${fmt(b.to)} tool calls` : `${b.label} tool call${b.label === '1' ? '' : 's'}`),
+      });
+      el.innerHTML = '<div class="dist-stats">' + [
+        stat('Median', fmt(s.median)), stat('Mean', fmt(s.mean, 1)), stat('p90', fmt(s.p90)), stat('Max', fmt(s.max)),
+        stat('No tools', `${(s.zeroShare * 100).toFixed(0)}%`),
+      ].join('') + '</div>' + el.innerHTML;
+    }
   }
 
   function renderEdits(a) {

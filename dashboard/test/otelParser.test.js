@@ -683,6 +683,20 @@ test('reconstructs tool counts for invocation spans identified only by name', ()
   assert.deepEqual(result.agent.toolCallsPerTurn, { 1: 2 });
 });
 
+test('summarizes tool calls per turn as gap-filled bins with a folded tail and quantiles', () => {
+  const { bins, stats } = P.countDistribution({ 0: 2, 1: 5, 3: 1, 12: 1, 33: 1 }, 10);
+  assert.deepEqual(bins.map(b => [b.label, b.count]), [['0', 2], ['1', 5], ['2', 0], ['3', 1], ['4', 0], ['5', 0], ['6', 0], ['7', 0], ['8', 0], ['9', 0], ['10+', 2]]);
+  assert.deepEqual(bins.at(-1).values, [{ value: 12, count: 1 }, { value: 33, count: 1 }]);
+  assert.deepEqual({ ...stats, mean: Number(stats.mean.toFixed(1)) }, { total: 10, mean: 5.3, median: 1, p90: 12, max: 33, zeroShare: 0.2 });
+  assert.deepEqual(P.countDistribution({ 0: 1, 2: 3 }).bins.map(b => b.label), ['0', '1', '2'], 'no tail bin below the cap');
+  assert.deepEqual(P.countDistribution({}), { bins: [], stats: { total: 0 } });
+});
+
+test('computes the median from unbinned tool counts for even and odd turn totals', () => {
+  assert.equal(P.countDistribution({ 9: 2, 12: 2 }).stats.median, 10.5);
+  assert.equal(P.countDistribution({ 9: 2, 12: 3 }).stats.median, 12);
+});
+
 function fusionFixture() {
   return P.parseJsonl([
     // Signature session: children are written before their invoke_agent parent (as in real exports)
