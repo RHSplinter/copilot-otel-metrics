@@ -692,6 +692,11 @@ test('summarizes tool calls per turn as gap-filled bins with a folded tail and q
   assert.deepEqual(P.countDistribution({}), { bins: [], stats: { total: 0 } });
 });
 
+test('computes the median from unbinned tool counts for even and odd turn totals', () => {
+  assert.equal(P.countDistribution({ 9: 2, 12: 2 }).stats.median, 10.5);
+  assert.equal(P.countDistribution({ 9: 2, 12: 3 }).stats.median, 12);
+});
+
 function fusionFixture() {
   return P.parseJsonl([
     // Signature session: children are written before their invoke_agent parent (as in real exports)

@@ -1578,8 +1578,7 @@
     const total = entries.reduce((s, [, v]) => s + v, 0);
     if (!total) return { bins: [], stats: { total: 0 } };
     const max = entries[entries.length - 1][0];
-    const quantile = q => {
-      const rank = Math.max(1, Math.ceil(q * total));
+    const valueAtRank = rank => {
       let seen = 0;
       for (const [k, v] of entries) if ((seen += v) >= rank) return k;
       return max;
@@ -1593,8 +1592,8 @@
       stats: {
         total,
         mean: entries.reduce((s, [k, v]) => s + k * v, 0) / total,
-        median: quantile(0.5),
-        p90: quantile(0.9),
+        median: (valueAtRank(Math.ceil(total / 2)) + valueAtRank(Math.floor(total / 2) + 1)) / 2,
+        p90: valueAtRank(Math.ceil(0.9 * total)),
         max,
         zeroShare: num(map[0]) / total,
       },
