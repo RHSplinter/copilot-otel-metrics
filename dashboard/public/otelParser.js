@@ -1062,7 +1062,7 @@
   }
 
   /** Agents, skills, custom agents, MCP servers, permissions and startup timings (mostly from Copilot CLI spans). */
-  function analyzeCapabilities(spans, toolItems, aggregated, resolve, agentName = createAgentNameResolver(spans)) {
+  function analyzeCapabilities(spans, logs, toolItems, aggregated, resolve, agentName) {
     const spanById = new Map();
     for (const s of spans) if (s.spanId) spanById.set(s.spanId, s);
     const conversationOf = s => s.attributes['gen_ai.conversation.id'] || s.traceId || s.spanId;
@@ -1094,7 +1094,8 @@
         for (const n of parseList(a['github.copilot.context.skills'])) {
           addAvail(avail.skills, n, conv); noteLatest(lastLoaded.skills, n, s.start);
         }
-        for (const n of parseList(a['github.copilot.context.custom_agent_names'])) {
+        for (const id of parseList(a['github.copilot.context.custom_agent_names'])) {
+          const n = agentName(id);
           addAvail(avail.customAgents, n, conv); noteLatest(lastLoaded.customAgents, n, s.start);
         }
         for (const n of parseList(a['github.copilot.context.mcp_server_names'])) {
@@ -1142,6 +1143,18 @@
       addStat(e, s);
       if (Number.isFinite(s.start)) e.lastUsed = Math.max(e.lastUsed ?? -Infinity, s.start);
     }
+    // Invocation events may describe the same use as a tool span; only use them for recency.
+    const noteSkillEvent = (event, time) => {
+      if (event?.name !== 'github.copilot.skill.invoked' || !Number.isFinite(time)) return;
+      const name = event.attributes?.['gen_ai.skill.name'] || event.attributes?.['github.copilot.skill.name'];
+      if (typeof name !== 'string' || !name) return;
+      const e = skills[name] || (skills[name] = statEntry());
+      e.lastUsed = Math.max(e.lastUsed ?? -Infinity, time);
+    };
+    for (const s of spans) for (const e of s.events) {
+      if (e?.name === 'github.copilot.skill.invoked') noteSkillEvent(e, toMs(e.time));
+    }
+    for (const l of logs) noteSkillEvent(l, l.time);
     for (const n of avail.skills.keys()) if (!skills[n]) skills[n] = statEntry();
     const skillList = Object.entries(skills).map(([name, e]) => Object.assign(finishStat(e), {
       name, availableIn: avail.skills.has(name) ? avail.skills.get(name).size : 0,
@@ -1151,8 +1164,6 @@
     const customAgentList = [];
     const vscodeHost = { entries: 0, convs: new Set(), invocations: 0, lastLoaded: undefined, lastUsed: undefined };
     for (const [name, convs] of avail.customAgents) {
-      // An opaque ID resolved to a listed name is counted on that name's row.
-      if (agentName(name) !== name) continue;
       const agent = agents[name];
       const invocations = agent ? agent.count : 0;
       if (OPAQUE_VSCODE_AGENT_RE.test(name) || name.startsWith('VS Code Synced Data:')) {
@@ -2129,7 +2140,7 @@
       timeline: { bucketMs, buckets: timeline },
       tools: { list: toolList, errors: toolErrors },
       agent,
-      capabilities: analyzeCapabilities(spans, toolItems, aggregated, resolveName, agentName),
+      capabilities: analyzeCapabilities(spans, logs, toolItems, aggregated, resolveName, agentName),
       interactions: analyzeInteractions(spans, logs),
       // Fusion details describe one identified session, not a bucket of unrelated records.
       fusion: opts.sessionId && opts.sessionId !== NO_SESSION_ID ? analyzeFusion(records, logs, spans, resolveName) : null,

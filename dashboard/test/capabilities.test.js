@@ -122,25 +122,29 @@ test('groups opaque and synced VS Code host entries without double counting conv
 test('resolves opaque VS Code agent IDs to listed custom agent names from the invocation description', () => {
   const opaque = `vscode-agent-${'4a'.repeat(20)}`;
   const unlisted = `vscode-agent-${'5b'.repeat(20)}`;
-  const invoke = (agent, description, names, id) => span(`invoke_agent ${agent}`, {
+  const invoke = (agent, description, names, id, { conversation = 'c1', ...fields } = {}) => span(`invoke_agent ${agent}`, {
     'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': agent, 'gen_ai.agent.description': description,
-    'github.copilot.agent.type': 'custom', 'gen_ai.conversation.id': 'c1',
+    'github.copilot.agent.type': 'custom', 'gen_ai.conversation.id': conversation,
     'github.copilot.context.custom_agent_names': JSON.stringify(names),
-  }, { fields: { spanId: id } });
+  }, { fields: { spanId: id, ...fields } });
   const a = P.analyzeJsonl(jsonl([
+    invoke(opaque, undefined, [opaque], 'later', {
+      conversation: 'c2', startTime: [1790000100, 0], endTime: [1790000101, 0],
+    }),
     invoke(opaque, 'ghostwriter-reviewer: Reviews content against editorial guidelines', [opaque, unlisted, 'ghostwriter-reviewer'], 'r'),
     invoke(unlisted, 'not-listed: Something else', [opaque, unlisted, 'ghostwriter-reviewer'], 'u'),
   ]));
   const c = a.capabilities;
   const agents = Object.fromEntries(c.agents.map(x => [x.name, x]));
-  assert.equal(agents['ghostwriter-reviewer'].count, 1);
+  assert.equal(agents['ghostwriter-reviewer'].count, 2);
   assert.equal(agents['ghostwriter-reviewer'].custom, true);
   assert.equal(agents[opaque], undefined);
   assert.equal(agents[unlisted].count, 1, 'a description name that no snapshot lists is not trusted');
   assert.deepEqual(c.customAgents.map(x => [x.name, x.invocations, x.availableIn]), [
-    ['ghostwriter-reviewer', 1, 1], ['VS Code host entries (1)', 1, 1],
+    ['ghostwriter-reviewer', 2, 2], ['VS Code host entries (1)', 1, 1],
   ]);
-  assert.equal(a.agent.byAgent['ghostwriter-reviewer'], 1);
+  assert.equal(c.customAgents[0].lastLoaded, 1790000100000);
+  assert.equal(a.agent.byAgent['ghostwriter-reviewer'], 2);
 
   const metric = {
     type: 'metric', name: 'copilot_chat.agent.invocation.duration', resource: { attributes: { 'service.name': 'copilot-chat' } },

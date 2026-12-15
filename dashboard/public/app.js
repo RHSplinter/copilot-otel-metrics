@@ -1032,12 +1032,13 @@
     ], c.agents, { empty: 'No agent invocations' });
     countBars($('llmByAgent'), c.llmCallsByAgent, { color: 'var(--c4)', label: 'LLM calls', empty: 'No agent-attributed LLM calls' });
 
-    const used = c.skills.filter(s => s.count);
-    const unused = c.skills.filter(s => !s.count);
+    const hasUse = s => s.count > 0 || s.lastUsed !== undefined;
+    const used = c.skills.filter(hasUse);
+    const unused = c.skills.filter(s => !hasUse(s));
     table($('capSkills'), [
       { key: 'name', label: 'Skill', render: r => `<code>${esc(r.name)}</code>` },
-      { key: 'count', label: 'Invocations', num: true },
-      { key: 'failures', label: 'Failed', num: true },
+      { key: 'count', label: 'Invocations', num: true, render: r => fmt(r.count || undefined) },
+      { key: 'failures', label: 'Failed', num: true, render: r => fmt(r.count ? r.failures : undefined) },
       { key: 'avgMs', label: 'Avg duration', num: true, render: r => ms(r.avgMs) },
       { key: 'availableIn', label: 'Loaded in', num: true, render: r => (r.availableIn ? `${fmt(r.availableIn)} conv.` : '–') },
       ...recencyColumns,

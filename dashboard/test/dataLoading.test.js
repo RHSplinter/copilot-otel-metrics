@@ -729,7 +729,7 @@ test('capability tables present load and use dates in the requested column order
     attributes, status: { code: 0 },
   });
   const context = {
-    'github.copilot.context.skills': JSON.stringify(['review', 'unused-skill']),
+    'github.copilot.context.skills': JSON.stringify(['review', 'unused-skill', 'event-only']),
     'github.copilot.context.custom_agent_names': JSON.stringify(['docs-writer']),
     'github.copilot.context.mcp_server_names': JSON.stringify(['vscode-mcp']),
   };
@@ -738,6 +738,15 @@ test('capability tables present load and use dates in the requested column order
     span('invoke_agent docs-writer', { ...context, 'gen_ai.agent.name': 'docs-writer', 'gen_ai.conversation.id': 'c1' }, 1),
     span('execute_tool skill review', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.skill.name': 'review' }, 2),
     span('execute_tool mcp_search', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'mcp_search' }, 3),
+    JSON.stringify({
+      ...JSON.parse(span('invoke_agent', {}, 4)),
+      events: [{ name: 'github.copilot.skill.invoked', time: [at(4) / 1000, 0], attributes: { 'gen_ai.skill.name': 'review' } }],
+    }),
+    JSON.stringify({
+      hrTime: [at(5) / 1000, 0],
+      resource: { attributes: { 'service.name': 'github-copilot' } },
+      attributes: { 'event.name': 'github.copilot.skill.invoked', 'github.copilot.skill.name': 'event-only' },
+    }),
   ].join('\n')));
 
   const date = day => new Date(at(day)).toLocaleDateString(undefined, {
@@ -755,14 +764,18 @@ test('capability tables present load and use dates in the requested column order
     return [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, value]) => value);
   };
   for (const [id, name, usedDay] of [
-    ['capSkills', '<code>review</code>', 2], ['capMcp', 'vscode-mcp', 3], ['capCustomAgents', 'docs-writer', 1],
+    ['capSkills', '<code>review</code>', 4], ['capSkills', '<code>event-only</code>', 5],
+    ['capMcp', 'vscode-mcp', 3], ['capCustomAgents', 'docs-writer', 1],
   ]) {
     const columns = headers(id);
     const values = cells(id, name);
     assert.equal(values[columns.indexOf('Last loaded')], date(1), id);
     assert.equal(values[columns.indexOf('Last used')], date(usedDay), id);
   }
-  assert.equal(cells('capAgents', 'Copilot CLI').at(-1), date(0));
+  assert.equal(cells('capSkills', '<code>review</code>')[1], '1');
+  assert.equal(cells('capSkills', '<code>event-only</code>')[1], '–');
+  assert.doesNotMatch(ui.get('capSkillsUnused').innerHTML, /event-only/);
+  assert.equal(cells('capAgents', 'Copilot CLI').at(-1), date(4));
   assert.equal(cells('capAgents', 'docs-writer').at(-1), date(1));
 });
 

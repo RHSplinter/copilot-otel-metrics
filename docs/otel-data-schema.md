@@ -157,6 +157,7 @@ Span events on CLI spans that the dashboard reads for **Prompts by source**, **P
 the local date of the latest `invoke_agent` span start whose capability snapshot lists the item. The **Agents**
 table shows **Last used** only: agent invocations record use, but the snapshots don't list built-in agents.
 For skills and MCP servers, **Last used** is the local date of the latest recorded skill invocation or MCP tool call.
+Skill invocation events and logs can supply this date without changing the tool-span invocation count.
 An MCP connection alone isn't use. A dash means no date was recorded.
 
 `gen_ai.usage.input_tokens` counts the whole model request on a `chat` span or all turns on an `invoke_agent` span.
@@ -167,7 +168,7 @@ an exact per-capability token count and can include sensitive content.
 **VS Code host entries.** In **Custom agents**, the dashboard groups opaque `vscode-agent-<hex>` IDs and
 `VS Code Synced Data:` names from the capability snapshots. VS Code agent host `invoke_agent` spans name a custom
 agent by its opaque ID, but `gen_ai.agent.description` starts with `<name>: `. When a capability snapshot also lists
-that name, the dashboard attributes the invocation to the named agent (observed for `ghostwriter-reviewer`); otherwise
+that name, the dashboard attributes invocations and availability for both forms to the named agent; otherwise
 the opaque ID is kept. The `VS Code Synced Data:` names come from a plugin VS Code generates
 to sync customizations to the agent host, which can include extension-contributed agents. The number in
 parentheses counts distinct reported entries, not all VS Code agents or the agents available in the picker.
