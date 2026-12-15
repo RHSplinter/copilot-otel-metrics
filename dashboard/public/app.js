@@ -998,7 +998,7 @@
         return `<div class="sub-head"><b>${esc(src.source)}</b> <span class="muted">${esc(range)} sample${hi === 1 ? '' : 's'} per delay</span></div><div id="survival-${i}"></div>`;
       }).join('');
       e.survival.forEach((src, i) => lines($(`survival-${i}`),
-        src.points.map(s => ({ label: label(s.delayMs), sub: `n=${fmt(s.samples)}`, tipRows: [{ label: 'Samples', value: fmt(s.samples) }], values: [s.avgFourGram, s.avgNoRevert] })),
+        src.points.map(s => ({ label: label(s.delayMs), values: [s.avgFourGram, s.avgNoRevert] })),
         [{ label: '4-gram survival', color: 'var(--c1)' }, { label: 'No-revert survival', color: 'var(--c3)' }],
         { percent: true, min: minRate, max: 1 }));
     }

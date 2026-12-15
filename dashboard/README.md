@@ -63,10 +63,10 @@ line must fit in memory.
   round-trips reported on invocation spans (`github.copilot.turn_count`); a dash means there is no nonzero reported
   total, not necessarily that the agent made no model calls. Routing and edit-survival data are only shown when the
   export records them; a model switch is not a verdict on the model.
-- **Edit survival over time** shows one chart per `edit_source`, the tool that made the edit (for example `apply_patch`
-  or `replace_string`), because sources behave differently. `n=` under each delay is the number of survival samples
-  averaged at that point; few samples make a point unreliable. Survival measures how much of an edit's text was kept,
-  not whether it was correct.
+- **Edit survival over time** is VS Code-only and shows one chart per `edit_source`, the tool that made the edit (for
+  example `apply_patch` or `replace_string`), because sources behave differently. Each source shows the range of
+  survival samples per delay; few samples make a point unreliable. Survival measures how much of an edit's text was
+  kept, not whether it was correct.
 - **Data inventory** lists the telemetry found in the file. **Record explorer** lets you filter and inspect individual
   records. Both debug sections are collapsed by default; expand their headings to view them. MCP names may appear as
   short hashes when the export does not contain enough information to resolve them.
