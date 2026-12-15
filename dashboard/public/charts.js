@@ -241,11 +241,15 @@
     el.innerHTML = legend(series) + `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${svg}</svg>`;
   }
 
-  /** Line chart for small series. points: [{ x, label, values: number[] }] (values in 0..1 when opts.percent) */
+  /**
+   * Line chart for small series. points: [{ x, label, sub?, tipRows?, values: number[] }] (values in 0..1 when opts.percent)
+   * sub is a second, muted x-axis label line; tipRows are appended to that point's tooltip.
+   */
   function lines(el, points, series, opts) {
     const o = opts || {};
     if (!points.length) { el.innerHTML = none(o.empty); return; }
-    const W = 600, H = 200, padL = 40, padR = 10, padT = 10, padB = 28;
+    const hasSub = points.some(p => p.sub);
+    const W = 600, H = hasSub ? 214 : 200, padL = 40, padR = 24, padT = 10, padB = hasSub ? 42 : 28;
     const iw = W - padL - padR, ih = H - padT - padB;
     const dataMax = o.max !== undefined ? o.max : Math.max(1e-9, ...points.flatMap(p => p.values));
     const dataMin = o.min !== undefined ? o.min : 0;
@@ -260,7 +264,10 @@
       const v = minV + step * i;
       svg += `<line class="grid-line" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" /><text x="${padL - 6}" y="${y(v) + 3}" text-anchor="end">${tickLabel(v, step, o.percent)}</text>`;
     }
-    points.forEach((p, i) => { svg += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(p.label)}</text>`; });
+    points.forEach((p, i) => {
+      svg += `<text x="${x(i)}" y="${padT + ih + 20}" text-anchor="middle">${esc(p.label)}</text>`;
+      if (p.sub) svg += `<text x="${x(i)}" y="${padT + ih + 34}" text-anchor="middle" style="opacity:.75">${esc(p.sub)}</text>`;
+    });
     series.forEach((s, si) => {
       const color = s.color || COLORS[si % COLORS.length];
       svg += `<polyline points="${points.map((p, i) => `${x(i)},${y(p.values[si])}`).join(' ')}" style="fill:none;stroke:${color};stroke-width:2" />`;
@@ -270,7 +277,7 @@
     const xStep = points.length === 1 ? iw : iw / (points.length - 1);
     points.forEach((p, i) => {
       const x0 = Math.max(padL, x(i) - xStep / 2), x1 = Math.min(W - padR, x(i) + xStep / 2);
-      const rows = series.map((s, si) => ({ label: s.label, value: fv(p.values[si]), color: s.color || COLORS[si % COLORS.length] }));
+      const rows = series.map((s, si) => ({ label: s.label, value: fv(p.values[si]), color: s.color || COLORS[si % COLORS.length] })).concat(p.tipRows || []);
       svg += `<g class="col"${tipAttr({ title: p.label, rows })}><rect x="${x0}" y="${padT}" width="${x1 - x0}" height="${ih}" fill="transparent" />` +
         series.map((s, si) => `<circle class="col-dot" cx="${x(i)}" cy="${y(p.values[si])}" r="5" style="fill:${s.color || COLORS[si % COLORS.length]}" />`).join('') + '</g>';
     });

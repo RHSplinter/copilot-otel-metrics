@@ -796,6 +796,10 @@ test('line chart uses rounded percentage ticks without rounding tooltip data', (
   const ticks = [...el.innerHTML.matchAll(/text-anchor="end">([^<]+)<\/text>/g)].map(([, value]) => value);
   assert.deepEqual(ticks, ['60%', '70%', '80%', '90%', '100%']);
   assert.match(el.innerHTML, /Survival: 68\.3%/);
+
+  lines(el, [{ label: '5 s', sub: 'n=12', tipRows: [{ label: 'Samples', value: '12' }], values: [0.9] }], [{ label: 'Survival' }], { percent: true });
+  assert.match(el.innerHTML, />n=12<\/text>/);
+  assert.match(el.innerHTML, /Samples: 12/);
 });
 
 test('Tokens by model omits routing names without changing call counts or latency', async () => {

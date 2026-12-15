@@ -291,6 +291,23 @@ test('counts Copilot CLI github.copilot.code.lines_added/removed metrics without
   assert.match(lang.language, /not reported/);
 });
 
+test('groups edit survival by edit_source with per-delay sample counts, skipping branch changes', () => {
+  const s = (source, delay, fourGram, noRevert, extra) => sdkLog('copilot_chat.edit.survival',
+    Object.assign({ edit_source: source, time_delay_ms: delay, survival_rate_four_gram: fourGram, survival_rate_no_revert: noRevert }, extra));
+  const text = [
+    s('agent', 5000, 1, 1), s('agent', 5000, 0.5, 1), s('agent', 30000, 0.4, 0.8),
+    s('inline', 5000, 0.9, 1),
+    s('inline', 5000, 0, 0, { did_branch_change: true }),
+  ].map(o => JSON.stringify(o)).join('\n');
+  assert.deepEqual(P.analyzeJsonl(text).edits.survival, [
+    { source: 'agent', samples: 3, points: [
+      { delayMs: 5000, samples: 2, avgFourGram: 0.75, avgNoRevert: 1 },
+      { delayMs: 30000, samples: 1, avgFourGram: 0.4, avgNoRevert: 0.8 },
+    ] },
+    { source: 'inline', samples: 1, points: [{ delayMs: 5000, samples: 1, avgFourGram: 0.9, avgNoRevert: 1 }] },
+  ]);
+});
+
 test('labels sessions with repo/branch from workspace metadata, falling back to session id', () => {
   const cli = { _rawAttributes: [['service.name', 'github-copilot'], ['service.version', '1.0.92']] };
   const noRepo = { _rawAttributes: [['service.name', 'copilot-chat'], ['session.id', '9c2d7767-aaaa-bbbb-cccc-1234567890ab1791790200000']] };

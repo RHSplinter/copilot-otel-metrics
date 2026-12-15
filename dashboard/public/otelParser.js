@@ -1976,7 +1976,7 @@
         case 'copilot_chat.edit.hunk.action': inc(edits.hunks, a.outcome || 'unknown'); break;
         case 'copilot_chat.inline.done': inc(edits.inline, truthy(a.accepted) ? 'accepted' : 'rejected'); break;
         case 'copilot_chat.edit.survival':
-          if (!truthy(a.did_branch_change)) survivalRaw.push({ delayMs: num(a.time_delay_ms), fourGram: num(a.survival_rate_four_gram), noRevert: num(a.survival_rate_no_revert) });
+          if (!truthy(a.did_branch_change)) survivalRaw.push({ source: a.edit_source || 'unknown', delayMs: num(a.time_delay_ms), fourGram: num(a.survival_rate_four_gram), noRevert: num(a.survival_rate_no_revert) });
           break;
         case 'copilot_chat.user.feedback': inc(edits.userFeedback, a.rating || 'unknown'); break;
         default: break;
@@ -2013,13 +2013,20 @@
         }
       }
     }
-    const survivalByDelay = {};
+    // One series per edit_source (the edit tool, e.g. apply_patch or replace_string): sources behave too differently to average together.
+    const survivalBySource = {};
     for (const s of survivalRaw) {
-      const e = survivalByDelay[s.delayMs] || (survivalByDelay[s.delayMs] = { delayMs: s.delayMs, n: 0, fourGram: 0, noRevert: 0 });
-      e.n++; e.fourGram += s.fourGram; e.noRevert += s.noRevert;
+      const src = survivalBySource[s.source] || (survivalBySource[s.source] = { source: s.source, samples: 0, byDelay: {} });
+      const e = src.byDelay[s.delayMs] || (src.byDelay[s.delayMs] = { delayMs: s.delayMs, n: 0, fourGram: 0, noRevert: 0 });
+      src.samples++; e.n++; e.fourGram += s.fourGram; e.noRevert += s.noRevert;
     }
-    edits.survival = Object.values(survivalByDelay).sort((a, b) => a.delayMs - b.delayMs)
-      .map(e => ({ delayMs: e.delayMs, samples: e.n, avgFourGram: e.fourGram / e.n, avgNoRevert: e.noRevert / e.n }));
+    edits.survival = Object.values(survivalBySource).sort((a, b) => b.samples - a.samples || a.source.localeCompare(b.source))
+      .map(src => ({
+        source: src.source,
+        samples: src.samples,
+        points: Object.values(src.byDelay).sort((a, b) => a.delayMs - b.delayMs)
+          .map(e => ({ delayMs: e.delayMs, samples: e.n, avgFourGram: e.fourGram / e.n, avgNoRevert: e.noRevert / e.n })),
+      }));
     edits.byLanguage = Object.values(edits.byLanguage).sort((a, b) => (b.added + b.removed + b.accepted) - (a.added + a.removed + a.accepted));
     edits.bySource = Object.values(edits.bySource).sort((a, b) => (b.accepted + b.rejected) - (a.accepted + a.rejected));
 
