@@ -73,15 +73,14 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .grid.agent-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
 .grid.inner { gap: 24px; }
 .badge { font-size: 11px; font-weight: normal; color: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; }
-.tags:empty { display: none; }
 .tag { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 600; color: #fff; background: #5a5a5a; border-radius: 10px; padding: 2px 8px; }
 
 .notice { border: 1px solid var(--c5); background: color-mix(in srgb, var(--c5) 12%, transparent); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
 .notice.info { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .notice.error { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
-.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
+.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; min-width: 0; overflow-wrap: anywhere; }
 .kpi .label { color: var(--muted); font-size: 12px; }
 .kpi .value { font-size: 24px; font-weight: 600; margin-top: 4px; }
 .kpi .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
@@ -169,7 +168,9 @@ details.rec summary .t { color: var(--muted); min-width: 150px; }
 details.rec pre { font-family: var(--mono); font-size: 11px; background: var(--bg); padding: 10px; border-radius: 6px; overflow: auto; max-height: 400px; }
 
 .table-wrap, #metricCatalog, #eventCatalog, #spanCatalog, #resourceAttrs, #sessions, #toolTable, #latency { overflow-x: auto; }
-#sessionTags .tag.legacy { background: transparent; color: var(--muted); border: 1px dashed var(--border); }
+.session-details-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.session-details-header h2 { margin: 0; }
+.session-details-header button { margin-left: auto; }
 .fusion h3 { font-size: 13px; margin: 16px 0 8px; }
 #fusionRequestOverview:not(:empty) { margin-bottom: 14px; }
 .fusion-overview-header, button.fusion-overview-row {

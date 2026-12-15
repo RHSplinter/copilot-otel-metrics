@@ -227,11 +227,15 @@ test('session controls appear with data and downloads contain only the selected 
   });
   const ui = dashboard();
   await select(ui, localFile('sessions.jsonl', [log('one'), log('two')].join('\n')));
+  assert.match(ui.get('source').textContent, /^sessions\.jsonl · /);
+  assert.doesNotMatch(ui.get('source').textContent, /\(local file\)/);
   assert.equal(ui.get('sessionControls').hidden, false);
   assert.equal(ui.get('downloadSession').hidden, true);
   ui.get('sessionFilter').value = 'one';
   ui.get('sessionFilter').change();
   assert.equal(ui.get('downloadSession').hidden, false);
+  assert.equal(ui.get('fusionPanel').hidden, false, 'sessions without model calls can still be downloaded');
+  assert.equal(ui.get('fusionBody').hidden, true);
   await ui.get('downloadSession').click();
   assert.equal(ui.get('downloadSession').disabled, false);
   assert.equal(ui.downloads.length, 1);
@@ -481,8 +485,34 @@ test('session filtering and model tags still work with telemetry-only labels', a
   assert.match(selectElement.innerHTML, /value="window-1"[^>]*>\[Fusion\] \[HydraFusion Max \(legacy\)\] window-1/);
   selectElement.value = 'window-1';
   selectElement.change();
-  assert.match(ui.get('sessionTags').innerHTML, /^<span class="tag fusion" title="Copilot Fusion session">Fusion<\/span><span class="tag legacy"[^>]*>HydraFusion Max \(legacy\)<\/span>$/i);
   assert.equal(ui.window.__analysis.summary.sessions, 1);
+});
+
+test('session KPI counts windows and sessions across clients, and token totals share a card', async () => {
+  const vscode = { attributes: { 'service.name': 'copilot-chat', 'session.id': 'window' } };
+  const event = () => ({ hrTime: [1750000000, 0], resource: vscode,
+    attributes: { 'event.name': 'copilot_chat.session.start' } });
+  const span = (id, resource, name = 'invoke_agent') => ({
+    type: 'span', traceId: id, spanId: id, name, resource: { attributes: resource },
+    attributes: { 'gen_ai.conversation.id': id, 'gen_ai.operation.name': 'invoke_agent' },
+    startTime: [1750000000, 0], endTime: [1750000001, 0],
+  });
+  const data = [
+    event(), event(),
+    span('cli', { 'service.name': 'github-copilot' }),
+    span('host', { 'service.name': 'github-copilot', 'service.namespace': 'vscode.agent-host' }),
+    span('app', { 'service.name': 'github-copilot' }, 'session.provisioning'),
+  ].map(JSON.stringify).join('\n');
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('clients.jsonl', data));
+  assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">4<\/div>/);
+  assert.match(ui.get('kpis').innerHTML, /Input \/ output tokens<\/div><div class="value">0 \/ 0<\/div>/);
+  assert.equal((ui.get('kpis').innerHTML.match(/class="kpi"/g) || []).length, 8);
+
+  ui.get('sessionFilter').value = 'cli';
+  ui.get('sessionFilter').change();
+  assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
+  assert.match(ui.get('kpis').innerHTML, /Input \/ output tokens/);
 });
 
 test('CLI sessions with only lifecycle spans are omitted from the selector but included in the analysis', async () => {
@@ -939,7 +969,7 @@ test('Next Edit Suggestions models are shown in their own card, not in the model
   assert.match(ui.get('nesTable').innerHTML, /copilot-nes-lysithea-24<\/td><td class="num">4<\/td><td class="num">–<\/td><td class="num">–<\/td><td class="num">750 ms<\/td>/);
   assert.doesNotMatch(ui.get('nesTokens').innerHTML, /copilot-nes-lysithea-24/);
   assert.match(ui.get('kpis').innerHTML, /LLM calls<\/div><div class="value">7<\/div><div class="sub">1 model\(s\) \+ 2 NES</);
-  assert.match(ui.get('kpis').innerHTML, /Input tokens<\/div><div class="value">3,500<\/div><div class="sub">1,167 per call</);
+  assert.match(ui.get('kpis').innerHTML, /Input \/ output tokens<\/div><div class="value">3,500 \/ 150<\/div><div class="sub">1,167 \/ 50 per call</);
   assert.equal(ui.window.__analysis.timeline.buckets.reduce((sum, bucket) => sum + bucket.llmCalls, 0), 3);
 
   await select(ui, localFile('latency-only.jsonl', durationOnly));
@@ -979,6 +1009,8 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.ok(at('kpis') < at('fusionPanel') && at('fusionPanel') < at('timeline'), 'panel is between the KPI row and Activity over time');
   assert.ok(at('fusionRequestOverview') < at('fusionInvocations'), 'timeline precedes request details');
   assert.match(html, /<h2>Session details <span class="badge" id="fusionBadge" hidden>Copilot Fusion<\/span><\/h2>/);
+  assert.match(html.slice(at('fusionPanel'), at('fusionPattern')), /<button id="downloadSession"/);
+  assert.doesNotMatch(html.slice(0, at('content')), /sessionTags|downloadSession/);
   assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /signature|detected by|evidence/i);
 
   const res = { attributes: { 'service.name': 'github-copilot' } };
@@ -993,16 +1025,20 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   lines.push(span('partial-2', 'partial', 122, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o' }));
   lines.push(span('partial-1', 'partial', 121, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.usage.input_tokens': 0, 'github.copilot.nano_aiu': 500000000, 'gen_ai.response.finish_reasons': ['error'] }));
   lines.push(span('p1', undefined, 0, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o', 'gen_ai.conversation.id': 'conv-plain' }, 1000, 't2'));
+  lines.push(span('other', undefined, 0, { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv-other', 'github.copilot.nano_aiu': 2000000000 }, 1000, 't3'));
 
   const ui = dashboard({ charts: realCharts() });
   await select(ui, localFile('fusion.jsonl', lines.join('\n')));
   const panel = ui.get('fusionPanel'), sel = ui.get('sessionFilter');
   assert.equal(panel.hidden, true, 'hidden for All sessions');
+  assert.match(ui.get('kpis').innerHTML, /Overall est\. cost<\/div>.*?\$0\.13.*?12\.5 AI credits/);
   assert.match(sel.innerHTML, /value="conv-fusion"[^>]*>\[Fusion\] /);
   assert.doesNotMatch(sel.innerHTML, /\[Fusion\] conv-plain|value="conv-plain"[^>]*>\[/);
 
   sel.value = 'conv-fusion';
   sel.change();
+  assert.match(ui.get('kpis').innerHTML, /Session est\. cost<\/div>.*?\$0\.11.*?10\.5 AI credits/);
+  assert.doesNotMatch(ui.get('kpis').innerHTML, /partial/);
   assert.equal(panel.hidden, false);
   assert.equal(ui.get('fusionBadge').hidden, false, 'Fusion sessions are labelled');
   const inv = ui.get('fusionInvocations');
@@ -1042,7 +1078,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.doesNotMatch(html.slice(at('fusionPanel'), at('timeline')), /separate from tokens|Fusion decisions|Cost is estimated at|Bars show start time|Expand a chat turn/);
   assert.match(ui.get('fusionModelUsage').innerHTML, /60 credits/);
   assert.doesNotMatch(text(all + ui.get('fusionModelUsage').innerHTML), /\bAIU\b/);
-  assert.match(inv.innerHTML, /<th class="num">Estimated cost \(USD\)<\/th>[\s\S]*Requested tools[\s\S]*<td class="num">\$0\.02<\/td>/);
+  assert.match(inv.innerHTML, /<th class="num">Estimated cost<\/th>[\s\S]*Requested tools[\s\S]*<td class="num">\$0\.02<\/td>/);
   assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 51, '50 call rows plus header');
   inv.click({ target: { getAttribute: () => 'calls:0' } });
   assert.equal((inv.innerHTML.match(/<table class="fusion-calls">[\s\S]*?<\/table>/)[0].match(/<tr>/g) || []).length, 61);
@@ -1052,6 +1088,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
 
   sel.value = 'conv-plain';
   sel.change();
+  assert.match(ui.get('kpis').innerHTML, /Session est\. cost<\/div><div class="value">-<\/div><\/div>/);
   assert.equal(panel.hidden, false, 'shown for any session with model calls');
   assert.equal(ui.get('fusionBadge').hidden, true, 'without the Fusion label');
   assert.equal(ui.get('fusionUsageTitle').textContent, 'Tokens per model', 'credits are omitted when none are recorded');
@@ -1101,7 +1138,7 @@ test('Fusion request timeline follows pagination without charting untimed or unl
   const overview = ui.get('fusionRequestOverview'), inv = ui.get('fusionInvocations');
   const chartedIds = () => [...overview.innerHTML.matchAll(/aria-controls="fusion-request-(\d+)"/g)].map(([, n]) => Number(n));
   assert.equal(chartedIds().at(-1), 20);
-  assert.match(overview.innerHTML, /Estimated cost \(USD\): \$0\.00/);
+  assert.match(overview.innerHTML, /Estimated cost: \$0\.00/);
   assert.match(overview.innerHTML, /class="fusion-time-bar point" title="Chat turn 1[^"]*0s"/);
   inv.click({ target: { getAttribute: () => 'invocations' } });
   assert.equal(chartedIds().at(-1), 22);

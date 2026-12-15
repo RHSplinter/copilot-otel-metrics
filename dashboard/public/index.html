@@ -15,9 +15,7 @@
     <div class="controls">
       <label id="sessionControls" hidden>Window / session
         <select id="sessionFilter"><option value="">All sessions</option></select>
-        <span id="sessionTags" class="tags"></span>
       </label>
-      <button id="downloadSession" type="button" hidden>Download session</button>
       <button id="shareImage" type="button" hidden>Download tour poster</button>
       <button id="openFile" type="button">Open JSONL…</button>
       <input type="file" id="fileInput" accept=".jsonl" hidden />
@@ -62,13 +60,18 @@
       </section>
 
       <section class="card fusion" id="fusionPanel" hidden>
-        <h2>Session details <span class="badge" id="fusionBadge" hidden>Copilot Fusion</span></h2>
-        <div id="fusionPattern"></div>
-        <h3 id="fusionUsageTitle">Tokens and AI credits per model</h3><div id="fusionModelUsage"></div>
-        <div id="fusionRouting"></div>
-        <h3>Chat turns in order</h3>
-        <div id="fusionRequestOverview" role="group" aria-label="Chat turn timeline"></div>
-        <div id="fusionInvocations"></div>
+        <header class="session-details-header">
+          <h2>Session details <span class="badge" id="fusionBadge" hidden>Copilot Fusion</span></h2>
+          <button id="downloadSession" type="button" hidden>Download session</button>
+        </header>
+        <div id="fusionBody" hidden>
+          <div id="fusionPattern"></div>
+          <h3 id="fusionUsageTitle">Tokens and AI credits per model</h3><div id="fusionModelUsage"></div>
+          <div id="fusionRouting"></div>
+          <h3>Chat turns in order</h3>
+          <div id="fusionRequestOverview" role="group" aria-label="Chat turn timeline"></div>
+          <div id="fusionInvocations"></div>
+        </div>
         <p class="muted" id="fusionSessionId" hidden>Session ID: <code id="fusionSessionIdValue"></code></p>
       </section>
 

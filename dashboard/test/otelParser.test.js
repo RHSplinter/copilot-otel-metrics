@@ -939,6 +939,31 @@ test('preserves call-free requests and counts available call credits without add
   assert.equal(empty.callNanoAiu, undefined);
 });
 
+test('cost totals respect invocation ancestry, session boundaries, missing credits and duplicate spans', () => {
+  const credit = 'github.copilot.nano_aiu';
+  const root = invoke('root', 0, 'one', 't1', { [credit]: 5000000000 });
+  const sub = otelSpan({ id: 'sub', parent: 'root', name: 'invoke_agent sub', attrs: { [credit]: 3000000000 } });
+  const fallback = invoke('fallback', 0, 'one', 't2');
+  const nested = otelSpan({ trace: 't2', id: 'nested', parent: 'fallback', name: 'invoke_agent sub', attrs: { [credit]: 2000000000 } });
+  const priced = otelSpan({ trace: 't2', id: 'call', parent: 'fallback', name: 'chat model',
+    attrs: { 'gen_ai.operation.name': 'chat', [credit]: 1000000000 } });
+  const zero = invoke('zero', 0, 'two', 't3', { [credit]: 0 });
+  const records = P.parseJsonl([sub, root, root, fallback, nested, priced, priced, zero].map(JSON.stringify).join('\n')).records;
+  assert.deepEqual(P.analyze(records, { sessionId: 'one' }).summary.cost, { nanoAiu: 8000000000, partial: false });
+  assert.deepEqual(P.analyze(records, { sessionId: 'two' }).summary.cost, { nanoAiu: 0, partial: false });
+  assert.deepEqual(P.analyze(records).summary.cost, { nanoAiu: 8000000000, partial: false });
+  assert.deepEqual(P.analyze([...records, { kind: 'lostSpan' }]).summary.cost, { nanoAiu: 8000000000, partial: true });
+
+  const missing = otelSpan({ trace: 't2', id: 'missing', parent: 'fallback', name: 'chat model',
+    attrs: { 'gen_ai.operation.name': 'chat' } });
+  const unlinked = otelSpan({ id: 'unlinked', parent: 'absent', name: 'chat model',
+    attrs: { 'gen_ai.operation.name': 'chat', [credit]: 9000000000 } });
+  const partial = P.parseJsonl([root, fallback, nested, priced, missing, unlinked].map(JSON.stringify).join('\n')).records;
+  assert.deepEqual(P.analyze(partial, { sessionId: 'one' }).summary.cost, { nanoAiu: 8000000000, partial: true });
+  assert.deepEqual(P.analyze(P.parseJsonl(JSON.stringify(invoke('empty', 0, 'empty'))).records).summary.cost,
+    { nanoAiu: undefined, partial: true });
+});
+
 test('Fusion analysis reports explicitly exported metadata, events over spans and legacy names', () => {
   const vs = { 'service.name': 'copilot-chat', 'session.id': 'w' };
   const records = P.parseJsonl([

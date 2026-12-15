@@ -1493,7 +1493,7 @@
     const callRow = (r, source, span) => {
       const a = r.attributes;
       return {
-        source, line: r.line, spanId: r.spanId, start: span?.start ?? r.time, durationMs: span?.durationMs,
+        source, line: r.line, traceId: r.traceId, spanId: r.spanId, parentSpanId: span?.parentSpanId, start: span?.start ?? r.time, durationMs: span?.durationMs,
         startFromSpan: Number.isFinite(span?.start),
         operation: a[OP] || r.name, requestType: hasValue(a['github.copilot.request.type']) ? String(a['github.copilot.request.type']) : undefined,
         requestModel: a[MODEL_REQ], responseModel: a[MODEL_RES],
@@ -1581,6 +1581,43 @@
       });
     }).sort((x, y) => (x.linked === y.linked ? 0 : x.linked ? -1 : 1) || (x.start ?? Infinity) - (y.start ?? Infinity));
 
+    // Prefer recorded ancestor totals over all descendants; otherwise use the available calls and child invocations.
+    const cost = { nanoAiu: undefined, partial: false };
+    const pricedTraces = new Set([...groups.keys()].filter(inv => inv && groups.get(inv).nanoAiu !== undefined).map(inv => inv.traceId));
+    const children = new Set();
+    for (const inv of groups.keys()) if (inv) {
+      const parent = invocationOf(inv);
+      if (parent) children.add(parent);
+    }
+    for (const [inv, g] of groups) {
+      if (!inv) continue;
+      let cur = inv, covered = false, unresolved = false;
+      const seen = new Set([cur]);
+      while (cur.parentSpanId) {
+        const parent = spanByKey.get(keyOf(cur.traceId, cur.parentSpanId));
+        if (!parent || seen.has(parent)) { unresolved = true; break; }
+        seen.add(parent);
+        if (isInvoke(parent) && groups.get(parent)?.nanoAiu !== undefined) { covered = true; break; }
+        cur = parent;
+      }
+      if (covered) continue;
+      if (unresolved) {
+        cost.partial = true;
+        if (pricedTraces.has(inv.traceId)) continue;
+      }
+      if (g.nanoAiu !== undefined) cost.nanoAiu = addOpt(cost.nanoAiu, g.nanoAiu);
+      else {
+        cost.nanoAiu = addOpt(cost.nanoAiu, g.callNanoAiu);
+        if (g.callsWithCredits < g.calls.length || (!g.calls.length && !children.has(inv))) cost.partial = true;
+      }
+    }
+    const unlinkedCost = groups.get(undefined);
+    if (unlinkedCost) for (const call of unlinkedCost.calls) {
+      if (pricedTraces.has(call.traceId)) { cost.partial = true; continue; }
+      cost.nanoAiu = addOpt(cost.nanoAiu, call.nanoAiu);
+      if (call.nanoAiu === undefined || call.parentSpanId) cost.partial = true;
+    }
+
     const linked = invocations.filter(g => g.linked && g.calls.length);
     let switchesBetweenInvocations = 0;
     for (let i = 1; i < linked.length; i++) {
@@ -1620,6 +1657,7 @@
       roles: roles.length ? roles : undefined,
       models: [...models.values()].sort((x, y) => y.calls - x.calls),
       totals,
+      cost,
       finishReasons,
       shape: {
         invocations: linked.length,
@@ -2101,6 +2139,23 @@
     const versions = {};
     for (const s of sessions) if (s.serviceVersion) inc(versions, s.serviceVersion);
 
+    // Analyze each session separately so per-service event selection and span ancestry do not cross sessions.
+    const recordSession = sessionResolver(records);
+    const costGroups = new Map();
+    for (const r of logs.concat(spans)) {
+      const id = recordSession(r);
+      if (!costGroups.has(id)) costGroups.set(id, { logs: [], spans: [] });
+      costGroups.get(id)[r.kind === 'log' ? 'logs' : 'spans'].push(r);
+    }
+    let fusion = null;
+    const cost = { nanoAiu: undefined, partial: lostSpans > 0 };
+    for (const [id, group] of costGroups) {
+      const detail = analyzeFusion(group.logs.concat(group.spans), group.logs, group.spans, resolveName);
+      if (opts.sessionId && opts.sessionId !== NO_SESSION_ID && id === opts.sessionId) fusion = detail;
+      cost.nanoAiu = addOpt(cost.nanoAiu, detail.cost.nanoAiu);
+      cost.partial ||= detail.cost.partial;
+    }
+
     return {
       summary: {
         records: records.length,
@@ -2120,6 +2175,7 @@
         toolFailures,
         linesAdded: edits.linesAdded,
         linesRemoved: edits.linesRemoved,
+        cost,
         versions,
       },
       sources: { llm: llmSource, tools: toolSource },
@@ -2137,7 +2193,7 @@
       capabilities: analyzeCapabilities(spans, logs, toolItems, aggregated, resolveName, agentName),
       interactions: analyzeInteractions(spans, logs),
       // Fusion details describe one identified session, not a bucket of unrelated records.
-      fusion: opts.sessionId && opts.sessionId !== NO_SESSION_ID ? analyzeFusion(records, logs, spans, resolveName) : null,
+      fusion,
       chatSessions: { byModel: chatSessionsByModel, byAgent: chatSessionsByAgent },
       edits,
       errors,

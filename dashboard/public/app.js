@@ -109,7 +109,7 @@
       await nextPaint();
       if (id !== state.loadId) return;
       state.fileHandle = handle;
-      ingest(parsed, `${file.name} · ${fmtBytes(file.size)} (local file)`);
+      ingest(parsed, `${file.name} · ${fmtBytes(file.size)}`);
       stopLoading(id);
       if (window.indexedDB) {
         try {
@@ -175,7 +175,6 @@
     $('source').textContent = 'No data loaded';
     $('sessionFilter').value = '';
     $('sessionFilter').innerHTML = '<option value="">All sessions</option>';
-    $('sessionTags').innerHTML = '';
     $('downloadSession').hidden = true;
     $('notices').innerHTML = '';
     $('loadError').hidden = true;
@@ -259,28 +258,13 @@
     const unassigned = state.sessions.find(s => s.id === window.CopilotOtel.NO_SESSION_ID);
     sel.innerHTML = '<option value="">All sessions (' + shown.length + ')</option>' + shown.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
-      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.client, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? TAG_TIP.Fusion : ''].filter(Boolean).join('\n');
+      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.client, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? 'Copilot Fusion session' : ''].filter(Boolean).join('\n');
       const tags = s.tags.map(tag => `[${tag}] `).join('');
       const label = s.label.length > 80 ? s.label.slice(0, 79) + '…' : s.label;
       const started = s.firstActivity ?? s.first;
       return `<option value="${esc(s.id)}" title="${esc(tip)}">${esc(tags)}${esc(label)}${started !== undefined ? ' · ' + esc(dateTime(started)) : ''}</option>`;
     }).join('') + (unassigned ? `<optgroup label="Other telemetry"><option value="${esc(unassigned.id)}" title="Records without a session identifier; included in All sessions">${esc(unassigned.label)}</option></optgroup>` : '');
     sel.value = shown.some(s => s.id === current) || unassigned?.id === current ? current : '';
-    renderSessionTags();
-  }
-
-  const TAG_TIP = {
-    Fusion: 'Copilot Fusion session',
-    legacy: 'Uses the retired HydraFusion model name',
-  };
-  const tagHtml = tag => {
-    const legacy = / \(legacy\)$/.test(tag);
-    return `<span class="tag ${legacy ? 'legacy' : 'fusion'}" title="${esc(legacy ? TAG_TIP.legacy : TAG_TIP[tag] || '')}">${esc(tag)}</span>`;
-  };
-
-  function renderSessionTags() {
-    const s = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
-    $('sessionTags').innerHTML = s ? s.tags.map(tagHtml).join('') : '';
   }
 
   const isWrapped = () => location.hash === '#wrapped';
@@ -312,8 +296,6 @@
 
     $('content').hidden = false;
     $('sessionControls').hidden = state.records.length === 0;
-    const sessionId = $('sessionFilter').value;
-    $('downloadSession').hidden = !sessionId || sessionId === window.CopilotOtel.NO_SESSION_ID;
     const s = a.summary;
     $('source').textContent = state.sourceLabel + (s.timeRange ? ` · ${dateTime(s.timeRange.start)} → ${dateTime(s.timeRange.end)}` : '');
 
@@ -357,15 +339,20 @@
     const { usageCalls } = a.llm;
     const editsAcc = a.edits.bySource.reduce((t, x) => t + x.accepted, 0);
     const editsRej = a.edits.bySource.reduce((t, x) => t + x.rejected, 0);
-    // Copilot CLI / agent host sessions emit no session-start events, edit outcomes or per-session line counts
+    // Copilot CLI / agent host sessions emit no edit outcomes or per-session line counts.
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
     const cliSession = !!(selected && selected.cli);
+    const cost = s.cost;
+    const costValue = cost.nanoAiu === undefined ? '-' : estimatedCost(cost.nanoAiu);
+    const costDetail = cost.nanoAiu === undefined ? '' : `${credits(cost.nanoAiu)} AI credits`;
     $('kpis').innerHTML = [
-      cliSession ? '' : kpi('Chat sessions', fmt(s.chatSessions), `${s.sessions} window/CLI session(s)`),
+      kpi('Sessions', fmt(s.sessions)),
+      kpi(!$('sessionFilter').value ? 'Overall est. cost' : $('sessionFilter').value === window.CopilotOtel.NO_SESSION_ID
+        ? 'Unattributed est. cost' : 'Session est. cost', costValue, costDetail),
       kpi('Agent invocations', fmt(a.agent.invocations), a.agent.avgTurnsPerInvocation ? `${a.agent.avgTurnsPerInvocation.toFixed(1)} turns avg` : ''),
       kpi('LLM calls', fmt(s.llmCalls), modelCountLabel(a.llm)),
-      kpi('Input tokens', fmt(s.inputTokens), usageCalls ? `${fmt(s.inputTokens / usageCalls, 0)} per call` : ''),
-      kpi('Output tokens', fmt(s.outputTokens), usageCalls ? `${fmt(s.outputTokens / usageCalls, 0)} per call` : ''),
+      kpi('Input / output tokens', `${fmt(s.inputTokens)} / ${fmt(s.outputTokens)}`,
+        usageCalls ? `${fmt(s.inputTokens / usageCalls, 0)} / ${fmt(s.outputTokens / usageCalls, 0)} per call` : ''),
       kpi('Tool calls', fmt(s.toolCalls), s.toolCalls ? `${pct((s.toolCalls - s.toolFailures) / s.toolCalls)} success` : ''),
       cliSession ? '' : kpi('Lines added / removed', `+${fmt(s.linesAdded)} / −${fmt(s.linesRemoved)}`, 'accepted agent edits'),
       cliSession ? '' : kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
@@ -497,14 +484,21 @@
   function clearFusion() {
     fusionView.data = null;
     fusionView.open = null;
-    $('fusionPanel').hidden = true;
+    $('fusionBody').hidden = true;
+    $('fusionBadge').hidden = true;
     for (const id of ['fusionPattern', 'fusionModelUsage', 'fusionRouting', 'fusionRequestOverview', 'fusionInvocations']) $(id).innerHTML = '';
   }
 
   function renderFusion(a) {
     const f = a.fusion;
     clearFusion();
-    // Built from generic call telemetry, so it is shown for Fusion sessions and any other session that recorded model calls.
+    const sessionId = $('sessionFilter').value;
+    const hasSession = !!sessionId && sessionId !== window.CopilotOtel.NO_SESSION_ID;
+    $('fusionPanel').hidden = !hasSession;
+    $('downloadSession').hidden = !hasSession;
+    $('fusionSessionId').hidden = !hasSession;
+    $('fusionSessionIdValue').textContent = hasSession ? sessionId : '';
+    // Keep the download available even if this session has no model calls to chart.
     if (!f || !(f.detected || f.models.some(m => m.calls))) return;
     fusionView.data = f;
     fusionView.invocations = FUSION_PAGE.invocations;
@@ -522,13 +516,10 @@
     }
     const models = [...byModel.values()].sort((x, y) => y.calls - x.calls);
     fusionView.colors = new Map(models.map((m, i) => [m.model, palette[i % palette.length]]));
-    $('fusionPanel').hidden = false;
+    $('fusionBody').hidden = false;
     $('fusionBadge').hidden = !f.detected;
     const hasCredits = models.some(m => m.nanoAiu !== undefined);
     $('fusionUsageTitle').textContent = hasCredits ? 'Tokens and AI credits per model' : 'Tokens per model';
-    const sessionId = $('sessionFilter').value;
-    $('fusionSessionId').hidden = !sessionId;
-    $('fusionSessionIdValue').textContent = sessionId;
 
     // Only shown when the telemetry actually carries it
     $('fusionPattern').innerHTML = f.pattern ? `<div class="muted">Pattern: ${esc(f.pattern.join(', '))}${f.roles ? ' · Roles: ' + esc(f.roles.join(', ')) : ''}</div>` : '';
@@ -604,7 +595,7 @@
         { label: 'Requested', html: x => modelCell(x.requested) },
         { label: 'Served by', html: x => modelCell(x.served) },
         { label: 'Tokens in / out', num: true, value: x => `${dash(x.inputTokens)} / ${dash(x.outputTokens)}` },
-        { label: 'Est. cost (USD)', num: true, value: x => dash(x.nanoAiu, estimatedCost) },
+        { label: 'Est. cost', num: true, value: x => dash(x.nanoAiu, estimatedCost) },
       ], r.rerouted, 'fusion-routing') + '</div></div>');
     }
     html += tables.join('');
@@ -776,7 +767,7 @@
       const cost = `${estimate}${partial ? ' (partial)' : ''}`;
       const duration = Number.isFinite(g.durationMs) ? chatTurnDuration(g.durationMs) : undefined;
       const durationDescription = duration === undefined ? 'Duration not recorded.' : `Duration: ${duration}.`;
-      const description = `Open ${label}. Start: ${requestTime(g.start)}. ${durationDescription} Model calls: ${fmt(g.calls.length)}. Estimated cost (USD): ${cost}.`;
+      const description = `Open ${label}. Start: ${requestTime(g.start)}. ${durationDescription} Model calls: ${fmt(g.calls.length)}. Estimated cost: ${cost}.`;
       const lanes = [];
       for (const { call, n } of calls) {
         const model = callModel(call);
@@ -798,7 +789,7 @@
     const legend = '<span><i style="background:var(--muted)"></i>Chat turn</span>' +
       [...models].map(model => `<span>${swatch(model)}${esc(model)}</span>`).join('');
     el.innerHTML = `<div class="legend">${legend}</div>` +
-      `<div class="fusion-overview-header muted" aria-hidden="true"><span>Chat turn</span><span class="fusion-time-axis"><span class="fusion-time-axis-label">Local time</span><span class="fusion-time-ticks">${ticks}</span></span><span>Duration</span><span>Est. cost (USD)</span></div>` + rows;
+      `<div class="fusion-overview-header muted" aria-hidden="true"><span>Chat turn</span><span class="fusion-time-axis"><span class="fusion-time-axis-label">Local time</span><span class="fusion-time-ticks">${ticks}</span></span><span>Duration</span><span>Est. cost</span></div>` + rows;
   }
 
   function invocationHtml(g, i) {
@@ -828,7 +819,7 @@
       { label: 'Output', num: true, value: c => dash(c.outputTokens) },
       { label: 'Cached', num: true, value: c => dash(c.cacheReadTokens) },
       { label: 'AI credits', num: true, value: c => dash(c.nanoAiu, credits) },
-      { label: 'Estimated cost (USD)', num: true, value: c => dash(c.nanoAiu, estimatedCost) },
+      { label: 'Estimated cost', num: true, value: c => dash(c.nanoAiu, estimatedCost) },
       { label: 'Error', value: c => c.error || '' },
     ], calls, 'fusion-calls') : window.Charts.none('No model calls');
     const more = g.calls.length > limit
@@ -1158,7 +1149,7 @@
   // Wiring
   // ---------------------------------------------------------------------------
 
-  $('sessionFilter').addEventListener('change', () => { renderSessionTags(); render(); });
+  $('sessionFilter').addEventListener('change', render);
   $('kindFilter').addEventListener('change', renderExplorer);
   let debounce;
   $('textFilter').addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(renderExplorer, 200); });
