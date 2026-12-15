@@ -157,7 +157,7 @@
 
     if (w.linesAdded || w.linesRemoved) {
       const net = w.linesAdded - w.linesRemoved;
-      add('studio', 'In the studio', `<span class="rec reveal" aria-hidden="true">● REC</span>${head('Recording sessions', 'In the studio')}
+      add('studio', 'In the studio', `<span class="recording-badge reveal" aria-hidden="true">● REC</span>${head('Recording sessions', 'In the studio')}
         <div class="bigs">${big(w.linesAdded, 'lines laid down', '+')}${big(w.linesRemoved, 'lines cut in the edit', '−')}</div>
         <p class="reveal">Final mix: <b>${esc((net >= 0 ? '+' : '−') + fmt(Math.abs(net)))}</b> net lines.</p>`);
     }
