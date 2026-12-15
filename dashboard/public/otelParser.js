@@ -1493,7 +1493,7 @@
     const callRow = (r, source, span) => {
       const a = r.attributes;
       return {
-        source, line: r.line, spanId: r.spanId, start: span?.start ?? r.time, durationMs: span?.durationMs,
+        source, line: r.line, traceId: r.traceId, spanId: r.spanId, parentSpanId: span?.parentSpanId, start: span?.start ?? r.time, durationMs: span?.durationMs,
         startFromSpan: Number.isFinite(span?.start),
         operation: a[OP] || r.name, requestType: hasValue(a['github.copilot.request.type']) ? String(a['github.copilot.request.type']) : undefined,
         requestModel: a[MODEL_REQ], responseModel: a[MODEL_RES],
@@ -1581,6 +1581,76 @@
       });
     }).sort((x, y) => (x.linked === y.linked ? 0 : x.linked ? -1 : 1) || (x.start ?? Infinity) - (y.start ?? Infinity));
 
+    // Prefer recorded ancestor totals over all descendants; otherwise use the available calls and child invocations.
+    const cost = { nanoAiu: undefined, partial: false };
+    const children = new Set();
+    const ancestry = span => {
+      if (!span) return { unresolved: true, path: new Set() };
+      let cur = span;
+      const path = new Set([keyOf(cur.traceId, cur.spanId)]);
+      while (cur.parentSpanId) {
+        const key = keyOf(cur.traceId, cur.parentSpanId);
+        const parent = spanByKey.get(key);
+        if (path.has(key)) return { unresolved: true, path };
+        path.add(key);
+        if (!parent) return { unresolved: true, path };
+        if (isInvoke(parent) && groups.get(parent)?.nanoAiu !== undefined) return { covered: true };
+        cur = parent;
+      }
+      return { unresolved: false, path };
+    };
+    const costInvocations = [];
+    for (const [inv, g] of groups) if (inv) {
+      const parent = invocationOf(inv);
+      if (parent) children.add(parent);
+      const chain = ancestry(inv);
+      if (!chain.covered) costInvocations.push({ inv, g, ...chain });
+    }
+    // Keep complete invocation totals first. A shared ancestor proves two uncovered paths are separate branches.
+    const retained = new Map();
+    const overlaps = (traceId, path) => {
+      if (!traceId) return retained.size > 0;
+      if (retained.has(undefined)) return true;
+      const keys = [...path];
+      return retained.get(traceId)?.some(other => !keys.some(key => other.has(key)));
+    };
+    const retain = ({ inv, path }) => {
+      const traceId = inv.traceId || undefined;
+      if (!retained.has(traceId)) retained.set(traceId, []);
+      retained.get(traceId).push(path);
+    };
+    for (const entry of costInvocations.filter(({ g }) => g.nanoAiu !== undefined)
+      .sort((a, b) => Number(a.unresolved) - Number(b.unresolved))) {
+      const { inv, g, unresolved, path } = entry;
+      if (unresolved) {
+        cost.partial = true;
+        if (overlaps(inv.traceId, path)) continue;
+      }
+      cost.nanoAiu = addOpt(cost.nanoAiu, g.nanoAiu);
+      retain(entry);
+    }
+    for (const { inv, g, unresolved, path } of costInvocations) {
+      if (g.nanoAiu !== undefined) continue;
+      if (unresolved) {
+        cost.partial = true;
+        if (overlaps(inv.traceId, path)) continue;
+      }
+      cost.nanoAiu = addOpt(cost.nanoAiu, g.callNanoAiu);
+      if (g.callsWithCredits < g.calls.length || (!g.calls.length && !children.has(inv))) cost.partial = true;
+    }
+    const unlinkedCost = groups.get(undefined);
+    if (unlinkedCost) for (const call of unlinkedCost.calls) {
+      const span = (call.spanId && spanByKey.get(keyOf(call.traceId, call.spanId))) || (call.source === 'span' ? call : undefined);
+      const { covered, unresolved, path } = ancestry(span);
+      if (covered) continue;
+      if (unresolved || !call.traceId) {
+        cost.partial = true;
+        if (overlaps(call.traceId, path)) continue;
+      }
+      cost.nanoAiu = addOpt(cost.nanoAiu, call.nanoAiu);
+      if (call.nanoAiu === undefined) cost.partial = true;
+    }
+
     const linked = invocations.filter(g => g.linked && g.calls.length);
     let switchesBetweenInvocations = 0;
     for (let i = 1; i < linked.length; i++) {
@@ -1620,6 +1690,7 @@
       roles: roles.length ? roles : undefined,
       models: [...models.values()].sort((x, y) => y.calls - x.calls),
       totals,
+      cost,
       finishReasons,
       shape: {
         invocations: linked.length,
@@ -2101,6 +2172,23 @@
     const versions = {};
     for (const s of sessions) if (s.serviceVersion) inc(versions, s.serviceVersion);
 
+    // Analyze each session separately so per-service event selection and span ancestry do not cross sessions.
+    const recordSession = sessionResolver(records);
+    const costGroups = new Map();
+    for (const r of logs.concat(spans)) {
+      const id = recordSession(r);
+      if (!costGroups.has(id)) costGroups.set(id, { logs: [], spans: [] });
+      costGroups.get(id)[r.kind === 'log' ? 'logs' : 'spans'].push(r);
+    }
+    let fusion = null;
+    const cost = { nanoAiu: undefined, partial: lostSpans > 0 };
+    for (const [id, group] of costGroups) {
+      const detail = analyzeFusion(group.logs.concat(group.spans), group.logs, group.spans, resolveName);
+      if (opts.sessionId && opts.sessionId !== NO_SESSION_ID && id === opts.sessionId) fusion = detail;
+      cost.nanoAiu = addOpt(cost.nanoAiu, detail.cost.nanoAiu);
+      cost.partial ||= detail.cost.partial;
+    }
+
     return {
       summary: {
         records: records.length,
@@ -2120,6 +2208,7 @@
         toolFailures,
         linesAdded: edits.linesAdded,
         linesRemoved: edits.linesRemoved,
+        cost,
         versions,
       },
       sources: { llm: llmSource, tools: toolSource },
@@ -2137,7 +2226,7 @@
       capabilities: analyzeCapabilities(spans, logs, toolItems, aggregated, resolveName, agentName),
       interactions: analyzeInteractions(spans, logs),
       // Fusion details describe one identified session, not a bucket of unrelated records.
-      fusion: opts.sessionId && opts.sessionId !== NO_SESSION_ID ? analyzeFusion(records, logs, spans, resolveName) : null,
+      fusion,
       chatSessions: { byModel: chatSessionsByModel, byAgent: chatSessionsByAgent },
       edits,
       errors,

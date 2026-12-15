@@ -263,8 +263,15 @@ of $0.01 USD per AI credit. The field-to-credit conversion is not an invoice rec
 invocation-level credits when present, otherwise the sum of available concrete-call credits. Missing call credits make
 the sum partial; absent credit data is not zero. Invocation and call estimates are never added together.
 
-**Panel.** Shown as **Session details** for any single session with model calls (labelled Copilot Fusion when tagged);
-none of its data depends on Fusion, and parts without recorded values are hidden.
+The dashboard's **Overall est. cost** covers the loaded export; selecting a session changes it to **Session est. cost**.
+Totals prefer an invocation's recorded credits over its descendants, and otherwise add recorded child-invocation and
+call credits. Unlinked or incomplete trace data, empty spans, parse errors, and missing credits can mean the estimate
+omits some cost; potentially overlapping unlinked credits are excluded. These estimates reflect exported data, not
+invoices.
+
+**Panel.** **Session details** offers **Download session** in its header for any selected session. Model details
+are shown for sessions with model calls or Fusion telemetry (labelled Copilot Fusion when tagged); parts without
+recorded values are hidden.
 Tokens and credits per model, and a numbered list of agent requests in start order.
 The timeline charts requests and their model calls at recorded start times on a shared local-time axis. Bars show
 duration, overlapping calls use separate lanes, and calls without a recorded start stay in the details. Estimated
