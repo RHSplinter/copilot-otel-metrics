@@ -113,6 +113,13 @@ svg .grid-line { stroke: var(--border); stroke-width: 1; }
 svg .col-dot { opacity: 0; pointer-events: none; stroke: var(--card); stroke-width: 2; }
 svg .col:hover .col-dot { opacity: 1; }
 
+.survival-grid { grid-template-columns: repeat(auto-fit, minmax(min(430px, 100%), 1fr)); gap: 12px; }
+.survival-source { min-width: 0; padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
+.survival-source:only-child { max-width: 640px; }
+.survival-source header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 10px; }
+.survival-source h3 { margin: 0; overflow-wrap: anywhere; }
+.survival-source svg text { font-size: 14px; }
+
 /* Chart tooltip */
 .chart-tip { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; max-width: 360px;
   background: var(--vscode-editorHoverWidget-background, #1c2128); color: var(--fg);
@@ -287,7 +294,7 @@ button.link { background: none; border: none; padding: 0; color: var(--accent) !
   background: repeating-linear-gradient(to top, rgba(255, 255, 255, .8) 0 6px, transparent 6px 8px); }
 .equalizer .bar.peak { background: repeating-linear-gradient(to top, var(--c2) 0 6px, transparent 6px 8px); filter: drop-shadow(0 0 8px var(--c2)); }
 .hour-axis { display: flex; justify-content: space-between; margin-top: -10px; color: var(--muted); font-size: 11px; }
-.rec { position: absolute; top: 24px; right: 28px; color: #ff4d4d; font-size: 13px; font-weight: 800; letter-spacing: .1em; }
+.slide .recording-badge { position: absolute; top: 24px; right: 28px; color: #ff4d4d; font-size: 13px; font-weight: 800; letter-spacing: .1em; }
 .genre { align-self: flex-start; padding: 6px 12px; border: 1px solid var(--c2); border-radius: 999px; color: var(--c2); font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .finale-act { margin: 0; font-size: clamp(36px, 8vw, 60px); line-height: 1.05; }
 .finale-line { font-size: 20px !important; }

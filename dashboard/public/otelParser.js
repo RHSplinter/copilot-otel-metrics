@@ -2032,7 +2032,7 @@
     const sessionCountMetric = metricTotals['copilot_chat.session.count'];
 
     // --- edits & outcomes
-    const edits = { feedback: {}, hunks: {}, inline: {}, linesAdded: 0, linesRemoved: 0, byLanguage: {}, bySource: {}, survival: [], userFeedback: {}, userActions: {} };
+    const edits = { feedback: {}, hunks: {}, inline: {}, linesAdded: 0, linesRemoved: 0, byLanguage: {}, bySource: {}, survival: [] };
     const langEntry = lang => edits.byLanguage[lang] || (edits.byLanguage[lang] = { language: lang, added: 0, removed: 0, accepted: 0, rejected: 0 });
     const survivalRaw = [];
     for (const l of logs) {
@@ -2047,7 +2047,6 @@
             survivalRaw.push({ source, delayMs: num(a.time_delay_ms), fourGram: num(a.survival_rate_four_gram), noRevert: num(a.survival_rate_no_revert) });
           }
           break;
-        case 'copilot_chat.user.feedback': inc(edits.userFeedback, a.rating || 'unknown'); break;
         default: break;
       }
     }
@@ -2066,12 +2065,7 @@
         const outcome = a.attributes['copilot_chat.edit.outcome'] === 'rejected' ? 'rejected' : 'accepted';
         S[outcome] += v;
         if (a.attributes['copilot_chat.language_id']) langEntry(a.attributes['copilot_chat.language_id'])[outcome] += v;
-      } else if (a.name === 'copilot_chat.user.action.count') {
-        inc(edits.userActions, a.attributes.action || 'unknown', v);
       }
-    }
-    if (!Object.keys(edits.userFeedback).length) {
-      for (const a of aggregated) if (a.name === 'copilot_chat.user.feedback.count') inc(edits.userFeedback, a.attributes.rating || 'unknown', num(a.value));
     }
     // Fall back to hunk-level line counts when the lines_of_code metric is absent
     if (!edits.linesAdded && !edits.linesRemoved) {

@@ -835,21 +835,51 @@ test('line chart uses rounded percentage ticks without rounding tooltip data', (
   assert.doesNotMatch(el.innerHTML, /n=12|Samples: 12/);
 });
 
-test('edit survival shows per-source sample ranges without per-delay labels and identifies VS Code scope', async () => {
+test('edit decisions shows one bar per source and uses events only when a counter is missing', async () => {
+  const ui = dashboard({ charts: realCharts() });
+  const resource = { attributes: { 'service.name': 'copilot-chat' } };
+  const event = (name, attributes) => ({
+    hrTime: [1750000000, 0], resource, attributes: { 'event.name': name, ...attributes },
+  });
+  const records = [
+    { type: 'metric', name: 'copilot_chat.edit.acceptance.count', resource,
+      dataPoints: [{ startTime: [1749999900, 0], endTime: [1750000000, 0], value: 4, attributes: {
+        'copilot_chat.edit.source': 'chat_editing', 'copilot_chat.edit.outcome': 'accepted',
+      } }] },
+    event('copilot_chat.edit.feedback', { outcome: 'rejected' }),
+    event('copilot_chat.edit.hunk.action', { outcome: 'rejected' }),
+    event('copilot_chat.inline.done', { accepted: true }),
+  ];
+  await select(ui, localFile('edits.jsonl', records.map(JSON.stringify).join('\n')));
+
+  const outcomes = () => [...ui.get('editOutcomes').innerHTML.matchAll(/class="lbl" title="([^"]+)"[\s\S]*?class="val">([^<]+)</g)]
+    .map(([, source, rate]) => [source, rate]);
+  assert.deepEqual(outcomes(), [['chat_editing', '100.0% accepted'], ['inline_chat', '100.0% accepted'], ['chat_editing_hunk', '0.0% accepted']]);
+  await select(ui, localFile('edit-events.jsonl', records.slice(1).map(JSON.stringify).join('\n')));
+  assert.deepEqual(outcomes().find(([source]) => source === 'chat_editing'), ['chat_editing', '0.0% accepted']);
+});
+
+test('edit survival shows separate source panels with sample ranges and a shared scale', async () => {
   const ui = dashboard({ charts: realCharts() });
   const resource = { _rawAttributes: [['service.name', 'copilot-chat'], ['session.id', 'win-1']], _asyncAttributesPending: false };
-  const survivalLog = (delay, fourGram) => JSON.stringify({
+  const survivalLog = (delay, fourGram, source = 'apply_patch') => JSON.stringify({
     hrTime: [1750000000, 0], hrTimeObserved: [1750000000, 0], resource,
     instrumentationScope: { name: 'copilot-chat' },
     attributes: {
-      'event.name': 'copilot_chat.edit.survival', edit_source: 'apply_patch',
+      'event.name': 'copilot_chat.edit.survival', edit_source: source,
       time_delay_ms: delay, survival_rate_four_gram: fourGram, survival_rate_no_revert: 1,
     },
   });
-  await select(ui, localFile('survival.jsonl', [survivalLog(5000, 1), survivalLog(5000, 0.8), survivalLog(30000, 0.7)].join('\n')));
+  await select(ui, localFile('survival.jsonl', [
+    survivalLog(5000, 1), survivalLog(5000, 0.8), survivalLog(30000, 0.7), survivalLog(5000, 0.36, 'replace_string'),
+  ].join('\n')));
 
   const html = ui.get('survival').innerHTML;
-  assert.match(html, /apply_patch<\/b> <span class="muted">1–2 samples per delay/);
+  assert.deepEqual([...html.matchAll(/class="survival-source"><header><h3><code>([^<]+)<\/code><\/h3><span class="muted">([^<]+)</g)]
+    .map(([, source, samples]) => [source, samples]), [['apply_patch', '1–2 samples per delay'], ['replace_string', '1 sample per delay']]);
+  const ticks = id => [...ui.get(id).innerHTML.matchAll(/text-anchor="end">([^<]+)/g)].map(([, tick]) => tick);
+  assert.equal(ticks('survival-0')[0], '20%');
+  assert.deepEqual(ticks('survival-0'), ticks('survival-1'));
   assert.doesNotMatch(html, /n=\d+|Samples:/);
   assert.match(fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8'), /VS Code only/);
 });

@@ -979,15 +979,14 @@
     hbar($('editsByLanguage'), e.byLanguage.map(l => ({ label: l.language, values: [l.added, l.removed], text: `+${fmt(l.added)} / −${fmt(l.removed)}` })),
       [{ label: 'Lines added', color: 'var(--c3)' }, { label: 'Lines removed', color: 'var(--c6)' }], { empty: 'No code edit data' });
 
-    const rows = e.bySource.map(s => ({ label: s.source, values: [s.accepted, s.rejected], text: `${pct(s.accepted / ((s.accepted + s.rejected) || 1))} accepted` }));
-    const extra = [];
-    if (Object.keys(e.inline).length) extra.push(['Inline chat', `${fmt(e.inline.accepted || 0)} accepted · ${fmt(e.inline.rejected || 0)} rejected`]);
-    if (Object.keys(e.feedback).length) extra.push(['File-level agent edits', `${fmt(e.feedback.accepted || 0)} accepted · ${fmt(e.feedback.rejected || 0)} rejected`]);
-    if (Object.keys(e.hunks).length) extra.push(['Hunks', `${fmt(e.hunks.accepted || 0)} accepted · ${fmt(e.hunks.rejected || 0)} rejected`]);
-    const el = $('editOutcomes');
-    el.innerHTML = '<div id="editOutcomeBars"></div><div id="editOutcomeStats" style="margin-top:14px"></div>';
-    hbar($('editOutcomeBars'), rows, [{ label: 'Accepted', color: 'var(--c3)' }, { label: 'Rejected', color: 'var(--c6)' }], { empty: 'No edit outcomes' });
-    if (extra.length) statList($('editOutcomeStats'), extra);
+    const outcomes = new Map(e.bySource.filter(s => s.accepted + s.rejected > 0).map(s => [s.source, s]));
+    for (const [source, events] of [['inline_chat', e.inline], ['chat_editing', e.feedback], ['chat_editing_hunk', e.hunks]]) {
+      const { accepted = 0, rejected = 0 } = events;
+      if (!outcomes.has(source) && accepted + rejected > 0) outcomes.set(source, { source, accepted, rejected });
+    }
+    const rows = [...outcomes.values()].sort((a, b) => (b.accepted + b.rejected) - (a.accepted + a.rejected))
+      .map(s => ({ label: s.source, values: [s.accepted, s.rejected], text: `${pct(s.accepted / (s.accepted + s.rejected))} accepted` }));
+    hbar($('editOutcomes'), rows, [{ label: 'Accepted', color: 'var(--c3)' }, { label: 'Rejected', color: 'var(--c6)' }], { empty: 'No edit outcomes' });
 
     const label = d => (d >= 60000 ? d / 60000 + ' min' : d / 1000 + ' s');
     const survivalEl = $('survival');
@@ -998,18 +997,13 @@
         const counts = src.points.map(s => s.samples);
         const lo = Math.min(...counts), hi = Math.max(...counts);
         const range = lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
-        return `<div class="sub-head"><b>${esc(src.source)}</b> <span class="muted">${esc(range)} sample${hi === 1 ? '' : 's'} per delay</span></div><div id="survival-${i}"></div>`;
+        return `<section class="survival-source"><header><h3><code>${esc(src.source)}</code></h3><span class="muted">${esc(range)} sample${hi === 1 ? '' : 's'} per delay</span></header><div id="survival-${i}"></div></section>`;
       }).join('');
       e.survival.forEach((src, i) => lines($(`survival-${i}`),
         src.points.map(s => ({ label: label(s.delayMs), values: [s.avgFourGram, s.avgNoRevert] })),
         [{ label: '4-gram survival', color: 'var(--c1)' }, { label: 'No-revert survival', color: 'var(--c3)' }],
         { percent: true, min: minRate, max: 1 }));
     }
-
-    const fb = Object.entries(e.userFeedback).map(([label, value]) => ({ label: label === 'positive' ? '👍 positive' : label === 'negative' ? '👎 negative' : label, value, color: label === 'positive' ? 'var(--c3)' : label === 'negative' ? 'var(--c6)' : undefined }));
-    const actionColors = ['var(--c1)', 'var(--c2)', 'var(--c4)', 'var(--c5)', 'var(--c7)', 'var(--c8)'];
-    const ua = Object.entries(e.userActions).map(([label, value], i) => ({ label: `action: ${label}`, value, color: actionColors[i % actionColors.length] }));
-    donut($('feedback'), fb.concat(ua), { empty: 'No feedback or user actions recorded' });
   }
 
   const badge = (text, cls) => ` <span class="tag ${cls || ''}">${esc(text)}</span>`;

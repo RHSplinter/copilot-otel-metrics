@@ -1,7 +1,7 @@
 # GitHub Copilot OpenTelemetry Dashboard
 
 The dashboard analyzes GitHub Copilot OpenTelemetry (OTel) file exports in your browser. It summarizes activity, model usage,
-tokens and latency, tool and agent activity, edits, feedback, and the events, metrics, spans, and attributes present in the
+tokens and latency, tool and agent activity, edits, and the events, metrics, spans, and attributes present in the
 export. It is a static app: there is no installation, build, server, or telemetry upload required.
 
 ## Open an export
@@ -26,6 +26,8 @@ line must fit in memory.
 
 ## Read the dashboard
 
+- Use **Record explorer** to filter raw telemetry by name or attribute value. Browser Find can also unfold collapsed
+  records when their JSON contains a match.
 - **All sessions** combines the available session data. Use **Window / session** to filter to one VS Code window or Copilot
   CLI conversation. Some metrics have no session identifier and remain aggregated across sessions.
 - **Unassigned telemetry (across sessions)** is a separate selector option for records without a session identifier, not
@@ -37,7 +39,7 @@ line must fit in memory.
   Sunday.
 - The KPIs and charts summarize recorded activity: activity over time, tokens and calls by model, latency, finish reasons,
   errors, tools, agents, skills, MCP servers, permissions, prompt sources and agent modes, skill triggers, session
-  aborts, edits, and feedback. These reflect what the selected harness
+  aborts, and edits. These reflect what the selected harness
   exported, not necessarily every action in a Copilot session.
 - VS Code uses Next Edit Suggestions models (`copilot-nes-*`, e.g. `copilot-nes-pandia-25`) to generate inline code
   suggestions. They are shown in a separate **Next Edit Suggestions models** card instead of the per-model charts.
@@ -62,8 +64,10 @@ line must fit in memory.
   round-trips reported on invocation spans (`github.copilot.turn_count`); a dash means there is no nonzero reported
   total, not necessarily that the agent made no model calls. Routing and edit-survival data are only shown when the
   export records them; a model switch is not a verdict on the model.
-- **Edit survival over time** is VS Code-only and shows one chart per `edit_source`, the tool that made the edit (for
-  example `apply_patch` or `replace_string`), because sources behave differently. Each source shows the range of
+- **Edit decisions** shows one bar per edit source. It uses OTel counters where available, and OTel edit event counts
+  otherwise, without adding the two together.
+- **Edit survival over time** is VS Code-only and shows one compact chart per edit tool (for example `apply_patch`
+  or `replace_string`), side by side when space allows. Each source shows the range of
   survival samples per delay; few samples make a point unreliable. Survival measures how much of an edit's text was
   kept, not whether it was correct.
 - **Data inventory** lists the telemetry found in the file. **Record explorer** lets you filter and inspect individual

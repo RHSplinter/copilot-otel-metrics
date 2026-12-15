@@ -314,7 +314,10 @@ help validate which signals are specific to Fusion.
 ## What is (and isn't) available
 
 - ✅ Usage per model, tokens, LLM latency and time-to-first-token, tool usage/failures/durations, agent turns,
-  edit acceptance, lines of code by language, edit survival, user feedback, versions and windows.
+  edit acceptance, lines of code by language, edit survival, versions and windows.
+- ❌ Response ratings and user actions are not shown. Only VS Code Copilot Chat's Local harness defines them
+  (`copilot_chat.user.feedback`, `copilot_chat.user.feedback.count`, `copilot_chat.user.action.count`), and no
+  inspected export, including one from a rated session, contained them.
 - ✅ From Copilot CLI / agent host spans: agents and subagents, custom agents, skills (available vs. invoked), MCP servers
   and tool calls, MCP connection outcomes, permission requests and capability startup timings.
 - ✅ Span durations and recorded trace relationships in serialized CLI/app and fixed VS Code exports.
