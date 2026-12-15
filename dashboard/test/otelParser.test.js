@@ -964,6 +964,22 @@ test('cost totals respect invocation ancestry, session boundaries, missing credi
     { nanoAiu: undefined, partial: true });
 });
 
+test('cost totals keep standalone orphan invocations and calls outside priced subtrees', () => {
+  const credit = 'github.copilot.nano_aiu';
+  const total = (id, parentSpanId) => ({
+    ...invoke(id, 0, 'one', 't1', { [credit]: 5000000000 }), parentSpanId,
+  });
+  const root = otelSpan({ id: 'tool', name: 'execute_tool' });
+  const call = (id, parent) => chat(id, parent, 1, 'gpt-4o', { [credit]: 2000000000 });
+  const costOf = (...spans) => P.analyzeJsonl(spans.map(JSON.stringify).join('\n'), { sessionId: 'one' }).summary.cost;
+
+  assert.deepEqual(costOf(total('inv', 'missing')), { nanoAiu: 5000000000, partial: true });
+  assert.deepEqual(costOf(root, total('inv', 'tool'), call('sibling', 'tool'), call('child', 'inv'), call('root')),
+    { nanoAiu: 9000000000, partial: false });
+  assert.deepEqual(costOf(total('inv', 'missing'), call('sibling', 'missing'), call('unknown', 'other'), total('second', 'elsewhere')),
+    { nanoAiu: 7000000000, partial: true });
+});
+
 test('Fusion analysis reports explicitly exported metadata, events over spans and legacy names', () => {
   const vs = { 'service.name': 'copilot-chat', 'session.id': 'w' };
   const records = P.parseJsonl([

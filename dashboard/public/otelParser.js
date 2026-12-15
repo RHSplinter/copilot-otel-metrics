@@ -1583,39 +1583,69 @@
 
     // Prefer recorded ancestor totals over all descendants; otherwise use the available calls and child invocations.
     const cost = { nanoAiu: undefined, partial: false };
-    const pricedTraces = new Set([...groups.keys()].filter(inv => inv && groups.get(inv).nanoAiu !== undefined).map(inv => inv.traceId));
     const children = new Set();
-    for (const inv of groups.keys()) if (inv) {
-      const parent = invocationOf(inv);
-      if (parent) children.add(parent);
-    }
-    for (const [inv, g] of groups) {
-      if (!inv) continue;
-      let cur = inv, covered = false, unresolved = false;
-      const seen = new Set([cur]);
+    const ancestry = span => {
+      if (!span) return { unresolved: true, path: new Set() };
+      let cur = span;
+      const path = new Set([keyOf(cur.traceId, cur.spanId)]);
       while (cur.parentSpanId) {
-        const parent = spanByKey.get(keyOf(cur.traceId, cur.parentSpanId));
-        if (!parent || seen.has(parent)) { unresolved = true; break; }
-        seen.add(parent);
-        if (isInvoke(parent) && groups.get(parent)?.nanoAiu !== undefined) { covered = true; break; }
+        const key = keyOf(cur.traceId, cur.parentSpanId);
+        const parent = spanByKey.get(key);
+        if (path.has(key)) return { unresolved: true, path };
+        path.add(key);
+        if (!parent) return { unresolved: true, path };
+        if (isInvoke(parent) && groups.get(parent)?.nanoAiu !== undefined) return { covered: true };
         cur = parent;
       }
-      if (covered) continue;
+      return { unresolved: false, path };
+    };
+    const costInvocations = [];
+    for (const [inv, g] of groups) if (inv) {
+      const parent = invocationOf(inv);
+      if (parent) children.add(parent);
+      const chain = ancestry(inv);
+      if (!chain.covered) costInvocations.push({ inv, g, ...chain });
+    }
+    // Keep complete invocation totals first. A shared ancestor proves two uncovered paths are separate branches.
+    const retained = new Map();
+    const overlaps = (traceId, path) => {
+      const keys = [...path];
+      return !!traceId && retained.get(traceId)?.some(other => !keys.some(key => other.has(key)));
+    };
+    const retain = ({ inv, path }) => {
+      if (!retained.has(inv.traceId)) retained.set(inv.traceId, []);
+      retained.get(inv.traceId).push(path);
+    };
+    for (const entry of costInvocations.filter(({ g }) => g.nanoAiu !== undefined)
+      .sort((a, b) => Number(a.unresolved) - Number(b.unresolved))) {
+      const { inv, g, unresolved, path } = entry;
       if (unresolved) {
         cost.partial = true;
-        if (pricedTraces.has(inv.traceId)) continue;
+        if (overlaps(inv.traceId, path)) continue;
       }
-      if (g.nanoAiu !== undefined) cost.nanoAiu = addOpt(cost.nanoAiu, g.nanoAiu);
-      else {
-        cost.nanoAiu = addOpt(cost.nanoAiu, g.callNanoAiu);
-        if (g.callsWithCredits < g.calls.length || (!g.calls.length && !children.has(inv))) cost.partial = true;
+      cost.nanoAiu = addOpt(cost.nanoAiu, g.nanoAiu);
+      retain(entry);
+    }
+    for (const { inv, g, unresolved, path } of costInvocations) {
+      if (g.nanoAiu !== undefined) continue;
+      if (unresolved) {
+        cost.partial = true;
+        if (overlaps(inv.traceId, path)) continue;
       }
+      cost.nanoAiu = addOpt(cost.nanoAiu, g.callNanoAiu);
+      if (g.callsWithCredits < g.calls.length || (!g.calls.length && !children.has(inv))) cost.partial = true;
     }
     const unlinkedCost = groups.get(undefined);
     if (unlinkedCost) for (const call of unlinkedCost.calls) {
-      if (pricedTraces.has(call.traceId)) { cost.partial = true; continue; }
+      const span = (call.spanId && spanByKey.get(keyOf(call.traceId, call.spanId))) || (call.source === 'span' ? call : undefined);
+      const { covered, unresolved, path } = ancestry(span);
+      if (covered) continue;
+      if (unresolved) {
+        cost.partial = true;
+        if (overlaps(call.traceId, path)) continue;
+      }
       cost.nanoAiu = addOpt(cost.nanoAiu, call.nanoAiu);
-      if (call.nanoAiu === undefined || call.parentSpanId) cost.partial = true;
+      if (call.nanoAiu === undefined) cost.partial = true;
     }
 
     const linked = invocations.filter(g => g.linked && g.calls.length);
