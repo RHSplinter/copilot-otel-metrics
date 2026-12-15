@@ -87,7 +87,7 @@ collector is used.
 | `copilot_chat.agent.turn` | `turn.index`, input/output tokens, `tool_call_count` |
 | `copilot_chat.tool.call` | `gen_ai.tool.name`, `duration_ms`, `success`, `error.type` |
 | `copilot_chat.edit.feedback` / `copilot_chat.edit.hunk.action` / `copilot_chat.inline.done` | accept / reject outcomes, `language_id` |
-| `copilot_chat.edit.survival` | `edit_source`, `survival_rate_four_gram`, `survival_rate_no_revert`, `time_delay_ms` |
+| `copilot_chat.edit.survival` | `edit_source` (the edit tool, e.g. `apply_patch`, `replace_string`), `survival_rate_four_gram`, `survival_rate_no_revert`, `time_delay_ms` (0 s – 15 min) |
 | `copilot_chat.user.feedback` | `rating` (positive / negative) |
 | `copilot_chat.cloud.session.invoke` | cloud agent invocations |
 
