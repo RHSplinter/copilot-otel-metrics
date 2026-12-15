@@ -717,9 +717,37 @@ function realCharts() {
   return self.Charts;
 }
 
+test('Agents table estimates USD from recorded invocation credits and identifies partial totals', async () => {
+  const ui = dashboard({ charts: realCharts() });
+  const spans = [
+    ['complete', 1e9], ['complete', 2e9], ['partial', 0.5e9], ['partial', undefined],
+    ['unreported', undefined], ['zero', 0],
+  ].map(([name, nanoAiu], i) => JSON.stringify({
+    type: 'span', traceId: 'trace', spanId: `inv-${i}`, name: 'invoke_agent',
+    startTime: [1791969000 + i, 0], endTime: [1791969001 + i, 0],
+    resource: { attributes: { 'service.name': 'github-copilot' } },
+    attributes: {
+      'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv',
+      'gen_ai.agent.name': name, 'github.copilot.cost': 999, 'github.copilot.nano_aiu': nanoAiu,
+    },
+  }));
+  await select(ui, localFile('agents.jsonl', spans.join('\n')));
+  const html = ui.get('capAgents').innerHTML;
+  assert.match(html, /<th class="num">Est\. total cost \(USD\)<\/th>/);
+  const costCell = name => {
+    const row = html.split('</tr>').find(r => r.includes(`<td class="">${name}</td>`));
+    assert.ok(row, `Missing agent row: ${name}`);
+    return [...row.matchAll(/<td class="num">(.*?)<\/td>/g)].at(-2)[1];
+  };
+  assert.equal(costCell('complete'), '$0.03');
+  assert.match(costCell('partial'), /^&lt;\$0\.01 .*title="Credits reported for 1 of 2 invocations">\(partial\)/);
+  assert.equal(costCell('unreported'), '–');
+  assert.equal(costCell('zero'), '$0.00');
+});
+
 test('histogram labels distinct whole counts and aligns gridlines with matching bars', () => {
   const { histogram } = realCharts();
-  for (const [max, count, expected] of [[1, 1, [0, 1]], [5, 4, [0, 2, 4]]]) {
+  for (const [max, count, expected] of [[1, 1, [0, 1]], [5, 4, [0, 2, 4, 6]]]) {
     const el = { innerHTML: '' };
     histogram(el, [{ label: '0', count: max }, { label: '1', count }]);
     const ticks = [...el.innerHTML.matchAll(/text-anchor="end">(\d+)<\/text>/g)].map(([, value]) => Number(value));
@@ -728,6 +756,46 @@ test('histogram labels distinct whole counts and aligns gridlines with matching 
     assert.deepEqual(ticks, expected);
     assert.equal(gridlines[ticks.indexOf(count)][1], bars[1][1]);
   }
+});
+
+test('column axes use rounded independent scales while preserving data and positions', () => {
+  const { columns } = realCharts();
+  const el = { innerHTML: '' };
+  columns(el, [{ t: 1, calls: 8546, tokens: 1000000 }], [{ key: 'calls', label: 'Calls' }], {
+    formatX: () => 'Date', line: { key: 'tokens', label: 'Tokens', color: 'orange' },
+  });
+  const left = [...el.innerHTML.matchAll(/text-anchor="end">([^<]+)<\/text>/g)].map(([, value]) => value);
+  assert.deepEqual(left, ['0', '2,500', '5,000', '7,500', '10.0k']);
+  assert.match(el.innerHTML, />1\.00M<\/text>/);
+  assert.match(el.innerHTML, /Calls: 8,546/);
+  const barY = Number(el.innerHTML.match(/<rect x="[^"]+" y="([^"]+)"[^>]+style="fill:/)[1]);
+  assert.ok(Math.abs(barY - (206 - 196 * 8546 / 10000)) < 1e-9);
+
+  columns(el, [{ t: 1, calls: 1 }], [{ key: 'calls', label: 'Calls' }], { formatX: () => 'Date' });
+  assert.deepEqual([...el.innerHTML.matchAll(/text-anchor="end">([^<]+)<\/text>/g)].map(([, value]) => value), ['0', '1']);
+
+  columns(el, [{ t: 1, calls: 248 }], [{ key: 'calls', label: 'Calls' }], { formatX: () => 'Date' });
+  assert.deepEqual([...el.innerHTML.matchAll(/text-anchor="end">([^<]+)<\/text>/g)].map(([, value]) => value), ['0', '100', '200', '300']);
+});
+
+test('histograms round their upper scale without changing the displayed counts', () => {
+  const { histogram } = realCharts();
+  const el = { innerHTML: '' };
+  histogram(el, [{ label: '1', count: 2843 }]);
+  const ticks = [...el.innerHTML.matchAll(/text-anchor="end">([^<]+)<\/text>/g)].map(([, value]) => value);
+  assert.deepEqual(ticks, ['0', '1,000', '2,000', '3,000']);
+  assert.match(el.innerHTML, /Count: 2,843/);
+  const barY = Number(el.innerHTML.match(/<rect x="[^"]+" y="([^"]+)"[^>]+style="fill:/)[1]);
+  assert.ok(Math.abs(barY - (220 - 210 * 2843 / 3000)) < 1e-9);
+});
+
+test('line chart uses rounded percentage ticks without rounding tooltip data', () => {
+  const { lines } = realCharts();
+  const el = { innerHTML: '' };
+  lines(el, [{ label: 'A', values: [0.683] }], [{ label: 'Survival' }], { percent: true, min: 0.683, max: 1 });
+  const ticks = [...el.innerHTML.matchAll(/text-anchor="end">([^<]+)<\/text>/g)].map(([, value]) => value);
+  assert.deepEqual(ticks, ['60%', '70%', '80%', '90%', '100%']);
+  assert.match(el.innerHTML, /Survival: 68\.3%/);
 });
 
 test('Tokens by model omits routing names without changing call counts or latency', async () => {

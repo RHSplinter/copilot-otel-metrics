@@ -1007,7 +1007,11 @@
       { key: 'avgMs', label: 'Avg duration', num: true, render: r => ms(r.avgMs) },
       { key: 'turns', label: 'Turns', num: true, render: r => fmt(r.turns || undefined) },
       { key: 'inputTokens', label: 'Tokens in / out', num: true, render: r => `${esc(fmt(r.inputTokens))} / ${esc(fmt(r.outputTokens))}` },
-      { key: 'cost', label: 'Cost', num: true, render: r => fmt(r.cost || undefined) },
+      { key: 'nanoAiu', label: 'Est. total cost (USD)', num: true, render: r => {
+        const cost = esc(dash(r.nanoAiu, estimatedCost));
+        if (!r.invocationsWithCredits || r.invocationsWithCredits === r.count) return cost;
+        return `${cost} <span class="muted" title="Credits reported for ${r.invocationsWithCredits} of ${r.count} invocations">(partial)</span>`;
+      } },
       { key: 'failures', label: 'Failed', num: true },
     ], c.agents, { empty: 'No agent invocations' });
     countBars($('llmByAgent'), c.llmCallsByAgent, { color: 'var(--c4)', label: 'LLM calls', empty: 'No agent-attributed LLM calls' });
