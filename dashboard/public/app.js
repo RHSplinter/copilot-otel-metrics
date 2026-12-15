@@ -987,9 +987,21 @@
     if (extra.length) statList($('editOutcomeStats'), extra);
 
     const label = d => (d >= 60000 ? d / 60000 + ' min' : d / 1000 + ' s');
-    lines($('survival'), e.survival.map(s => ({ label: label(s.delayMs), values: [s.avgFourGram, s.avgNoRevert] })),
-      [{ label: '4-gram survival', color: 'var(--c1)' }, { label: 'No-revert survival', color: 'var(--c3)' }],
-      { percent: true, min: Math.min(0.5, ...e.survival.map(s => Math.min(s.avgFourGram, s.avgNoRevert))), max: 1, empty: 'No edit survival data' });
+    const survivalEl = $('survival');
+    if (!e.survival.length) { survivalEl.innerHTML = window.Charts.none('No edit survival data'); } else {
+      // Shared y-axis so sources can be compared at a glance.
+      const minRate = Math.min(0.5, ...e.survival.flatMap(src => src.points.map(s => Math.min(s.avgFourGram, s.avgNoRevert))));
+      survivalEl.innerHTML = e.survival.map((src, i) => {
+        const counts = src.points.map(s => s.samples);
+        const lo = Math.min(...counts), hi = Math.max(...counts);
+        const range = lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
+        return `<div class="sub-head"><b>${esc(src.source)}</b> <span class="muted">${esc(range)} sample${hi === 1 ? '' : 's'} per delay</span></div><div id="survival-${i}"></div>`;
+      }).join('');
+      e.survival.forEach((src, i) => lines($(`survival-${i}`),
+        src.points.map(s => ({ label: label(s.delayMs), values: [s.avgFourGram, s.avgNoRevert] })),
+        [{ label: '4-gram survival', color: 'var(--c1)' }, { label: 'No-revert survival', color: 'var(--c3)' }],
+        { percent: true, min: minRate, max: 1 }));
+    }
 
     const fb = Object.entries(e.userFeedback).map(([label, value]) => ({ label: label === 'positive' ? '👍 positive' : label === 'negative' ? '👎 negative' : label, value, color: label === 'positive' ? 'var(--c3)' : label === 'negative' ? 'var(--c6)' : undefined }));
     const actionColors = ['var(--c1)', 'var(--c2)', 'var(--c4)', 'var(--c5)', 'var(--c7)', 'var(--c8)'];

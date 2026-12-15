@@ -245,7 +245,7 @@
   function lines(el, points, series, opts) {
     const o = opts || {};
     if (!points.length) { el.innerHTML = none(o.empty); return; }
-    const W = 600, H = 200, padL = 40, padR = 10, padT = 10, padB = 28;
+    const W = 600, H = 200, padL = 40, padR = 24, padT = 10, padB = 28;
     const iw = W - padL - padR, ih = H - padT - padB;
     const dataMax = o.max !== undefined ? o.max : Math.max(1e-9, ...points.flatMap(p => p.values));
     const dataMin = o.min !== undefined ? o.min : 0;
