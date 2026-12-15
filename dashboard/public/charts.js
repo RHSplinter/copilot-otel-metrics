@@ -269,10 +269,11 @@
     const color = o.color || COLORS[0];
     const share = v => `${((100 * v) / total).toFixed(1)}%`;
     let axis = '', plot = '';
-    for (let i = 0; i <= 4; i++) {
-      const y = padT + ih - (ih * i) / 4;
+    const tickStep = Math.ceil(max / 4);
+    for (let tick = 0; tick <= max; tick += tickStep) {
+      const y = padT + ih - (ih * tick) / max;
       plot += `<line class="grid-line" x1="0" x2="100%" y1="${y}" y2="${y}" />`;
-      axis += `<text x="100%" y="${y + 4}" dx="-6" text-anchor="end">${fmt((max * i) / 4, 0)}</text>`;
+      axis += `<text x="100%" y="${y + 4}" dx="-6" text-anchor="end">${fmt(tick, 0)}</text>`;
     }
     bins.forEach((b, i) => {
       const h = (ih * (b.count || 0)) / max;
