@@ -1976,7 +1976,10 @@
         case 'copilot_chat.edit.hunk.action': inc(edits.hunks, a.outcome || 'unknown'); break;
         case 'copilot_chat.inline.done': inc(edits.inline, truthy(a.accepted) ? 'accepted' : 'rejected'); break;
         case 'copilot_chat.edit.survival':
-          if (!truthy(a.did_branch_change)) survivalRaw.push({ source: a.edit_source || 'unknown', delayMs: num(a.time_delay_ms), fourGram: num(a.survival_rate_four_gram), noRevert: num(a.survival_rate_no_revert) });
+          if (!truthy(a.did_branch_change)) {
+            const source = typeof a.edit_source === 'string' && a.edit_source ? a.edit_source : 'unknown';
+            survivalRaw.push({ source, delayMs: num(a.time_delay_ms), fourGram: num(a.survival_rate_four_gram), noRevert: num(a.survival_rate_no_revert) });
+          }
           break;
         case 'copilot_chat.user.feedback': inc(edits.userFeedback, a.rating || 'unknown'); break;
         default: break;
@@ -2014,7 +2017,7 @@
       }
     }
     // One series per edit_source (the edit tool, e.g. apply_patch or replace_string): sources behave too differently to average together.
-    const survivalBySource = {};
+    const survivalBySource = Object.create(null);
     for (const s of survivalRaw) {
       const src = survivalBySource[s.source] || (survivalBySource[s.source] = { source: s.source, samples: 0, byDelay: {} });
       const e = src.byDelay[s.delayMs] || (src.byDelay[s.delayMs] = { delayMs: s.delayMs, n: 0, fourGram: 0, noRevert: 0 });

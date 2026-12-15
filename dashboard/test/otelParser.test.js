@@ -308,6 +308,18 @@ test('groups edit survival by edit_source with per-delay sample counts, skipping
   ]);
 });
 
+test('groups edit survival for source names that overlap object properties', () => {
+  const text = ['constructor', 'toString', '__proto__', 42, undefined]
+    .map(source => sdkLog('copilot_chat.edit.survival', {
+      edit_source: source, time_delay_ms: 5000, survival_rate_four_gram: 0.5, survival_rate_no_revert: 1,
+    }))
+    .map(o => JSON.stringify(o)).join('\n');
+  const { survival } = P.analyzeJsonl(text).edits;
+  assert.deepEqual(Object.fromEntries(survival.map(s => [s.source, s.samples])), {
+    constructor: 1, toString: 1, ['__proto__']: 1, unknown: 2,
+  });
+});
+
 test('labels sessions with repo/branch from workspace metadata, falling back to session id', () => {
   const cli = { _rawAttributes: [['service.name', 'github-copilot'], ['service.version', '1.0.92']] };
   const noRepo = { _rawAttributes: [['service.name', 'copilot-chat'], ['session.id', '9c2d7767-aaaa-bbbb-cccc-1234567890ab1791790200000']] };
