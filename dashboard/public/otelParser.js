@@ -1568,6 +1568,39 @@
 
   const turnTraceKey = r => serviceKey(r.resource) + '\0' + r.traceId;
 
+  /**
+   * Histogram bins and summary stats for a { value: count } map of non-negative integers.
+   * Values below tailFrom get one bin each (gaps filled with 0); the sparse long tail is folded into one "tailFrom+" bin.
+   */
+  function countDistribution(map, tailFrom) {
+    const cap = tailFrom || 10;
+    const entries = Object.entries(map || {}).map(([k, v]) => [Number(k), num(v)]).filter(([k, v]) => Number.isFinite(k) && v > 0).sort((a, b) => a[0] - b[0]);
+    const total = entries.reduce((s, [, v]) => s + v, 0);
+    if (!total) return { bins: [], stats: { total: 0 } };
+    const max = entries[entries.length - 1][0];
+    const quantile = q => {
+      const rank = Math.max(1, Math.ceil(q * total));
+      let seen = 0;
+      for (const [k, v] of entries) if ((seen += v) >= rank) return k;
+      return max;
+    };
+    const bins = [];
+    for (let k = 0; k <= Math.min(max, cap - 1); k++) bins.push({ label: String(k), from: k, to: k, count: num(map[k]) });
+    const tail = entries.filter(([k]) => k >= cap);
+    if (tail.length) bins.push({ label: `${cap}+`, from: cap, to: max, count: tail.reduce((s, [, v]) => s + v, 0), values: tail.map(([value, count]) => ({ value, count })) });
+    return {
+      bins,
+      stats: {
+        total,
+        mean: entries.reduce((s, [k, v]) => s + k * v, 0) / total,
+        median: quantile(0.5),
+        p90: quantile(0.9),
+        max,
+        zeroShare: num(map[0]) / total,
+      },
+    };
+  }
+
   function toolCallsPerEventTurn(turnEvents, toolEvents, toolSpans) {
     const histogram = {};
     if (!turnEvents.length) return histogram;
@@ -1914,6 +1947,7 @@
       avgInputTokensPerTurn: turnEvents.length ? turnEvents.reduce((s, t) => s + num(t.attributes[IN_TOK]), 0) / turnEvents.length : undefined,
       avgOutputTokensPerTurn: turnEvents.length ? turnEvents.reduce((s, t) => s + num(t.attributes[OUT_TOK]), 0) / turnEvents.length : undefined,
       toolCallsPerTurn,
+      toolCallsPerTurnDistribution: countDistribution(toolCallsPerTurn),
       toolCallTurnsFromSpans,
       byAgent,
     };
@@ -2047,5 +2081,5 @@
     return result;
   }
 
-  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel };
+  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel, countDistribution };
 });

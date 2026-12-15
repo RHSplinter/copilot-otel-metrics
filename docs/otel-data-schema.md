@@ -184,6 +184,9 @@ parent and assigns a tool to the completed `chat` turn before it, provided the c
 and don't overlap. When Fusion emits zero-duration Auto markers at the start of replayed tooling, those markers
 can supply the turn boundaries instead. The chart includes only observed boundaries; it does not turn an
 invocation's aggregate turn count into additional zero-tool turns or count tools with no matching turn.
+Values 0–9 get one column each (empty values shown as zero-height gaps); the sparse long tail is folded into a
+`10+` column whose tooltip lists the exact counts. Median, mean, p90, max and the share of zero-tool turns are
+computed from the unbinned per-turn counts.
 
 ### Client detection
 

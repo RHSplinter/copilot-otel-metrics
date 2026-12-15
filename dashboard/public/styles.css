@@ -70,6 +70,7 @@ button:disabled { opacity: 0.6; cursor: progress; }
 .grid { display: grid; gap: 16px; }
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); }
 .grid.three { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
+.grid.agent-overview { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
 .grid.inner { gap: 24px; }
 .badge { font-size: 11px; font-weight: normal; color: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; }
 .tags:empty { display: none; }
@@ -103,6 +104,9 @@ button:disabled { opacity: 0.6; cursor: progress; }
 /* SVG charts */
 .chart svg { width: 100%; height: auto; display: block; }
 svg text { fill: var(--muted); font-size: 10px; font-family: var(--font); }
+.histogram { display: grid; grid-template-columns: 48px minmax(0, 1fr); padding-right: 8px; }
+.histogram svg { overflow: visible; }
+.histogram text { font-size: 12px; }
 svg .grid-line { stroke: var(--border); stroke-width: 1; }
 .donut-wrap { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
 .donut-wrap svg { width: 140px; height: 140px; flex: none; }
@@ -137,6 +141,9 @@ td code { word-break: break-all; }
 .stat-list { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; }
 .stat-list div:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 .none { color: var(--muted); font-style: italic; }
+.dist-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 10px; }
+.dist-stats div { display: flex; flex-direction: column; }
+.dist-stats b { font-variant-numeric: tabular-nums; font-weight: 600; }
 .pill-ok { color: var(--ok); } .pill-bad { color: var(--bad); }
 .section-title { font-size: 15px; margin: 22px 0 10px; }
 .section-title .muted { font-size: 12px; font-weight: 400; margin-left: 8px; }
@@ -175,6 +182,7 @@ button.fusion-overview-row { width: 100%; margin-bottom: 4px; font-size: 12px; f
 .fusion-time-bar { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; min-width: 1px; }
 .fusion-time-bar.point { min-width: 3px; transform: translateX(-1px); }
 @media (max-width: 640px) {
+  .grid.agent-overview { grid-template-columns: 1fr; }
   .fusion-overview-header { grid-template-columns: minmax(0, 1fr); }
   .fusion-overview-header > :not(.fusion-time-axis) { display: none; }
   .fusion-time-ticks > span:nth-child(2) { display: none; }
