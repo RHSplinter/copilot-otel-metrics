@@ -57,8 +57,12 @@ line must fit in memory.
   histogram buckets or exemplars. Unassigned telemetry, including CLI metrics aggregated across sessions, is excluded
   because it cannot be attributed to that session.
 - AI credits are Copilot's usage units. Any USD cost shown is an estimate based on `$0.01` per credit, not the amount
-  billed. Routing and edit-survival data are only shown when the export records them; a model switch is not a verdict on
-  the model.
+  billed. The Agents table estimates USD from AI credits recorded on invocation spans (`github.copilot.nano_aiu`).
+  Estimates are marked partial when some invocations don't report credits and left blank when none do. Don't add
+  parent and subagent rows together: parent totals may already include subagent usage. **Turns** sums model
+  round-trips reported on invocation spans (`github.copilot.turn_count`); a dash means there is no nonzero reported
+  total, not necessarily that the agent made no model calls. Routing and edit-survival data are only shown when the
+  export records them; a model switch is not a verdict on the model.
 - **Data inventory** lists the telemetry found in the file. **Record explorer** lets you filter and inspect individual
   records. Both debug sections are collapsed by default; expand their headings to view them. MCP names may appear as
   short hashes when the export does not contain enough information to resolve them.

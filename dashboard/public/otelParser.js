@@ -1074,7 +1074,7 @@
         (svc === 'github-copilot' ? (s.resource['service.namespace'] === 'vscode.agent-host' ? 'Copilot CLI (VS Code agent host)' : 'Copilot CLI') : svc || 'agent');
       const parent = s.parentSpanId && spanById.get(s.parentSpanId);
       const subagent = !!parent && isInvoke(parent);
-      const e = agents[name] || (agents[name] = Object.assign(statEntry(), { name, subagent: false, kinds: {}, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, turns: 0, cost: 0 }));
+      const e = agents[name] || (agents[name] = Object.assign(statEntry(), { name, subagent: false, kinds: {}, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, turns: 0, nanoAiu: undefined, invocationsWithCredits: 0 }));
       addStat(e, s);
       if (subagent) e.subagent = true;
       if (a['github.copilot.agent.type']) inc(e.kinds, a['github.copilot.agent.type']);
@@ -1082,7 +1082,11 @@
       e.outputTokens += num(a[OUT_TOK]);
       e.cacheReadTokens += num(a['gen_ai.usage.cache_read.input_tokens']);
       e.turns += num(a['github.copilot.turn_count']);
-      e.cost += num(a['github.copilot.cost']);
+      const nanoAiu = optNum(a['github.copilot.nano_aiu']);
+      if (nanoAiu !== undefined) {
+        e.nanoAiu = addOpt(e.nanoAiu, nanoAiu);
+        e.invocationsWithCredits++;
+      }
     }
     const customNames = new Set(avail.customAgents.keys());
     const agentList = Object.values(agents).map(e => Object.assign(finishStat(e), {

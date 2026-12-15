@@ -18,6 +18,20 @@
     return n.toLocaleString('en-US', { maximumFractionDigits: digits === undefined ? 2 : digits });
   }
 
+  function niceStep(raw, whole) {
+    const power = Math.pow(10, Math.floor(Math.log10(raw)));
+    const choices = whole && power < 10 ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10];
+    return Math.max(whole ? 1 : 0, choices.find(n => n * power >= raw) * power);
+  }
+
+  function tickLabel(value, step, percent) {
+    const factor = percent ? 100 : 1;
+    const scaledStep = step * factor;
+    const digits = Math.min(20, Math.max(0, -Math.floor(Math.log10(scaledStep)) + (scaledStep / Math.pow(10, Math.floor(Math.log10(scaledStep))) % 1 ? 1 : 0)));
+    const scaled = Number((value * factor).toFixed(digits));
+    return (percent ? scaled.toLocaleString('en-US', { maximumFractionDigits: digits }) : fmt(scaled, digits)) + (percent ? '%' : '');
+  }
+
   function legend(series) {
     return '<div class="legend">' + series.map((s, i) => `<span><i style="background:${s.color || COLORS[i % COLORS.length]}"></i>${esc(s.legend || s.label)}</span>`).join('') + '</div>';
   }
@@ -184,14 +198,19 @@
     if (!buckets.length) { el.innerHTML = none(o.empty); return; }
     const W = 1000, H = 240, padL = 50, padR = o.line ? 50 : 10, padT = 10, padB = 34;
     const iw = W - padL - padR, ih = H - padT - padB;
-    const maxBar = Math.max(1, ...buckets.map(b => bars.reduce((s, s2) => s + (b[s2.key] || 0), 0)));
-    const maxLine = o.line ? Math.max(1, ...buckets.map(b => b[o.line.key] || 0)) : 1;
+    const barPeak = Math.max(1, ...buckets.map(b => bars.reduce((s, s2) => s + (b[s2.key] || 0), 0)));
+    const linePeak = o.line ? Math.max(1, ...buckets.map(b => b[o.line.key] || 0)) : 1;
+    const barStep = niceStep(barPeak / Math.min(4, Math.ceil(barPeak)), true);
+    // Stop at the first tick above the tallest bar; the line axis shares the same gridlines.
+    const intervals = Math.ceil(barPeak / barStep);
+    const lineStep = niceStep(linePeak / intervals, true);
+    const maxBar = barStep * intervals, maxLine = lineStep * intervals;
     const bw = iw / buckets.length;
     let svg = '';
-    for (let i = 0; i <= 4; i++) {
-      const y = padT + ih - (ih * i) / 4;
-      svg += `<line class="grid-line" x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}" /><text x="${padL - 6}" y="${y + 3}" text-anchor="end">${fmt((maxBar * i) / 4, 0)}</text>`;
-      if (o.line) svg += `<text x="${W - padR + 6}" y="${y + 3}">${fmt((maxLine * i) / 4, 0)}</text>`;
+    for (let i = 0; i <= intervals; i++) {
+      const y = padT + ih - (ih * i) / intervals;
+      svg += `<line class="grid-line" x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}" /><text x="${padL - 6}" y="${y + 3}" text-anchor="end">${tickLabel(barStep * i, barStep)}</text>`;
+      if (o.line) svg += `<text x="${W - padR + 6}" y="${y + 3}">${tickLabel(lineStep * i, lineStep)}</text>`;
     }
     const labelEvery = Math.ceil(buckets.length / 10);
     const lineY = b => padT + ih - (ih * (b[o.line.key] || 0)) / maxLine;
@@ -228,14 +247,18 @@
     if (!points.length) { el.innerHTML = none(o.empty); return; }
     const W = 600, H = 200, padL = 40, padR = 10, padT = 10, padB = 28;
     const iw = W - padL - padR, ih = H - padT - padB;
-    const maxV = o.max || Math.max(1e-9, ...points.flatMap(p => p.values));
-    const minV = o.min !== undefined ? o.min : 0;
+    const dataMax = o.max !== undefined ? o.max : Math.max(1e-9, ...points.flatMap(p => p.values));
+    const dataMin = o.min !== undefined ? o.min : 0;
+    const step = niceStep((dataMax - dataMin || 1) / 4, false);
+    const minV = Math.floor(dataMin / step) * step;
+    const maxV = Math.ceil(dataMax / step) * step || minV + step;
     const x = i => padL + (points.length === 1 ? iw / 2 : (iw * i) / (points.length - 1));
     const y = v => padT + ih - (ih * (v - minV)) / (maxV - minV || 1);
     let svg = '';
-    for (let i = 0; i <= 4; i++) {
-      const v = minV + ((maxV - minV) * i) / 4;
-      svg += `<line class="grid-line" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" /><text x="${padL - 6}" y="${y(v) + 3}" text-anchor="end">${o.percent ? Math.round(v * 100) + '%' : fmt(v)}</text>`;
+    const tickCount = Math.round((maxV - minV) / step);
+    for (let i = 0; i <= tickCount; i++) {
+      const v = minV + step * i;
+      svg += `<line class="grid-line" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" /><text x="${padL - 6}" y="${y(v) + 3}" text-anchor="end">${tickLabel(v, step, o.percent)}</text>`;
     }
     points.forEach((p, i) => { svg += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${esc(p.label)}</text>`; });
     series.forEach((s, si) => {
@@ -244,9 +267,9 @@
       points.forEach((p, i) => { svg += `<circle cx="${x(i)}" cy="${y(p.values[si])}" r="3.5" style="fill:${color}" />`; });
     });
     const fv = v => (o.percent ? (v * 100).toFixed(1) + '%' : fmt(v));
-    const step = points.length === 1 ? iw : iw / (points.length - 1);
+    const xStep = points.length === 1 ? iw : iw / (points.length - 1);
     points.forEach((p, i) => {
-      const x0 = Math.max(padL, x(i) - step / 2), x1 = Math.min(W - padR, x(i) + step / 2);
+      const x0 = Math.max(padL, x(i) - xStep / 2), x1 = Math.min(W - padR, x(i) + xStep / 2);
       const rows = series.map((s, si) => ({ label: s.label, value: fv(p.values[si]), color: s.color || COLORS[si % COLORS.length] }));
       svg += `<g class="col"${tipAttr({ title: p.label, rows })}><rect x="${x0}" y="${padT}" width="${x1 - x0}" height="${ih}" fill="transparent" />` +
         series.map((s, si) => `<circle class="col-dot" cx="${x(i)}" cy="${y(p.values[si])}" r="5" style="fill:${s.color || COLORS[si % COLORS.length]}" />`).join('') + '</g>';
@@ -264,12 +287,13 @@
     if (!total) { el.innerHTML = none(o.empty); return; }
     const H = 240, padT = 10, padB = o.xLabel ? 38 : 20;
     const ih = H - padT - padB;
-    const max = Math.max(...bins.map(b => b.count || 0));
+    const peak = Math.max(...bins.map(b => b.count || 0));
+    const tickStep = niceStep(peak / 4, true);
+    const max = Math.ceil(peak / tickStep) * tickStep;
     const bw = 100 / bins.length;
     const color = o.color || COLORS[0];
     const share = v => `${((100 * v) / total).toFixed(1)}%`;
     let axis = '', plot = '';
-    const tickStep = Math.ceil(max / 4);
     for (let tick = 0; tick <= max; tick += tickStep) {
       const y = padT + ih - (ih * tick) / max;
       plot += `<line class="grid-line" x1="0" x2="100%" y1="${y}" y2="${y}" />`;
