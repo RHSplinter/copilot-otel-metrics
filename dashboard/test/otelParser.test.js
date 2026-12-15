@@ -980,6 +980,19 @@ test('cost totals keep standalone orphan invocations and calls outside priced su
     { nanoAiu: 7000000000, partial: true });
 });
 
+test('cost totals exclude inference events without trace context only when a session has an invocation total', () => {
+  const credit = 'github.copilot.nano_aiu';
+  const total = invoke('inv', 0, 'one', 't1', { [credit]: 5000000000 });
+  const event = id => ({
+    ...sdkLog('gen_ai.client.inference.operation.details', { 'gen_ai.conversation.id': id, [credit]: 2000000000 }),
+    resource: { attributes: CLI },
+  });
+  const { records } = P.parseJsonl([total, event('one'), event('two')].map(JSON.stringify).join('\n'));
+  assert.deepEqual(P.analyze(records, { sessionId: 'one' }).summary.cost, { nanoAiu: 5000000000, partial: true });
+  assert.deepEqual(P.analyze(records, { sessionId: 'two' }).summary.cost, { nanoAiu: 2000000000, partial: true });
+  assert.deepEqual(P.analyze(records).summary.cost, { nanoAiu: 7000000000, partial: true });
+});
+
 test('Fusion analysis reports explicitly exported metadata, events over spans and legacy names', () => {
   const vs = { 'service.name': 'copilot-chat', 'session.id': 'w' };
   const records = P.parseJsonl([

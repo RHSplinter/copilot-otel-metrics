@@ -1609,12 +1609,15 @@
     // Keep complete invocation totals first. A shared ancestor proves two uncovered paths are separate branches.
     const retained = new Map();
     const overlaps = (traceId, path) => {
+      if (!traceId) return retained.size > 0;
+      if (retained.has(undefined)) return true;
       const keys = [...path];
-      return !!traceId && retained.get(traceId)?.some(other => !keys.some(key => other.has(key)));
+      return retained.get(traceId)?.some(other => !keys.some(key => other.has(key)));
     };
     const retain = ({ inv, path }) => {
-      if (!retained.has(inv.traceId)) retained.set(inv.traceId, []);
-      retained.get(inv.traceId).push(path);
+      const traceId = inv.traceId || undefined;
+      if (!retained.has(traceId)) retained.set(traceId, []);
+      retained.get(traceId).push(path);
     };
     for (const entry of costInvocations.filter(({ g }) => g.nanoAiu !== undefined)
       .sort((a, b) => Number(a.unresolved) - Number(b.unresolved))) {
@@ -1640,7 +1643,7 @@
       const span = (call.spanId && spanByKey.get(keyOf(call.traceId, call.spanId))) || (call.source === 'span' ? call : undefined);
       const { covered, unresolved, path } = ancestry(span);
       if (covered) continue;
-      if (unresolved) {
+      if (unresolved || !call.traceId) {
         cost.partial = true;
         if (overlaps(call.traceId, path)) continue;
       }
