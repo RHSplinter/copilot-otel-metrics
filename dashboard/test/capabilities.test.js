@@ -37,14 +37,15 @@ test('analyzes agents, skills, custom agents, hashed MCP servers and permissions
   };
   const tool = `${sha('github-mcp-server')}/${sha('search_code')}`;
   const priv = `${sha('my-private-server')}/${sha('do_thing')}`;
+  const at = seconds => ({ startTime: [1790000000 + seconds, 0], endTime: [1790000001 + seconds, 0] });
   const lines = [
     span('invoke_agent', { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'c1', ...ctx, 'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 10, 'github.copilot.turn_count': 2 }, { fields: { spanId: 'root' } }),
     span('invoke_agent explore', { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'explore', 'gen_ai.conversation.id': 'c1' }, { fields: { spanId: 'sub', parentSpanId: 'root' } }),
-    span('invoke_agent docs-writer', { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'docs-writer', 'gen_ai.conversation.id': 'c2', ...ctx }),
-    span('execute_tool skill review', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'skill', 'gen_ai.skill.name': 'review' }, { fields: { parentSpanId: 'root' } }),
-    span(`execute_tool ${tool}`, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': tool, 'github.copilot.tool.parameters.mcp_server_name_hash': sha('github-mcp-server') }, { fields: { parentSpanId: 'root' } }),
-    span(`execute_tool ${tool}`, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': tool, 'github.copilot.tool.parameters.mcp_server_name_hash': sha('github-mcp-server'), 'error.type': 'McpError' }, { failed: true, fields: { parentSpanId: 'root' } }),
-    span(`execute_tool ${priv}`, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': priv, 'github.copilot.tool.parameters.mcp_server_name_hash': sha('my-private-server') }, { fields: { parentSpanId: 'root' } }),
+    span('invoke_agent docs-writer', { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'docs-writer', 'gen_ai.conversation.id': 'c2', ...ctx }, { fields: at(20) }),
+    span('execute_tool skill review', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'skill', 'gen_ai.skill.name': 'review' }, { fields: { ...at(30), parentSpanId: 'root' } }),
+    span(`execute_tool ${tool}`, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': tool, 'github.copilot.tool.parameters.mcp_server_name_hash': sha('github-mcp-server') }, { fields: { ...at(40), parentSpanId: 'root' } }),
+    span(`execute_tool ${tool}`, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': tool, 'github.copilot.tool.parameters.mcp_server_name_hash': sha('github-mcp-server'), 'error.type': 'McpError' }, { failed: true, fields: { ...at(50), parentSpanId: 'root' } }),
+    span(`execute_tool ${priv}`, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': priv, 'github.copilot.tool.parameters.mcp_server_name_hash': sha('my-private-server') }, { fields: { ...at(60), parentSpanId: 'root' } }),
     span('permission', { 'github.copilot.permission.kind': 'shell', 'github.copilot.permission.result': 'approved' }),
     span('permission', { 'github.copilot.permission.kind': 'shell', 'github.copilot.permission.result': 'denied-interactively-by-user' }),
     span('session.timing.skills_loading', { 'github.copilot.session.timing.phase': 'skills_loading' }),
@@ -57,22 +58,34 @@ test('analyzes agents, skills, custom agents, hashed MCP servers and permissions
   assert.equal(agents.explore.subagent, true);
   assert.equal(agents['docs-writer'].custom, true);
   assert.equal(agents['Copilot CLI'].inputTokens, 100);
+  assert.equal(agents['docs-writer'].lastLoaded, 1790000020000);
+  assert.equal(agents['docs-writer'].lastUsed, 1790000020000);
 
   const skills = Object.fromEntries(c.skills.map(s => [s.name, s]));
   assert.equal(skills.review.count, 1);
   assert.equal(skills.review.availableIn, 2);
+  assert.equal(skills.review.lastLoaded, 1790000020000);
+  assert.equal(skills.review.lastUsed, 1790000030000);
   assert.equal(skills['unused-skill'].count, 0);
+  assert.equal(skills['unused-skill'].lastLoaded, 1790000020000);
+  assert.equal(skills['unused-skill'].lastUsed, undefined);
   assert.deepEqual(c.customAgents.map(x => [x.name, x.invocations, x.availableIn]), [
     ['docs-writer', 1, 2], ['VS Code host entries (2)', 0, 2],
   ]);
+  assert.equal(c.customAgents[0].lastLoaded, 1790000020000);
+  assert.equal(c.customAgents[0].lastUsed, 1790000020000);
 
   const gh = c.mcp.servers.find(s => s.name === 'github-mcp-server');
   assert.ok(gh.resolved);
   assert.equal(gh.calls, 2);
   assert.equal(gh.failures, 1);
+  assert.equal(gh.lastLoaded, 1790000020000);
+  assert.equal(gh.lastUsed, 1790000050000);
   assert.deepEqual(gh.tools.map(t => t.name), ['search_code']);
   const unresolved = c.mcp.servers.find(s => s.id === sha('my-private-server'));
   assert.equal(unresolved.resolved, false);
+  assert.equal(unresolved.lastLoaded, 1790000020000);
+  assert.equal(unresolved.lastUsed, 1790000060000);
   assert.match(unresolved.name, /^[0-9a-f]{8}…$/);
 
   assert.deepEqual(c.permissions, [{ kind: 'shell', approved: 1, denied: 1, other: 0 }]);
@@ -101,9 +114,44 @@ test('groups opaque and synced VS Code host entries without double counting conv
   ])).capabilities;
 
   assert.deepEqual(customAgents, [
-    { name: 'VS Code host entries (3)', availableIn: 2, invocations: 3 },
-    { name: named, availableIn: 1, invocations: 0 },
+    { name: 'VS Code host entries (3)', availableIn: 2, invocations: 3, lastLoaded: 1790000000000, lastUsed: 1790000000000 },
+    { name: named, availableIn: 1, invocations: 0, lastLoaded: 1790000000000, lastUsed: undefined },
   ]);
+});
+
+test('resolves opaque VS Code agent IDs to listed custom agent names from the invocation description', () => {
+  const opaque = `vscode-agent-${'4a'.repeat(20)}`;
+  const unlisted = `vscode-agent-${'5b'.repeat(20)}`;
+  const invoke = (agent, description, names, id) => span(`invoke_agent ${agent}`, {
+    'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': agent, 'gen_ai.agent.description': description,
+    'github.copilot.agent.type': 'custom', 'gen_ai.conversation.id': 'c1',
+    'github.copilot.context.custom_agent_names': JSON.stringify(names),
+  }, { fields: { spanId: id } });
+  const a = P.analyzeJsonl(jsonl([
+    invoke(opaque, 'ghostwriter-reviewer: Reviews content against editorial guidelines', [opaque, unlisted, 'ghostwriter-reviewer'], 'r'),
+    invoke(unlisted, 'not-listed: Something else', [opaque, unlisted, 'ghostwriter-reviewer'], 'u'),
+  ]));
+  const c = a.capabilities;
+  const agents = Object.fromEntries(c.agents.map(x => [x.name, x]));
+  assert.equal(agents['ghostwriter-reviewer'].count, 1);
+  assert.equal(agents['ghostwriter-reviewer'].custom, true);
+  assert.equal(agents[opaque], undefined);
+  assert.equal(agents[unlisted].count, 1, 'a description name that no snapshot lists is not trusted');
+  assert.deepEqual(c.customAgents.map(x => [x.name, x.invocations, x.availableIn]), [
+    ['ghostwriter-reviewer', 1, 1], ['VS Code host entries (1)', 1, 1],
+  ]);
+  assert.equal(a.agent.byAgent['ghostwriter-reviewer'], 1);
+
+  const metric = {
+    type: 'metric', name: 'copilot_chat.agent.invocation.duration', resource: { attributes: { 'service.name': 'copilot-chat' } },
+    dataPoints: [{ attributes: { 'gen_ai.agent.name': opaque }, startTime: [1790000000, 0], endTime: [1790000001, 0], value: { count: 2, sum: 3 } }],
+  };
+  const withMetric = P.analyzeJsonl(jsonl([
+    invoke(opaque, 'ghostwriter-reviewer: Reviews content against editorial guidelines', [opaque, 'ghostwriter-reviewer'], 'r'),
+    metric,
+  ]));
+  assert.equal(withMetric.agent.byAgent['ghostwriter-reviewer'], 3, 'invocation metrics use the same name mapping as spans');
+  assert.equal(withMetric.agent.byAgent[opaque], undefined);
 });
 
 test('counts CLI spans alongside VS Code events without double counting VS Code spans', () => {

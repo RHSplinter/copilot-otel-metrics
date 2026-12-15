@@ -711,9 +711,11 @@
       .sort((a, b) => b.count - a.count);
   }
 
+  const WEEK_MS = 7 * 86400e3;
+
   function pickBucketMs(minT, maxT) {
     const span = Math.max(1, maxT - minT);
-    const options = [60e3, 5 * 60e3, 15 * 60e3, 3600e3, 6 * 3600e3, 86400e3, 7 * 86400e3];
+    const options = [60e3, 5 * 60e3, 15 * 60e3, 3600e3, 6 * 3600e3, 86400e3, WEEK_MS];
     for (const o of options) if (span / o <= 60) return o;
     return options[options.length - 1];
   }
@@ -1039,8 +1041,28 @@
     return name;
   }
 
+  /**
+   * VS Code agent host spans name custom agents by opaque `vscode-agent-<hex>` IDs, but their `invoke_agent` span's
+   * `gen_ai.agent.description` starts with `<name>: `. Map the ID to that name only when a capability snapshot lists
+   * the same custom agent name.
+   */
+  function createAgentNameResolver(spans) {
+    const listed = new Set();
+    const candidates = new Map();
+    for (const s of spans) {
+      if (!isInvoke(s)) continue;
+      const a = s.attributes;
+      for (const n of parseList(a['github.copilot.context.custom_agent_names'])) listed.add(n);
+      const id = a['gen_ai.agent.name'];
+      const m = typeof a['gen_ai.agent.description'] === 'string' && a['gen_ai.agent.description'].match(/^([^:\n]+):\s/);
+      if (typeof id === 'string' && OPAQUE_VSCODE_AGENT_RE.test(id) && m) candidates.set(id, m[1].trim());
+    }
+    const aliases = new Map([...candidates].filter(([, name]) => listed.has(name)));
+    return name => aliases.get(name) || name;
+  }
+
   /** Agents, skills, custom agents, MCP servers, permissions and startup timings (mostly from Copilot CLI spans). */
-  function analyzeCapabilities(spans, toolItems, aggregated, resolve) {
+  function analyzeCapabilities(spans, toolItems, aggregated, resolve, agentName = createAgentNameResolver(spans)) {
     const spanById = new Map();
     for (const s of spans) if (s.spanId) spanById.set(s.spanId, s);
     const conversationOf = s => s.attributes['gen_ai.conversation.id'] || s.traceId || s.spanId;
@@ -1055,7 +1077,11 @@
     // Availability snapshots (what was loaded when the agent was invoked), counted per conversation
     const contextConversations = new Set();
     const avail = { skills: new Map(), customAgents: new Map(), mcp: new Map() };
+    const lastLoaded = { skills: new Map(), customAgents: new Map(), mcp: new Map() };
     const addAvail = (map, name, conv) => { if (!map.has(name)) map.set(name, new Set()); map.get(name).add(conv); };
+    const noteLatest = (map, name, t) => {
+      if (Number.isFinite(t)) map.set(name, Math.max(map.get(name) ?? -Infinity, t));
+    };
 
     const agents = {};
     for (const s of spans) {
@@ -1065,17 +1091,24 @@
       const ctx = ['github.copilot.context.skills', 'github.copilot.context.custom_agent_names', 'github.copilot.context.mcp_server_names'];
       if (ctx.some(k => k in a)) {
         contextConversations.add(conv);
-        for (const n of parseList(a['github.copilot.context.skills'])) addAvail(avail.skills, n, conv);
-        for (const n of parseList(a['github.copilot.context.custom_agent_names'])) addAvail(avail.customAgents, n, conv);
-        for (const n of parseList(a['github.copilot.context.mcp_server_names'])) addAvail(avail.mcp, n, conv);
+        for (const n of parseList(a['github.copilot.context.skills'])) {
+          addAvail(avail.skills, n, conv); noteLatest(lastLoaded.skills, n, s.start);
+        }
+        for (const n of parseList(a['github.copilot.context.custom_agent_names'])) {
+          addAvail(avail.customAgents, n, conv); noteLatest(lastLoaded.customAgents, n, s.start);
+        }
+        for (const n of parseList(a['github.copilot.context.mcp_server_names'])) {
+          addAvail(avail.mcp, n, conv); noteLatest(lastLoaded.mcp, n, s.start);
+        }
       }
       const svc = s.resource && s.resource['service.name'];
-      const name = a['gen_ai.agent.name'] || ((s.name || '').match(/^invoke_agent (.+)$/) || [])[1] ||
-        (svc === 'github-copilot' ? (s.resource['service.namespace'] === 'vscode.agent-host' ? 'Copilot CLI (VS Code agent host)' : 'Copilot CLI') : svc || 'agent');
+      const name = agentName(a['gen_ai.agent.name'] || ((s.name || '').match(/^invoke_agent (.+)$/) || [])[1] ||
+        (svc === 'github-copilot' ? (s.resource['service.namespace'] === 'vscode.agent-host' ? 'Copilot CLI (VS Code agent host)' : 'Copilot CLI') : svc || 'agent'));
       const parent = s.parentSpanId && spanById.get(s.parentSpanId);
       const subagent = !!parent && isInvoke(parent);
       const e = agents[name] || (agents[name] = Object.assign(statEntry(), { name, subagent: false, kinds: {}, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, turns: 0, nanoAiu: undefined, invocationsWithCredits: 0 }));
       addStat(e, s);
+      if (Number.isFinite(s.start)) e.lastUsed = Math.max(e.lastUsed ?? -Infinity, s.start);
       if (subagent) e.subagent = true;
       if (a['github.copilot.agent.type']) inc(e.kinds, a['github.copilot.agent.type']);
       e.inputTokens += num(a[IN_TOK]);
@@ -1091,12 +1124,13 @@
     const customNames = new Set(avail.customAgents.keys());
     const agentList = Object.values(agents).map(e => Object.assign(finishStat(e), {
       kind: topKey(e.kinds), custom: customNames.has(e.name),
+      lastLoaded: lastLoaded.customAgents.get(e.name),
     })).sort((x, y) => y.count - x.count);
 
     // LLM calls attributed to (internal) agent names, e.g. panel/editAgent, title, XtabProvider. Only chat spans carry
     // the name (inference events do not), so every chat span counts here.
     const llmCallsByAgent = {};
-    for (const s of spans) if (s.attributes[OP] === 'chat' && s.attributes['gen_ai.agent.name']) inc(llmCallsByAgent, s.attributes['gen_ai.agent.name']);
+    for (const s of spans) if (s.attributes[OP] === 'chat' && s.attributes['gen_ai.agent.name']) inc(llmCallsByAgent, agentName(s.attributes['gen_ai.agent.name']));
 
     // Skills
     const skills = {};
@@ -1104,36 +1138,53 @@
       const m = (s.name || '').match(/^execute_tool skill (.+)$/);
       const name = s.attributes['gen_ai.skill.name'] || (m && m[1]);
       if (!name) continue;
-      addStat(skills[name] || (skills[name] = statEntry()), s);
+      const e = skills[name] || (skills[name] = statEntry());
+      addStat(e, s);
+      if (Number.isFinite(s.start)) e.lastUsed = Math.max(e.lastUsed ?? -Infinity, s.start);
     }
     for (const n of avail.skills.keys()) if (!skills[n]) skills[n] = statEntry();
     const skillList = Object.entries(skills).map(([name, e]) => Object.assign(finishStat(e), {
       name, availableIn: avail.skills.has(name) ? avail.skills.get(name).size : 0,
+      lastLoaded: lastLoaded.skills.get(name),
     })).sort((x, y) => y.count - x.count || y.availableIn - x.availableIn || x.name.localeCompare(y.name));
 
     const customAgentList = [];
-    const vscodeHost = { entries: 0, convs: new Set(), invocations: 0 };
+    const vscodeHost = { entries: 0, convs: new Set(), invocations: 0, lastLoaded: undefined, lastUsed: undefined };
     for (const [name, convs] of avail.customAgents) {
-      const invocations = agents[name] ? agents[name].count : 0;
+      // An opaque ID resolved to a listed name is counted on that name's row.
+      if (agentName(name) !== name) continue;
+      const agent = agents[name];
+      const invocations = agent ? agent.count : 0;
       if (OPAQUE_VSCODE_AGENT_RE.test(name) || name.startsWith('VS Code Synced Data:')) {
         vscodeHost.entries++; vscodeHost.invocations += invocations;
         for (const c of convs) vscodeHost.convs.add(c);
-      } else customAgentList.push({ name, availableIn: convs.size, invocations });
+        if (Number.isFinite(lastLoaded.customAgents.get(name))) {
+          vscodeHost.lastLoaded = Math.max(vscodeHost.lastLoaded ?? -Infinity, lastLoaded.customAgents.get(name));
+        }
+        if (agent && Number.isFinite(agent.lastUsed)) {
+          vscodeHost.lastUsed = Math.max(vscodeHost.lastUsed ?? -Infinity, agent.lastUsed);
+        }
+      } else customAgentList.push({
+        name, availableIn: convs.size, invocations,
+        lastLoaded: lastLoaded.customAgents.get(name), lastUsed: agent && agent.lastUsed,
+      });
     }
     if (vscodeHost.entries) {
       customAgentList.push({
         name: `VS Code host entries (${vscodeHost.entries})`, availableIn: vscodeHost.convs.size,
-        invocations: vscodeHost.invocations,
+        invocations: vscodeHost.invocations, lastLoaded: vscodeHost.lastLoaded, lastUsed: vscodeHost.lastUsed,
       });
     }
     customAgentList.sort((x, y) => y.invocations - x.invocations || x.name.localeCompare(y.name));
 
     // MCP servers: hashed CLI tool names ("<server>/<tool>") or VS Code "mcp_*" tool names
     const servers = {};
-    const serverEntry = (id, name, resolved) => servers[id] || (servers[id] = { id, name, resolved, availableIn: 0, calls: 0, failures: 0, totalMs: 0, tools: {} });
+    const serverEntry = (id, name, resolved) => servers[id] || (servers[id] = { id, name, resolved, availableIn: 0, lastLoaded: undefined, lastUsed: undefined, calls: 0, failures: 0, totalMs: 0, tools: {} });
     const hashedServer = h => serverEntry(h, resolve(h) || shortHash(h), !!resolve(h));
     for (const [h, convs] of avail.mcp) {
-      (HASH_RE.test(h) ? hashedServer(h) : serverEntry(h, h, true)).availableIn = convs.size;
+      const server = HASH_RE.test(h) ? hashedServer(h) : serverEntry(h, h, true);
+      server.availableIn = convs.size;
+      server.lastLoaded = lastLoaded.mcp.get(h);
     }
     for (const t of toolItems) {
       const a = t.attributes || {};
@@ -1148,6 +1199,7 @@
         tool = t.name;
       } else continue;
       srv.calls++; srv.totalMs += t.ms || 0;
+      if (Number.isFinite(t.t)) srv.lastUsed = Math.max(srv.lastUsed ?? -Infinity, t.t);
       if (t.failed) srv.failures++;
       const te = srv.tools[tool] || (srv.tools[tool] = { name: tool, calls: 0, failures: 0 });
       te.calls++; if (t.failed) te.failures++;
@@ -1866,7 +1918,9 @@
     const timeline = [];
     let bucketAt = () => undefined;
     if (hasTime) {
-      const startB = Math.floor(minT / bucketMs) * bucketMs;
+      // The Unix epoch fell on a Thursday; anchor weekly buckets to the following Monday.
+      const anchor = bucketMs === WEEK_MS ? Date.UTC(1970, 0, 5) : 0;
+      const startB = Math.floor((minT - anchor) / bucketMs) * bucketMs + anchor;
       const n = Math.floor((maxT - startB) / bucketMs) + 1;
       for (let i = 0; i < n; i++) timeline.push({ t: startB + i * bucketMs, llmCalls: 0, inputTokens: 0, outputTokens: 0, toolCalls: 0 });
       bucketAt = t => (typeof t === 'number' ? timeline[Math.min(n - 1, Math.max(0, Math.floor((t - startB) / bucketMs)))] : undefined);
@@ -1939,8 +1993,9 @@
     const toolCallsPerTurn = toolCallsPerEventTurn(turnEvents, toolEvents, allToolSpans);
     const toolCallTurnsFromSpans = addToolCallsPerSpanTurn(toolCallsPerTurn, turnEvents, spans);
     const byAgent = {};
-    for (const a of invMetric) inc(byAgent, a.attributes['gen_ai.agent.name'] || 'unknown', num(a.value && a.value.count));
-    for (const s of invokeSpans) inc(byAgent, s.attributes['gen_ai.agent.name'] || (s.resource?.['service.name'] === 'github-copilot' ? 'Copilot CLI' : 'unknown'));
+    const agentName = createAgentNameResolver(spans);
+    for (const a of invMetric) inc(byAgent, agentName(a.attributes['gen_ai.agent.name'] || 'unknown'), num(a.value && a.value.count));
+    for (const s of invokeSpans) inc(byAgent, agentName(s.attributes['gen_ai.agent.name'] || (s.resource?.['service.name'] === 'github-copilot' ? 'Copilot CLI' : 'unknown')));
     const agent = {
       invocations: invCount,
       avgInvocationS: invCount ? (invH.sum + spanInvS.reduce((s, x) => s + x, 0)) / invCount : undefined,
@@ -2074,7 +2129,7 @@
       timeline: { bucketMs, buckets: timeline },
       tools: { list: toolList, errors: toolErrors },
       agent,
-      capabilities: analyzeCapabilities(spans, toolItems, aggregated, resolveName),
+      capabilities: analyzeCapabilities(spans, toolItems, aggregated, resolveName, agentName),
       interactions: analyzeInteractions(spans, logs),
       // Fusion details describe one identified session, not a bucket of unrelated records.
       fusion: opts.sessionId && opts.sessionId !== NO_SESSION_ID ? analyzeFusion(records, logs, spans, resolveName) : null,

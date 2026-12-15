@@ -542,19 +542,21 @@ test('unassigned telemetry is separate from dated sessions and never shown as se
   assert.equal(sel.value, parser.NO_SESSION_ID, 'repopulating preserves the unassigned selection');
 });
 
-test('weekly client tooltips show Monday through Sunday and activity tooltips omit the UTC suffix', async () => {
+test('both weekly chart tooltips show Monday through Sunday without a UTC suffix on activity', async () => {
   const ui = dashboard({ charts: realCharts() });
   const log = date => JSON.stringify({ hrTime: [date.getTime() / 1000, 0],
     resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': date.toISOString() } },
     attributes: { 'event.name': 'copilot_chat.session.start' } });
   const start = new Date(2026, 9, 26, 12);
-  const day = date => date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const day = (date, timeZone) => date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone });
   const loadThrough = end => select(ui, localFile('sessions.jsonl', [log(start), log(end)].join('\n')));
 
   await loadThrough(new Date(2027, 0, 4, 12));
   assert.ok(ui.get('clientSide').innerHTML.includes(`${day(start)} – ${day(new Date(2026, 10, 1))}`));
   assert.equal(ui.get('clientContext').textContent, '');
   assert.equal(ui.get('bucketLabel').textContent, 'per 7 day');
+  const utcDay = t => day(new Date(t), 'UTC');
+  assert.ok(ui.get('timeline').innerHTML.includes(`${utcDay(Date.UTC(2026, 10, 2))} – ${utcDay(Date.UTC(2026, 10, 8))}`));
   assert.doesNotMatch(ui.get('timeline').innerHTML, /\(UTC\)/);
 
   await loadThrough(new Date(2026, 10, 16, 12));
@@ -717,32 +719,51 @@ function realCharts() {
   return self.Charts;
 }
 
-test('Agents table estimates USD from recorded invocation credits and identifies partial totals', async () => {
+test('capability tables present load and use dates in the requested column order', async () => {
   const ui = dashboard({ charts: realCharts() });
-  const spans = [
-    ['complete', 1e9], ['complete', 2e9], ['partial', 0.5e9], ['partial', undefined],
-    ['unreported', undefined], ['zero', 0],
-  ].map(([name, nanoAiu], i) => JSON.stringify({
-    type: 'span', traceId: 'trace', spanId: `inv-${i}`, name: 'invoke_agent',
-    startTime: [1791969000 + i, 0], endTime: [1791969001 + i, 0],
+  const at = day => Date.UTC(2026, 9, 15 + day, 12);
+  const span = (name, attributes, day) => JSON.stringify({
+    type: 'span', traceId: 'trace', spanId: name + day, name,
+    startTime: [at(day) / 1000, 0], endTime: [at(day) / 1000 + 1, 0],
     resource: { attributes: { 'service.name': 'github-copilot' } },
-    attributes: {
-      'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv',
-      'gen_ai.agent.name': name, 'github.copilot.cost': 999, 'github.copilot.nano_aiu': nanoAiu,
-    },
-  }));
-  await select(ui, localFile('agents.jsonl', spans.join('\n')));
-  const html = ui.get('capAgents').innerHTML;
-  assert.match(html, /<th class="num">Est\. total cost \(USD\)<\/th>/);
-  const costCell = name => {
-    const row = html.split('</tr>').find(r => r.includes(`<td class="">${name}</td>`));
-    assert.ok(row, `Missing agent row: ${name}`);
-    return [...row.matchAll(/<td class="num">(.*?)<\/td>/g)].at(-2)[1];
+    attributes, status: { code: 0 },
+  });
+  const context = {
+    'github.copilot.context.skills': JSON.stringify(['review', 'unused-skill']),
+    'github.copilot.context.custom_agent_names': JSON.stringify(['docs-writer']),
+    'github.copilot.context.mcp_server_names': JSON.stringify(['vscode-mcp']),
   };
-  assert.equal(costCell('complete'), '$0.03');
-  assert.match(costCell('partial'), /^&lt;\$0\.01 .*title="Credits reported for 1 of 2 invocations">\(partial\)/);
-  assert.equal(costCell('unreported'), '–');
-  assert.equal(costCell('zero'), '$0.00');
+  await select(ui, localFile('capabilities.jsonl', [
+    span('invoke_agent', { ...context, 'gen_ai.conversation.id': 'c1' }, 0),
+    span('invoke_agent docs-writer', { ...context, 'gen_ai.agent.name': 'docs-writer', 'gen_ai.conversation.id': 'c1' }, 1),
+    span('execute_tool skill review', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.skill.name': 'review' }, 2),
+    span('execute_tool mcp_search', { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'mcp_search' }, 3),
+  ].join('\n')));
+
+  const date = day => new Date(at(day)).toLocaleDateString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric',
+  });
+  assert.ok(ui.get('capSkillsUnused').innerHTML.includes(`Last loaded: ${date(1)}. Last used: –`));
+  const headers = id => [...ui.get(id).innerHTML.matchAll(/<th[^>]*>([^<]+)<\/th>/g)].map(([, label]) => label);
+  assert.deepEqual(headers('capAgents'), ['Agent', 'Invocations', 'Turns', 'Failed', 'Avg duration', 'Tokens in / out', 'Last used']);
+  assert.deepEqual(headers('capSkills'), ['Skill', 'Invocations', 'Failed', 'Avg duration', 'Loaded in', 'Last loaded', 'Last used']);
+  assert.deepEqual(headers('capMcp'), ['MCP server', 'Tool calls', 'Tools used', 'Failed', 'Avg duration', 'Loaded in', 'Last loaded', 'Last used']);
+
+  const cells = (id, name) => {
+    const row = ui.get(id).innerHTML.split('</tr>').find(r => r.includes(`<td class="">${name}`));
+    assert.ok(row, `Missing ${name} in ${id}`);
+    return [...row.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, value]) => value);
+  };
+  for (const [id, name, usedDay] of [
+    ['capSkills', '<code>review</code>', 2], ['capMcp', 'vscode-mcp', 3], ['capCustomAgents', 'docs-writer', 1],
+  ]) {
+    const columns = headers(id);
+    const values = cells(id, name);
+    assert.equal(values[columns.indexOf('Last loaded')], date(1), id);
+    assert.equal(values[columns.indexOf('Last used')], date(usedDay), id);
+  }
+  assert.equal(cells('capAgents', 'Copilot CLI').at(-1), date(0));
+  assert.equal(cells('capAgents', 'docs-writer').at(-1), date(1));
 });
 
 test('histogram labels distinct whole counts and aligns gridlines with matching bars', () => {
