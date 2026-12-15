@@ -1046,11 +1046,11 @@
    * `gen_ai.agent.description` starts with `<name>: `. Map the ID to that name only when a capability snapshot lists
    * the same custom agent name.
    */
-  function createAgentNameResolver(spans) {
+  function createAgentNameResolver(records) {
     const listed = new Set();
     const candidates = new Map();
-    for (const s of spans) {
-      if (!isInvoke(s)) continue;
+    for (const s of records) {
+      if (s.kind !== 'span' || !isInvoke(s)) continue;
       const a = s.attributes;
       for (const n of parseList(a['github.copilot.context.custom_agent_names'])) listed.add(n);
       const id = a['gen_ai.agent.name'];
@@ -2004,7 +2004,7 @@
     const toolCallsPerTurn = toolCallsPerEventTurn(turnEvents, toolEvents, allToolSpans);
     const toolCallTurnsFromSpans = addToolCallsPerSpanTurn(toolCallsPerTurn, turnEvents, spans);
     const byAgent = {};
-    const agentName = createAgentNameResolver(spans);
+    const agentName = createAgentNameResolver(allRecords);
     for (const a of invMetric) inc(byAgent, agentName(a.attributes['gen_ai.agent.name'] || 'unknown'), num(a.value && a.value.count));
     for (const s of invokeSpans) inc(byAgent, agentName(s.attributes['gen_ai.agent.name'] || (s.resource?.['service.name'] === 'github-copilot' ? 'Copilot CLI' : 'unknown')));
     const agent = {

@@ -167,8 +167,9 @@ an exact per-capability token count and can include sensitive content.
 
 **VS Code host entries.** In **Custom agents**, the dashboard groups opaque `vscode-agent-<hex>` IDs and
 `VS Code Synced Data:` names from the capability snapshots. VS Code agent host `invoke_agent` spans name a custom
-agent by its opaque ID, but `gen_ai.agent.description` starts with `<name>: `. When a capability snapshot also lists
-that name, the dashboard attributes invocations and availability for both forms to the named agent; otherwise
+agent by its opaque ID, but `gen_ai.agent.description` starts with `<name>: `. When a capability snapshot in the
+loaded export also lists that name, the dashboard attributes invocations and availability for both forms to the named
+agent, even when viewing a single session. Counts and dates still reflect the selected session. Otherwise,
 the opaque ID is kept. The `VS Code Synced Data:` names come from a plugin VS Code generates
 to sync customizations to the agent host, which can include extension-contributed agents. The number in
 parentheses counts distinct reported entries, not all VS Code agents or the agents available in the picker.
