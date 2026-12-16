@@ -364,6 +364,7 @@
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
     const context = $('clientContext');
     const overview = $('clientOverview');
+    $('clientChartDescription').hidden = !!selected;
     overview.hidden = !selected;
     if (selected) {
       if (selected.id === window.CopilotOtel.NO_SESSION_ID) {
@@ -399,23 +400,21 @@
     }
 
     context.textContent = '';
-    // A session used from several clients (e.g. resumed from VS Code in the CLI) counts once per client, when it
-    // started there.
-    const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID)
-      .flatMap(s => (s.clientDetails || []).map((c, i) => ({ client: c.client, firstActivity: i === 0 ? s.firstActivity ?? c.first : c.first })));
+    const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && !s.empty)
+      .flatMap(s => s.clientDetails.map(c => ({ client: c.client, start: c.firstActivity ?? c.first })));
     const counts = {};
     for (const s of sessions) counts[s.client] = (counts[s.client] || 0) + 1;
     const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
     renderClientTimeline(sessions, rows);
   }
 
-  // Stacked columns of sessions started per day (or week for long ranges), one series per client
+  // Stacked columns of first use per day (or week for long ranges), one series per client.
   function renderClientTimeline(sessions, rows) {
     const clients = rows.map(r => r[0]);
-    const started = sessions.map(s => ({ ...s, start: s.firstActivity ?? s.first })).filter(s => s.start !== undefined);
+    const started = sessions.filter(s => s.start !== undefined);
     const min = Math.min(...started.map(s => s.start)), max = Math.max(...started.map(s => s.start));
     const weekly = started.length && max - min > 60 * 86400e3;
-    $('clientSideTitle').textContent = `Sessions started per ${weekly ? 'week' : 'day'}`;
+    $('clientSideTitle').textContent = `First use by ${weekly ? 'week' : 'day'}`;
     const bucketOf = t => {
       const d = new Date(t);
       d.setHours(0, 0, 0, 0);

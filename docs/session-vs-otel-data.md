@@ -64,15 +64,15 @@ unknown, not zero.
 - **Auto tier is not in OTel.** The selected Auto tier (`balance`, or a Fusion tier) is only in the local
   `session.model_change` / `session.auto_mode_resolved` events. A VS Code agent-host session can resolve to plain Auto
   `balance`, so Fusion does not run even if it was expected; OTel then shows only the concrete model's `chat` spans.
-- **Session counts.** The **Sessions** KPI counts identified VS Code windows and CLI, app, and agent-host sessions,
-  including startup-only sessions. A VS Code window can contain multiple chats, so this is not a count of individual
-  chats. Unassigned telemetry is not counted as a session.
+- **Session counts.** The **Sessions** KPI counts each identified, non-empty VS Code window or CLI, app, or agent-host
+  session once, even if it spans multiple clients. **Sessions by client** counts it once for each client.
+  A VS Code window can contain multiple chats. Unassigned telemetry is not counted as a session.
 - **Repository and branch.** These come only from OTel attributes (`github.copilot.git.*` on CLI 1.0.115+, and
   `copilot_chat.repo.*` on VS Code edit events). Older CLI sessions have neither. Branch renames are inferred from the
   order of branch sightings, and are never read from the session's workspace metadata.
 - **Startup-only sessions.** Background processes the GitHub Copilot app starts with no user activity appear in OTel as
-  sessions that contain only `session.*` lifecycle spans. They are omitted from the session selector but still included
-  in the **All sessions** analysis.
+  sessions that contain only `session.*` lifecycle spans. These are excluded from the selector, **Sessions** KPI, and
+  **Sessions by client** chart, but their telemetry remains in the **All sessions** analysis.
 - **VS Code spans.** Affected VS Code file exporters write spans as `{}`, losing trace trees and per-request span
   durations in those exports. This is version/exporter-specific: the historical issue
   [microsoft/vscode#319993](https://github.com/microsoft/vscode/issues/319993) was closed by merged

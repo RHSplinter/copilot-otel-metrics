@@ -49,11 +49,12 @@
       <section class="kpis" id="kpis"></section>
 
       <section class="card" id="clientPanel">
-        <h2>Sessions per client <span class="muted" id="clientContext"></span></h2>
+        <h2>Sessions by client <span class="muted" id="clientContext"></span></h2>
         <div class="grid two inner">
           <div id="clientOverview"></div>
           <div>
             <h3 class="sub-head" id="clientSideTitle"></h3>
+            <p class="muted" id="clientChartDescription">Each non-empty session counts once per client, at its first recorded use there. The Sessions counter counts it only once, even if it appears on several clients.</p>
             <div id="clientSide" class="chart"></div>
           </div>
         </div>

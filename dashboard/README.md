@@ -34,9 +34,9 @@ line must fit in memory.
   an additional session. Its coverage can span the whole export; these records remain included in **All sessions**.
 - Session dates use the first recorded activity, excluding provisioning/startup spans. **First seen** retains the earliest
   telemetry timestamp, which can precede the first turn. **Activity span** is elapsed time, not continuous working time.
-- **Sessions per client** groups session starts by local calendar day, switching to weekly bars for ranges longer than
-  60 days. **Activity over time** uses UTC boundaries for daily and weekly bars. Both charts group weeks Monday through
-  Sunday.
+- **Sessions by client** counts each non-empty session once per client at its first recorded use there. The **Sessions**
+  counter counts it only once, even if it spans multiple clients. The chart uses local calendar days, switching to weekly
+  bars for ranges longer than 60 days. **Activity over time** uses UTC boundaries. Both charts group weeks Monday through Sunday.
 - The KPIs and charts summarize recorded activity: activity over time, tokens and calls by model, latency, finish reasons,
   errors, tools, agents, skills, MCP servers, permissions, prompt sources and agent modes, skill triggers, session
   aborts, and edits. These reflect what the selected harness
@@ -50,7 +50,8 @@ line must fit in memory.
 - A missing chart or value usually means that the export did not include that telemetry; it does not by itself mean the
   activity never occurred. VS Code Copilot Chat and the Copilot CLI/VS Code Agent Host emit different data formats and
   details. See the [data schema](../docs/otel-data-schema.md) for what is available and how records are interpreted.
-- CLI sessions with only start-up spans are omitted from the session selector but still included in the **All sessions** analysis.
+- Startup-only sessions are omitted from the selector, the **Sessions** counter, and **Sessions by client**. Their
+  telemetry is still included in the **All sessions** analysis.
 - Selecting a single session may show **Session details** with model usage, routing, chat-turn timelines and the session ID when those
   records are available. The **Copilot Fusion** label is a telemetry classification, not an assessment of answer quality or
   a record of whether a model's answer was accepted.

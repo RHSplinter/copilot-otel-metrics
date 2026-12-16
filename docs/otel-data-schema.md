@@ -57,14 +57,16 @@ session counts. It remains selectable for inspecting aggregate metrics and is in
 can span months because cumulative metric start times are collection epochs, not session creation dates.
 
 Sessions are ordered by their latest recorded activity, newest first; sessions without timestamps appear last.
-Span completion times count towards latest activity, not just span starts. The dropdown date and sessions-per-day chart
-use the first non-lifecycle activity (`firstActivity`), falling back to the earliest telemetry timestamp (`first`) for
-startup-only sessions. `session.first_turn` counts as activity; other `session.*` and `vscode.agent_host.session` spans
+Span completion times count towards latest activity, not just span starts. The dropdown date uses the session's first
+non-lifecycle activity (`firstActivity`); **Sessions by client** uses the first activity on each client. Both fall back
+to the earliest telemetry timestamp when no activity timestamp is available.
+`session.first_turn` counts as activity; other `session.*` and `vscode.agent_host.session` spans
 do not. Metrics with a window ID use their observation/end time for first activity, not their cumulative start epoch.
 The selected session shows **First seen** and **First activity** separately; **Activity span** runs from first activity
 to last recorded activity and does not imply continuous work.
 CLI sessions whose records are all lifecycle spans (start-up only, such as idle background processes) are marked
-empty and omitted from the selector; their telemetry is still included in the **All sessions** analysis.
+empty and omitted from the selector, **Sessions** counter, and **Sessions by client**; their telemetry is still
+included in the **All sessions** analysis.
 VS Code windows are marked empty the same way when none of their records are Copilot telemetry (no `gen_ai.*`,
 `copilot_chat.*`, `github.copilot*`, `copilot.*` or `vscode.chat.*` name or attribute). Other extensions in the same
 extension host share the Copilot Chat OTel exporter and resource `session.id`; for example, C# Dev Kit writes
@@ -226,8 +228,8 @@ The terminal CLI and the app can share the same resource attributes, so the dash
 distinguish them when no namespace is set. The VS Code agent host emits the same SDK-host spans, so only spans from
 un-namespaced processes count: a session started in VS Code and resumed in the terminal CLI (same
 `gen_ai.conversation.id`, different processes) is **VS Code (agent host) + Copilot CLI**, not the app. Such a session
-is listed once per client, with that client's service version and time range, in **Sessions per client**, and counts
-once for each of its clients in the **Sessions started** chart and Wrapped's client ranking.
+is listed once per client, with that client's service version and time range, in **Sessions by client**, and counts
+once for each of its clients in that chart and Wrapped's client ranking.
 
 Limitations: an app process that resumes a session emits no provisioning spans, so the app label is inferred for the
 whole session from any of its un-namespaced processes. A session resumed from the app in the terminal CLI is therefore

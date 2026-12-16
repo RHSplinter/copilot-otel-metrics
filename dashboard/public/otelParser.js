@@ -846,7 +846,7 @@
    * VS Code windows with no Copilot telemetry, e.g. only C# Dev Kit spans/metrics sharing the exporter.
    * `client` is the Copilot client that produced the session (see baseClient), joined with ` + ` when the session spans
    * several clients (e.g. started in VS Code's agent host, resumed in the terminal CLI); `clientDetails` lists them
-   * separately, oldest first, with their service, version(s), time range and record count. A `github-copilot` session
+   * separately, oldest first, with their service, version(s), time range, first activity and record count. A `github-copilot` session
    * part without a namespace is the GitHub Copilot app when an un-namespaced `github-copilot` process of the session
    * emitted SDK-host spans (SDK_HOST_SPANS or `external_tool` spans, see isSdkHostSpan), else the terminal Copilot CLI.
    */
@@ -873,22 +873,22 @@
       if (!s.copilot && isCopilotRecord(r)) s.copilot = true;
       const t = r.time ?? r.start ?? r.end;
       const end = r.time ?? r.end ?? r.start;
+      // A cumulative metric's start is its collection epoch, not the time of this observation.
+      const activity = r.kind === 'metric' ? end : t;
+      const hasActivityTime = !lifecycle && id !== NO_SESSION_ID && Number.isFinite(activity);
       if (client) {
         let c = s.clients.get(client);
-        if (!c) s.clients.set(client, c = { serviceNames: new Set(), versions: new Set(), first: undefined, last: undefined, records: 0 });
+        if (!c) s.clients.set(client, c = { serviceNames: new Set(), versions: new Set(), first: undefined, firstActivity: undefined, last: undefined, records: 0 });
         c.records++;
         if (r.resource['service.name']) c.serviceNames.add(r.resource['service.name']);
         if (r.resource['service.version']) c.versions.add(r.resource['service.version']);
         if (Number.isFinite(t)) c.first = c.first === undefined ? t : Math.min(c.first, t);
+        if (hasActivityTime) c.firstActivity = Math.min(c.firstActivity ?? Infinity, activity);
         if (Number.isFinite(end)) c.last = c.last === undefined ? end : Math.max(c.last, end);
       }
       if (Number.isFinite(t)) s.first = s.first === undefined ? t : Math.min(s.first, t);
       if (Number.isFinite(end)) s.last = s.last === undefined ? end : Math.max(s.last, end);
-      // A cumulative metric's start is its collection epoch, not the time of this observation.
-      const activity = r.kind === 'metric' ? end : t;
-      if (!lifecycle && id !== NO_SESSION_ID && Number.isFinite(activity)) {
-        s.firstActivity = s.firstActivity === undefined ? activity : Math.min(s.firstActivity, activity);
-      }
+      if (hasActivityTime) s.firstActivity = Math.min(s.firstActivity ?? Infinity, activity);
       const a = r.attributes;
       if ((r.kind === 'log' || r.kind === 'span') && a) {
         const ev = id === NO_SESSION_ID ? undefined : fusionEvidence(r);
@@ -935,11 +935,12 @@
         for (const v of c.serviceNames) prev.serviceNames.add(v);
         for (const v of c.versions) prev.versions.add(v);
         if (c.first !== undefined) prev.first = prev.first === undefined ? c.first : Math.min(prev.first, c.first);
+        if (c.firstActivity !== undefined) prev.firstActivity = Math.min(prev.firstActivity ?? Infinity, c.firstActivity);
         if (c.last !== undefined) prev.last = prev.last === undefined ? c.last : Math.max(prev.last, c.last);
       }
       s.clientDetails = [...byClient].map(([client, c]) => ({
         client, serviceName: [...c.serviceNames].join(', ') || undefined, serviceVersion: [...c.versions].join(', ') || undefined,
-        first: c.first, last: c.last, records: c.records,
+        first: c.first, firstActivity: c.firstActivity, last: c.last, records: c.records,
       })).sort((x, y) => (x.first ?? Infinity) - (y.first ?? Infinity));
       s.client = s.clientDetails.map(c => c.client).join(' + ') || undefined;
       delete s.clients;
@@ -2229,7 +2230,7 @@
         metricPoints: metricPoints.length,
         unknown,
         timeRange: hasTime ? { start: minT, end: maxT } : undefined,
-        sessions: sessions.filter(s => s.id !== NO_SESSION_ID).length,
+        sessions: sessions.filter(s => s.id !== NO_SESSION_ID && !s.empty).length,
         chatSessions: sessionStarts.length || (sessionCountMetric ? num(sessionCountMetric.value) : 0),
         llmCalls,
         inputTokens: inTok,
