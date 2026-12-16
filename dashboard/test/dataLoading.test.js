@@ -515,6 +515,30 @@ test('session KPI counts windows and sessions across clients, and token totals s
   assert.match(ui.get('kpis').innerHTML, /Input \/ output tokens/);
 });
 
+test('Sessions per client counts a session resumed from the VS Code agent host in the CLI under each client', async () => {
+  const span = (id, resource, at) => ({
+    type: 'span', traceId: id, spanId: id, name: 'invoke_agent', resource: { attributes: resource },
+    attributes: { 'gen_ai.conversation.id': 'resumed', 'gen_ai.operation.name': 'invoke_agent' },
+    startTime: [1750000000 + at, 0], endTime: [1750000001 + at, 0],
+  });
+  const data = [
+    span('h', { 'service.name': 'github-copilot', 'service.namespace': 'vscode.agent-host', 'service.version': '1.0.125' }, 0),
+    Object.assign(span('p', { 'service.name': 'github-copilot', 'service.namespace': 'vscode.agent-host' }, 0), { name: 'session.provisioning' }),
+    span('c', { 'service.name': 'github-copilot', 'service.version': '1.0.128' }, 300),
+  ].map(JSON.stringify).join('\n');
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('resumed.jsonl', data));
+  const legend = ui.get('clientSide').innerHTML;
+  assert.ok(legend.includes('VS Code (agent host) (1)') && legend.includes('Copilot CLI (1)'), legend);
+  assert.doesNotMatch(legend, /GitHub Copilot app| \+ /);
+
+  ui.get('sessionFilter').value = 'resumed';
+  ui.get('sessionFilter').change();
+  const table = ui.get('clientOverview').innerHTML.replace(/ class=""/g, '');
+  assert.match(table, /VS Code \(agent host\)<\/td><td>github-copilot<\/td><td>1\.0\.125/);
+  assert.match(table, /Copilot CLI<\/td><td>github-copilot<\/td><td>1\.0\.128/);
+});
+
 test('CLI sessions with only lifecycle spans are omitted from the selector but included in the analysis', async () => {
   const resource = { attributes: { 'service.name': 'github-copilot' } };
   const span = (traceId, conv, name, attrs) => JSON.stringify({

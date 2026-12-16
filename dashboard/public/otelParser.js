@@ -798,6 +798,9 @@
   const CLI_OR_APP = '\0cli-or-app';
   // Only Copilot SDK hosts (the GitHub Copilot app, VS Code's agent host) emit these; the terminal CLI does not.
   const SDK_HOST_SPANS = new Set(['session.provisioning', 'session.timing.host_callback', 'session.timing.canvas_registration']);
+  // `external_tool <name>` spans run tools the SDK host registered; the terminal CLI has none. Unlike SDK_HOST_SPANS,
+  // they also appear in processes that resume an app session.
+  const isSdkHostSpan = r => r.kind === 'span' && typeof r.name === 'string' && (SDK_HOST_SPANS.has(r.name) || /^external_tool\b/.test(r.name));
 
   /** Client from resource attributes; a custom `service.namespace` (OTEL_RESOURCE_ATTRIBUTES) is shown as-is. */
   function baseClient(res) {
@@ -845,7 +848,7 @@
    * several clients (e.g. started in VS Code's agent host, resumed in the terminal CLI); `clientDetails` lists them
    * separately, oldest first, with their service, version(s), time range and record count. A `github-copilot` session
    * part without a namespace is the GitHub Copilot app when an un-namespaced `github-copilot` process of the session
-   * emitted SDK-host provisioning spans (SDK_HOST_SPANS), else the terminal Copilot CLI.
+   * emitted SDK-host spans (SDK_HOST_SPANS or `external_tool` spans, see isSdkHostSpan), else the terminal Copilot CLI.
    */
   function listSessions(records) {
     const sessionOf = sessionResolver(records);
@@ -863,7 +866,7 @@
       if (!s.serviceName) s.serviceName = r.resource['service.name'];
       if (!s.serviceVersion) s.serviceVersion = r.resource['service.version'];
       // The agent host emits SDK-host spans too; only those from an un-namespaced `github-copilot` process mark the app.
-      if (r.kind === 'span' && SDK_HOST_SPANS.has(r.name) && client === CLI_OR_APP) s.sdkHost = true;
+      if (isSdkHostSpan(r) && client === CLI_OR_APP) s.sdkHost = true;
       const lifecycle = r.kind === 'span' && typeof r.name === 'string' &&
         ((r.name.startsWith('session.') && r.name !== 'session.first_turn') || r.name === 'vscode.agent_host.session');
       if (!lifecycle) s.active = true;

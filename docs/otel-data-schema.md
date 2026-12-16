@@ -220,13 +220,18 @@ Each session gets a client from its resource attributes:
 | `service.name=copilot-chat` | VS Code (Copilot Chat) |
 | `service.namespace=vscode.agent-host` | VS Code (agent host) |
 | any other `service.namespace` (e.g. set via `OTEL_RESOURCE_ATTRIBUTES`) | the namespace as-is |
-| `service.name=github-copilot`, no namespace | GitHub Copilot app if an un-namespaced `github-copilot` process of the session emitted SDK-host spans (`session.provisioning`, `session.timing.host_callback`, `session.timing.canvas_registration`), otherwise Copilot CLI |
+| `service.name=github-copilot`, no namespace | GitHub Copilot app if an un-namespaced `github-copilot` process of the session emitted SDK-host spans (`session.provisioning`, `session.timing.host_callback`, `session.timing.canvas_registration`) or host-provided `external_tool <name>` spans, otherwise Copilot CLI |
 
 The terminal CLI and the app can share the same resource attributes, so the dashboard uses SDK-host spans to
 distinguish them when no namespace is set. The VS Code agent host emits the same SDK-host spans, so only spans from
 un-namespaced processes count: a session started in VS Code and resumed in the terminal CLI (same
 `gen_ai.conversation.id`, different processes) is **VS Code (agent host) + Copilot CLI**, not the app. Such a session
-is listed once per client, with that client's service version and time range, in **Sessions per client**.
+is listed once per client, with that client's service version and time range, in **Sessions per client**, and counts
+once for each of its clients in the **Sessions started** chart and Wrapped's client ranking.
+
+Limitations: an app process that resumes a session emits no provisioning spans, so the app label is inferred for the
+whole session from any of its un-namespaced processes. A session resumed from the app in the terminal CLI is therefore
+reported as the app only; no span or resource attribute in inspected exports separates those processes.
 
 ## Copilot Fusion
 

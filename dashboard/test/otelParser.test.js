@@ -598,6 +598,19 @@ test('a session resumed from the VS Code agent host in the CLI lists both client
   assert.deepEqual(s.clientDetails.map(c => [c.client, c.serviceVersion, c.records]), [['VS Code (agent host)', '1.0.125', 2], ['Copilot CLI', '1.0.128', 1]]);
 });
 
+test('host-provided external_tool spans mark an un-namespaced session as the Copilot app, not the CLI', () => {
+  const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
+  const records = [
+    invoke('i1', 0, 'resumed-app', 't1'),
+    otelSpan({ trace: 't1', id: 'x1', parent: 'i1', name: 'external_tool ask_user' }),
+    otelSpan({ trace: 't2', id: 'x2', name: 'external_tool ask_user', res: host, attrs: { 'gen_ai.conversation.id': 'host-then-cli' } }),
+    invoke('i3', 5, 'host-then-cli', 't3'),
+  ];
+  const sessions = P.listSessions(P.parseJsonl(records.map(o => JSON.stringify(o)).join('\n')).records);
+  assert.deepEqual(Object.fromEntries(sessions.map(s => [s.id, s.client])),
+    { 'resumed-app': 'GitHub Copilot app', 'host-then-cli': 'VS Code (agent host) + Copilot CLI' });
+});
+
 test('keeps CLI chat-span latency next to VS Code duration/TTFT metrics (fallback per service)', () => {
   const hist = (name, attributes, value) => ({ type: 'metric', name, unit: 's', dataPoints: [{ attributes, startTime: [1791969000, 0], endTime: [1791969100, 0], value }], resource: { attributes: VSCODE } });
   const lines = [

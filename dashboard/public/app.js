@@ -258,7 +258,8 @@
     const unassigned = state.sessions.find(s => s.id === window.CopilotOtel.NO_SESSION_ID);
     sel.innerHTML = '<option value="">All sessions (' + shown.length + ')</option>' + shown.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
-      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.client, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? 'Copilot Fusion session' : ''].filter(Boolean).join('\n');
+      const clients = (s.clientDetails || []).map(c => c.client + (c.serviceName ? ` (${c.serviceName}${c.serviceVersion ? ' ' + c.serviceVersion : ''})` : ''));
+      const tip = [s.label.length > 80 ? s.label : '', s.id, where, ...clients, s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? 'Copilot Fusion session' : ''].filter(Boolean).join('\n');
       const tags = s.tags.map(tag => `[${tag}] `).join('');
       const label = s.label.length > 80 ? s.label.slice(0, 79) + '…' : s.label;
       const started = s.firstActivity ?? s.first;
@@ -398,7 +399,10 @@
     }
 
     context.textContent = '';
-    const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && s.client);
+    // A session used from several clients (e.g. resumed from VS Code in the CLI) counts once per client, when it
+    // started there.
+    const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID)
+      .flatMap(s => (s.clientDetails || []).map((c, i) => ({ client: c.client, firstActivity: i === 0 ? s.firstActivity ?? c.first : c.first })));
     const counts = {};
     for (const s of sessions) counts[s.client] = (counts[s.client] || 0) + 1;
     const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
