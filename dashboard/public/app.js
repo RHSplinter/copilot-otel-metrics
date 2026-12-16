@@ -377,11 +377,14 @@
         return;
       }
       context.textContent = 'Selected session';
+      const rows = selected.clientDetails && selected.clientDetails.length ? selected.clientDetails : [selected];
       overview.innerHTML = tableHtml([
         { label: 'Client', value: r => r.client || '–' },
         { label: 'Service', value: r => r.serviceName || '–' },
         { label: 'Version', value: r => r.serviceVersion || '–' },
-      ], [selected], 'client-table');
+        { label: 'First seen', value: r => r.first !== undefined ? dateTime(r.first) : '–' },
+        { label: 'Last seen', value: r => r.last !== undefined ? dateTime(r.last) : '–' },
+      ], rows, 'client-table');
       $('clientSideTitle').textContent = 'Session activity';
       const dur = selected.firstActivity !== undefined && selected.last !== undefined ? selected.last - selected.firstActivity : undefined;
       statList($('clientSide'), [

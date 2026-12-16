@@ -585,6 +585,19 @@ test('identifies the client per session: VS Code, VS Code agent host, Copilot ap
   assert.deepEqual(client, { app: 'GitHub Copilot app', cli: 'Copilot CLI', host: 'VS Code (agent host)', custom: 'terminal', 'win-1': 'VS Code (Copilot Chat)' });
 });
 
+test('a session resumed from the VS Code agent host in the CLI lists both clients, not the Copilot app', () => {
+  const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host', 'service.version': '1.0.125' });
+  const cli = Object.assign({}, CLI, { 'service.version': '1.0.128' });
+  const records = [
+    otelSpan({ trace: 'p1', id: 'p1', name: 'session.provisioning', res: host, attrs: { 'gen_ai.conversation.id': 'conv' } }),
+    otelSpan({ trace: 't1', id: 'i1', name: 'invoke_agent', at: 10, res: host, attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv' } }),
+    otelSpan({ trace: 't2', id: 'i2', name: 'invoke_agent', at: 300, res: cli, attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv' } }),
+  ];
+  const [s] = P.listSessions(P.parseJsonl(records.map(o => JSON.stringify(o)).join('\n')).records);
+  assert.equal(s.client, 'VS Code (agent host) + Copilot CLI');
+  assert.deepEqual(s.clientDetails.map(c => [c.client, c.serviceVersion, c.records]), [['VS Code (agent host)', '1.0.125', 2], ['Copilot CLI', '1.0.128', 1]]);
+});
+
 test('keeps CLI chat-span latency next to VS Code duration/TTFT metrics (fallback per service)', () => {
   const hist = (name, attributes, value) => ({ type: 'metric', name, unit: 's', dataPoints: [{ attributes, startTime: [1791969000, 0], endTime: [1791969100, 0], value }], resource: { attributes: VSCODE } });
   const lines = [
