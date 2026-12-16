@@ -258,7 +258,8 @@
     const unassigned = state.sessions.find(s => s.id === window.CopilotOtel.NO_SESSION_ID);
     sel.innerHTML = '<option value="">All sessions (' + shown.length + ')</option>' + shown.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
-      const tip = [s.label.length > 80 ? s.label : '', s.id, where, s.client, s.serviceName && s.serviceName + (s.serviceVersion ? ' ' + s.serviceVersion : ''), s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? 'Copilot Fusion session' : ''].filter(Boolean).join('\n');
+      const clients = (s.clientDetails || []).map(c => c.client + (c.serviceName ? ` (${c.serviceName}${c.serviceVersion ? ' ' + c.serviceVersion : ''})` : ''));
+      const tip = [s.label.length > 80 ? s.label : '', s.id, where, ...clients, s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? 'Copilot Fusion session' : ''].filter(Boolean).join('\n');
       const tags = s.tags.map(tag => `[${tag}] `).join('');
       const label = s.label.length > 80 ? s.label.slice(0, 79) + '…' : s.label;
       const started = s.firstActivity ?? s.first;
@@ -363,6 +364,7 @@
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
     const context = $('clientContext');
     const overview = $('clientOverview');
+    $('clientChartDescription').hidden = !!selected;
     overview.hidden = !selected;
     if (selected) {
       if (selected.id === window.CopilotOtel.NO_SESSION_ID) {
@@ -377,11 +379,14 @@
         return;
       }
       context.textContent = 'Selected session';
+      const rows = selected.clientDetails && selected.clientDetails.length ? selected.clientDetails : [selected];
       overview.innerHTML = tableHtml([
         { label: 'Client', value: r => r.client || '–' },
         { label: 'Service', value: r => r.serviceName || '–' },
         { label: 'Version', value: r => r.serviceVersion || '–' },
-      ], [selected], 'client-table');
+        { label: 'First seen', value: r => r.first !== undefined ? dateTime(r.first) : '–' },
+        { label: 'Last seen', value: r => r.last !== undefined ? dateTime(r.last) : '–' },
+      ], rows, 'client-table');
       $('clientSideTitle').textContent = 'Session activity';
       const dur = selected.firstActivity !== undefined && selected.last !== undefined ? selected.last - selected.firstActivity : undefined;
       statList($('clientSide'), [
@@ -395,20 +400,21 @@
     }
 
     context.textContent = '';
-    const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && s.client);
+    const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && !s.empty)
+      .flatMap(s => s.clientDetails.map(c => ({ client: c.client, start: c.firstActivity ?? c.first })));
     const counts = {};
     for (const s of sessions) counts[s.client] = (counts[s.client] || 0) + 1;
     const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
     renderClientTimeline(sessions, rows);
   }
 
-  // Stacked columns of sessions started per day (or week for long ranges), one series per client
+  // Stacked columns of first use per day (or week for long ranges), one series per client.
   function renderClientTimeline(sessions, rows) {
     const clients = rows.map(r => r[0]);
-    const started = sessions.map(s => ({ ...s, start: s.firstActivity ?? s.first })).filter(s => s.start !== undefined);
+    const started = sessions.filter(s => s.start !== undefined);
     const min = Math.min(...started.map(s => s.start)), max = Math.max(...started.map(s => s.start));
     const weekly = started.length && max - min > 60 * 86400e3;
-    $('clientSideTitle').textContent = `Sessions started per ${weekly ? 'week' : 'day'}`;
+    $('clientSideTitle').textContent = `First use by ${weekly ? 'week' : 'day'}`;
     const bucketOf = t => {
       const d = new Date(t);
       d.setHours(0, 0, 0, 0);

@@ -43,7 +43,7 @@ unknown, not zero.
 | **Lines per tool or file** | Tool calls with their file arguments | No tool or file attribute on CLI line counters; VS Code's `copilot_chat.lines_of_code.count` has only `type` and `copilot_chat.language_id` | Not shown |
 | **Accepted lines/edits** (CLI, Copilot app, agent host) | Edits are applied by tool calls; there is no accept/reject step to record | Only VS Code reports edit acceptance (`copilot_chat.edit.*`, `copilot_chat.chat_edit.outcome.count`) | **Edit acceptance** KPI is hidden for a selected CLI session; **All sessions** reflects VS Code only |
 | **Copilot Fusion routing and execution patterns** | `session.fusion_resolved` (pattern `single` / `cascade` / `critique`), `assistant.fusion_phase_completed` (phase, role, verdict), `session.fusion_handoff`, `session.fusion_completed` (`finalSourceModel`) in `events.jsonl` | No Fusion flag, pattern, participant role, verdict, winner, final source model or routing score | Sessions are tagged `[Fusion]` from a telemetry signature, and model switches are derived from recorded calls only; a switch is not an accept, reject or escalate decision (see [Copilot Fusion](./otel-data-schema.md#copilot-fusion)) |
-| **Client** (CLI vs. GitHub Copilot app) | The session belongs to the client that created it | Both report `service.name=github-copilot` with no client attribute | Inferred: a session with SDK-host spans (for example `session.provisioning`) is the GitHub Copilot app, otherwise Copilot CLI; a custom `service.namespace` overrides this (see [client detection](./otel-data-schema.md#client-detection)) |
+| **Client** (CLI vs. GitHub Copilot app) | The session belongs to the client that created it | Both report `service.name=github-copilot` with no client attribute | Inferred: a session with SDK-host spans (for example `session.provisioning` or `external_tool <name>`) from an un-namespaced process is the GitHub Copilot app, otherwise Copilot CLI; the VS Code agent host's SDK-host spans don't count, and a custom `service.namespace` overrides this. An app session resumed in the CLI is reported as the app only (see [client detection](./otel-data-schema.md#client-detection)) |
 | **Prompts and responses** | Stored in the session's events | Not captured by default; opt-in content capture only | Never used for labels or metrics |
 | **VS Code agent names** (agent host) | Not applicable | `github.copilot.context.custom_agent_names` can contain opaque `vscode-agent-<hex>` IDs and `VS Code Synced Data:` names | Grouped under **VS Code host entries (N)** in **Custom agents**; N counts distinct reported entries, not all VS Code agents |
 
@@ -64,15 +64,15 @@ unknown, not zero.
 - **Auto tier is not in OTel.** The selected Auto tier (`balance`, or a Fusion tier) is only in the local
   `session.model_change` / `session.auto_mode_resolved` events. A VS Code agent-host session can resolve to plain Auto
   `balance`, so Fusion does not run even if it was expected; OTel then shows only the concrete model's `chat` spans.
-- **Session counts.** The **Sessions** KPI counts identified VS Code windows and CLI, app, and agent-host sessions,
-  including startup-only sessions. A VS Code window can contain multiple chats, so this is not a count of individual
-  chats. Unassigned telemetry is not counted as a session.
+- **Session counts.** The **Sessions** KPI counts each identified, non-empty VS Code window or CLI, app, or agent-host
+  session once, even if it spans multiple clients. **Sessions by client** counts it once for each client.
+  A VS Code window can contain multiple chats. Unassigned telemetry is not counted as a session.
 - **Repository and branch.** These come only from OTel attributes (`github.copilot.git.*` on CLI 1.0.115+, and
   `copilot_chat.repo.*` on VS Code edit events). Older CLI sessions have neither. Branch renames are inferred from the
   order of branch sightings, and are never read from the session's workspace metadata.
 - **Startup-only sessions.** Background processes the GitHub Copilot app starts with no user activity appear in OTel as
-  sessions that contain only `session.*` lifecycle spans. They are omitted from the session selector but still included
-  in the **All sessions** analysis.
+  sessions that contain only `session.*` lifecycle spans. These are excluded from the selector, **Sessions** KPI, and
+  **Sessions by client** chart, but their telemetry remains in the **All sessions** analysis.
 - **VS Code spans.** Affected VS Code file exporters write spans as `{}`, losing trace trees and per-request span
   durations in those exports. This is version/exporter-specific: the historical issue
   [microsoft/vscode#319993](https://github.com/microsoft/vscode/issues/319993) was closed by merged

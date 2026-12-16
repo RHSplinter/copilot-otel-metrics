@@ -114,7 +114,7 @@
     const repoSessions = {}, clientSessions = {};
     for (const s of sessions) {
       for (const repo of s.repos) repoSessions[repo] = (repoSessions[repo] || 0) + 1;
-      if (s.client) clientSessions[s.client] = (clientSessions[s.client] || 0) + 1;
+      for (const c of s.clientDetails || []) clientSessions[c.client] = (clientSessions[c.client] || 0) + 1;
     }
     const models = a.llm.byModel.filter(m => isListedModel(m.model) && m.calls > 0);
     const modelCalls = models.reduce((s, m) => s + m.calls, 0);

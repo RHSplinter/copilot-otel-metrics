@@ -493,7 +493,7 @@ test('session KPI counts windows and sessions across clients, and token totals s
   const event = () => ({ hrTime: [1750000000, 0], resource: vscode,
     attributes: { 'event.name': 'copilot_chat.session.start' } });
   const span = (id, resource, name = 'invoke_agent') => ({
-    type: 'span', traceId: id, spanId: id, name, resource: { attributes: resource },
+    type: 'span', traceId: id, spanId: `${id}-${name}`, name, resource: { attributes: resource },
     attributes: { 'gen_ai.conversation.id': id, 'gen_ai.operation.name': 'invoke_agent' },
     startTime: [1750000000, 0], endTime: [1750000001, 0],
   });
@@ -502,6 +502,7 @@ test('session KPI counts windows and sessions across clients, and token totals s
     span('cli', { 'service.name': 'github-copilot' }),
     span('host', { 'service.name': 'github-copilot', 'service.namespace': 'vscode.agent-host' }),
     span('app', { 'service.name': 'github-copilot' }, 'session.provisioning'),
+    span('app', { 'service.name': 'github-copilot' }),
   ].map(JSON.stringify).join('\n');
   const ui = dashboard({ charts: realCharts() });
   await select(ui, localFile('clients.jsonl', data));
@@ -515,7 +516,44 @@ test('session KPI counts windows and sessions across clients, and token totals s
   assert.match(ui.get('kpis').innerHTML, /Input \/ output tokens/);
 });
 
-test('CLI sessions with only lifecycle spans are omitted from the selector but included in the analysis', async () => {
+test('Sessions by client charts a resumed session at its first activity on each client but counts it once in the KPI', async () => {
+  const date = day => new Date(2026, 11, day, 12);
+  const span = (id, resource, day, name = 'invoke_agent') => ({
+    type: 'span', traceId: id, spanId: id, name, resource: { attributes: resource },
+    attributes: { 'gen_ai.conversation.id': 'resumed' },
+    startTime: date(day).toISOString(), endTime: date(day).toISOString(),
+  });
+  const host = { 'service.name': 'github-copilot', 'service.namespace': 'vscode.agent-host', 'service.version': '1.0.125' };
+  const cli = { 'service.name': 'github-copilot', 'service.version': '1.0.128' };
+  const data = [
+    span('p', host, 1, 'session.provisioning'),
+    span('h', host, 2),
+    span('s', cli, 3, 'session.mcp_startup_wait'),
+    span('c', cli, 4),
+  ].map(JSON.stringify).join('\n');
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('resumed.jsonl', data));
+  const chart = ui.get('clientSide').innerHTML;
+  assert.match(chart, /VS Code \(agent host\) \(1\)/);
+  assert.match(chart, /Copilot CLI \(1\)/);
+  assert.doesNotMatch(chart, /GitHub Copilot app| \+ /);
+  const labels = [...chart.matchAll(/class="col"[^>]+aria-label="([^"]+)"/g)].map(match => match[1]);
+  const day = n => date(n).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  assert.equal(labels.length, 3);
+  assert.ok(labels[0].startsWith(day(2) + ', ') && labels[0].includes('VS Code (agent host): 1'));
+  assert.ok(labels[2].startsWith(day(4) + ', ') && labels[2].includes('Copilot CLI: 1'));
+  assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
+  assert.equal(ui.get('clientChartDescription').hidden, false);
+
+  ui.get('sessionFilter').value = 'resumed';
+  ui.get('sessionFilter').change();
+  assert.equal(ui.get('clientChartDescription').hidden, true);
+  const table = ui.get('clientOverview').innerHTML.replace(/ class=""/g, '');
+  assert.match(table, /VS Code \(agent host\)<\/td><td>github-copilot<\/td><td>1\.0\.125/);
+  assert.match(table, /Copilot CLI<\/td><td>github-copilot<\/td><td>1\.0\.128/);
+});
+
+test('empty sessions do not affect the picker, KPI, or client chart, but their telemetry is retained', async () => {
   const resource = { attributes: { 'service.name': 'github-copilot' } };
   const span = (traceId, conv, name, attrs) => JSON.stringify({
     type: 'span', traceId, spanId: name, name, startTime: [1796198392, 0], endTime: [1796198393, 0], resource,
@@ -532,14 +570,23 @@ test('CLI sessions with only lifecycle spans are omitted from the selector but i
     span('t2', 'real', 'vscode.agent_host.session'),
     span('t2', 'real', 'session.provisioning'),
     span('t2', 'real', 'chat gpt-4o', { 'gen_ai.operation.name': 'chat' }),
+    JSON.stringify({
+      hrTime: [1796198392, 0],
+      resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': 'non-copilot' } },
+      attributes: { 'event.name': 'csdevkit.startup' },
+    }),
   ].join('\n');
-  const ui = dashboard();
+  const ui = dashboard({ charts: realCharts() });
   await select(ui, localFile('probe.jsonl', data));
   const sel = ui.get('sessionFilter');
-  assert.deepEqual(parser.listSessions(parser.parseJsonl(data).records).map(s => [s.id, s.empty]).sort(), [['probe', true], ['real', false]]);
-  assert.doesNotMatch(sel.innerHTML, /value="probe"/);
+  assert.doesNotMatch(sel.innerHTML, /value="(?:probe|non-copilot)"/);
   assert.match(sel.innerHTML, /All sessions \(1\)[\s\S]*value="real"/);
-  assert.equal(ui.window.__analysis.summary.sessions, 2, 'analysis still counts every session');
+  assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
+  assert.match(ui.get('clientSide').innerHTML, /GitHub Copilot app \(1\)/);
+  assert.doesNotMatch(ui.get('clientSide').innerHTML, /VS Code \(Copilot Chat\)/);
+  const { sessions, summary } = ui.window.__analysis;
+  assert.deepEqual(sessions.map(s => [s.id, s.empty]).sort(), [['non-copilot', true], ['probe', true], ['real', false]]);
+  assert.equal(summary.records, 7);
 });
 
 test('unassigned telemetry is separate from dated sessions and never shown as session activity', async () => {
