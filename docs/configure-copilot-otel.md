@@ -2,7 +2,7 @@
 
 Export GitHub Copilot telemetry to a local JSON Lines (`.jsonl`) file that the dashboard can read. No OpenTelemetry collector is required.
 
-Choose one method, depending on how you use Copilot: environment variables for any Copilot harness on the shared Copilot runtime (Copilot CLI, the GitHub Copilot app, and VS Code Agent Host sessions), or VS Code settings for Copilot Chat's Local harness.
+Choose one method, depending on how you use Copilot: environment variables for any Copilot harness on the shared Copilot runtime (GitHub Copilot CLI, GitHub Copilot App, and VS Code Agent Host sessions), or VS Code settings for Copilot Chat's Local harness.
 
 ## Environment variables (any Copilot harness)
 

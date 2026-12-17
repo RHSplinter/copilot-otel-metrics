@@ -1,8 +1,9 @@
 # Copilot OTel data schema (file exporter)
 
 What a Copilot OTel file export (for example `~/.copilot/otel/copilot-otel.jsonl`) contains and how the dashboard reads it.
-See [Configure OpenTelemetry for GitHub Copilot](configure-copilot-otel.md) to create one. VS Code Copilot Chat and the
-Copilot runtime (CLI, GitHub Copilot app, VS Code Agent Host) write different line formats; both are covered below. Reference: the
+See [Configure OpenTelemetry for GitHub Copilot](configure-copilot-otel.md) to create one. VS Code Copilot Chat writes a
+different line format from Copilot runtime clients (GitHub Copilot CLI, GitHub Copilot App, VS Code Agent Host); both
+formats are covered below. Reference: the
 [Copilot Chat agent monitoring docs](https://github.com/microsoft/vscode-copilot-chat/blob/main/docs/monitoring/agent_monitoring.md).
 
 ## How this was verified
@@ -220,20 +221,21 @@ Each session gets a client from its resource attributes:
 | Resource | Client |
 |---|---|
 | `service.name=copilot-chat` | VS Code (Copilot Chat) |
-| `service.namespace=vscode.agent-host` | VS Code (agent host) |
+| `service.namespace=vscode.agent-host` | VS Code (Agent Host) |
 | any other `service.namespace` (e.g. set via `OTEL_RESOURCE_ATTRIBUTES`) | the namespace as-is |
-| `service.name=github-copilot`, no namespace | GitHub Copilot app if an un-namespaced `github-copilot` process of the session emitted SDK-host spans (`session.provisioning`, `session.timing.host_callback`, `session.timing.canvas_registration`) or host-provided `external_tool <name>` spans, otherwise Copilot CLI |
+| `service.name=github-copilot`, no namespace | GitHub Copilot App if an un-namespaced `github-copilot` process of the session emitted SDK-host spans (`session.provisioning`, `session.timing.host_callback`, `session.timing.canvas_registration`) or host-provided `external_tool <name>` spans. The same evidence is attributed to other conversations sharing its `service.instance.id`. Without either signal, GitHub Copilot CLI |
 
-The terminal CLI and the app can share the same resource attributes, so the dashboard uses SDK-host spans to
-distinguish them when no namespace is set. The VS Code agent host emits the same SDK-host spans, so only spans from
+The terminal CLI and the app can share the same resource attributes, so the dashboard uses SDK-host spans and
+`service.instance.id` to distinguish them when no namespace is set. App evidence is carried across conversations that
+share the instance ID. The VS Code agent host emits the same SDK-host spans, so only spans from
 un-namespaced processes count: a session started in VS Code and resumed in the terminal CLI (same
-`gen_ai.conversation.id`, different processes) is **VS Code (agent host) + Copilot CLI**, not the app. Such a session
+`gen_ai.conversation.id`, different processes) is **VS Code (Agent Host) + GitHub Copilot CLI**, not the app. Such a session
 is listed once per client, with that client's service version and time range, in **Sessions by client**, and counts
 once for each of its clients in that chart and Wrapped's client ranking.
 
-Limitations: an app process that resumes a session emits no provisioning spans, so the app label is inferred for the
-whole session from any of its un-namespaced processes. A session resumed from the app in the terminal CLI is therefore
-reported as the app only; no span or resource attribute in inspected exports separates those processes.
+Limitations: an app process that resumes a session emits no provisioning spans, so the app label is inferred for that
+process from the instance ID of another app conversation. When an app session is resumed in the terminal CLI, the
+shared conversation ID does not let the dashboard split that session into separate app and CLI activity.
 
 ## Copilot Fusion
 

@@ -1,8 +1,8 @@
 # GitHub Copilot OpenTelemetry Metrics
 
 This repository provides a dependency-free parser and static browser dashboard for exploring OpenTelemetry (OTel) JSONL
-exports from GitHub Copilot. It supports VS Code Copilot Chat and Copilot runtime clients, including the Copilot CLI,
-GitHub Copilot app, and VS Code Agent Host. The dashboard analyzes the telemetry in the selected export; the data
+exports from GitHub Copilot. It supports VS Code Copilot Chat and Copilot runtime clients, including GitHub Copilot CLI,
+GitHub Copilot App, and VS Code Agent Host. The dashboard analyzes the telemetry in the selected export; the data
 available varies by client and what it records.
 
 ## Use the dashboard

@@ -413,7 +413,7 @@ test('distinguishes provisioning from first activity and orders spans by complet
     assert.equal(resumed.last, 400);
     assert.equal(resumed.serviceName, 'github-copilot');
     assert.equal(resumed.serviceVersion, '1.0.119');
-    assert.equal(resumed.client, 'VS Code (agent host)');
+    assert.equal(resumed.client, 'VS Code (Agent Host)');
     assert.equal(sessions.find(s => s.id === 'empty').firstActivity, undefined);
   }
   assert.equal(P.listSessions([span('first-turn-only', 'session.first_turn', 0)])[0].empty, false);
@@ -568,7 +568,7 @@ const autoSpan = (id, parent, at, turn, trace = 't1', res = CLI) => otelSpan({ t
 const invoke = (id, at, conv, trace = 't1', attrs = {}) => otelSpan({ trace, id, name: 'invoke_agent copilot', at, ms: 60000,
   attrs: Object.assign({ 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': conv, 'gen_ai.usage.input_tokens': 999 }, attrs) });
 
-test('identifies the client per session: VS Code, VS Code agent host, Copilot app (SDK host spans), CLI, custom namespace', () => {
+test('identifies each client per session, including VS Code Agent Host, GitHub Copilot App, and CLI', () => {
   const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
   const custom = Object.assign({}, CLI, { 'service.namespace': 'terminal' });
   const records = [
@@ -582,7 +582,7 @@ test('identifies the client per session: VS Code, VS Code agent host, Copilot ap
   ];
   const sessions = P.listSessions(P.parseJsonl(records.map(o => JSON.stringify(o)).join('\n')).records);
   const client = Object.fromEntries(sessions.map(s => [s.id, s.client]));
-  assert.deepEqual(client, { app: 'GitHub Copilot app', cli: 'Copilot CLI', host: 'VS Code (agent host)', custom: 'terminal', 'win-1': 'VS Code (Copilot Chat)' });
+  assert.deepEqual(client, { app: 'GitHub Copilot App', cli: 'GitHub Copilot CLI', host: 'VS Code (Agent Host)', custom: 'terminal', 'win-1': 'VS Code (Copilot Chat)' });
 });
 
 test('a session resumed from the VS Code agent host in the CLI lists both clients, not the Copilot app', () => {
@@ -594,11 +594,11 @@ test('a session resumed from the VS Code agent host in the CLI lists both client
     otelSpan({ trace: 't2', id: 'i2', name: 'invoke_agent', at: 300, res: cli, attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'conv' } }),
   ];
   const [s] = P.listSessions(P.parseJsonl(records.map(o => JSON.stringify(o)).join('\n')).records);
-  assert.equal(s.client, 'VS Code (agent host) + Copilot CLI');
-  assert.deepEqual(s.clientDetails.map(c => [c.client, c.serviceVersion, c.records]), [['VS Code (agent host)', '1.0.125', 2], ['Copilot CLI', '1.0.128', 1]]);
+  assert.equal(s.client, 'VS Code (Agent Host) + GitHub Copilot CLI');
+  assert.deepEqual(s.clientDetails.map(c => [c.client, c.serviceVersion, c.records]), [['VS Code (Agent Host)', '1.0.125', 2], ['GitHub Copilot CLI', '1.0.128', 1]]);
 });
 
-test('host-provided external_tool spans mark an un-namespaced session as the Copilot app, not the CLI', () => {
+test('host-provided external_tool spans mark an un-namespaced session as GitHub Copilot App, not CLI', () => {
   const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
   const records = [
     invoke('i1', 0, 'resumed-app', 't1'),
@@ -608,7 +608,30 @@ test('host-provided external_tool spans mark an un-namespaced session as the Cop
   ];
   const sessions = P.listSessions(P.parseJsonl(records.map(o => JSON.stringify(o)).join('\n')).records);
   assert.deepEqual(Object.fromEntries(sessions.map(s => [s.id, s.client])),
-    { 'resumed-app': 'GitHub Copilot app', 'host-then-cli': 'VS Code (agent host) + Copilot CLI' });
+    { 'resumed-app': 'GitHub Copilot App', 'host-then-cli': 'VS Code (Agent Host) + GitHub Copilot CLI' });
+});
+
+test('uses app evidence from the same service instance across conversations', () => {
+  const app = Object.assign({}, CLI, { 'service.instance.id': 'app-instance' });
+  const terminal = Object.assign({}, CLI, { 'service.instance.id': 'terminal-instance' });
+  const records = [
+    invoke('app-turn', 0, 'app-session', 'app-trace', {}),
+    otelSpan({ trace: 'app-trace', id: 'provision', name: 'session.provisioning', attrs: {
+      'gen_ai.conversation.id': 'app-session',
+    }, res: app }),
+    invoke('app-resume', 1, 'resumed-app-session', 'resume-trace'),
+    otelSpan({ trace: 'resume-trace', id: 'resume', name: 'invoke_agent copilot', res: app,
+      attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'resumed-app-session' } }),
+    invoke('terminal-turn', 2, 'terminal-session', 'terminal-trace'),
+    otelSpan({ trace: 'terminal-trace', id: 'terminal', name: 'invoke_agent copilot', res: terminal,
+      attrs: { 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': 'terminal-session' } }),
+  ];
+  const sessions = P.listSessions(P.parseJsonl(records.map(o => JSON.stringify(o)).join('\n')).records);
+  assert.deepEqual(Object.fromEntries(sessions.map(s => [s.id, s.client])), {
+    'app-session': 'GitHub Copilot App',
+    'resumed-app-session': 'GitHub Copilot App',
+    'terminal-session': 'GitHub Copilot CLI',
+  });
 });
 
 test('keeps CLI chat-span latency next to VS Code duration/TTFT metrics (fallback per service)', () => {
