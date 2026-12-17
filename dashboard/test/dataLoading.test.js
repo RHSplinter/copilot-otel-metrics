@@ -576,6 +576,12 @@ test('carries app client evidence across conversations from the same runtime ins
   });
   assert.match(ui.get('clientSide').innerHTML, /GitHub Copilot App \(2\)/);
   assert.match(ui.get('clientSide').innerHTML, /GitHub Copilot CLI \(1\)/);
+
+  ui.get('sessionFilter').value = 'resumed-app';
+  ui.get('sessionFilter').change();
+  const { sessions, summary } = ui.window.__analysis;
+  assert.deepEqual(sessions.map(s => [s.id, s.client]), [['resumed-app', 'GitHub Copilot App']]);
+  assert.equal(summary.records, 1);
 });
 
 test('empty sessions do not affect the picker, KPI, or client chart, but their telemetry is retained', async () => {

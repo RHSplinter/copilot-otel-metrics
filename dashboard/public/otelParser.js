@@ -814,6 +814,16 @@
     return svc;
   }
 
+  function appServiceInstances(records) {
+    const instances = new Set();
+    for (const r of records) {
+      if (!isSdkHostSpan(r) || baseClient(r.resource || {}) !== CLI_OR_APP) continue;
+      const instanceId = r.resource['service.instance.id'];
+      if (typeof instanceId === 'string' && instanceId) instances.add(instanceId);
+    }
+    return instances;
+  }
+
   // VS Code's extension host shares the Copilot Chat exporter with other extensions (e.g. C# Dev Kit `csdevkit.*`).
   const COPILOT_NAME = /^(gen_ai\.|copilot_chat\.|github\.copilot|copilot\.|vscode\.chat\.)/;
   const isCopilotRecord = r => (typeof r.name === 'string' && COPILOT_NAME.test(r.name)) ||
@@ -851,16 +861,8 @@
    * emitted SDK-host spans (SDK_HOST_SPANS or `external_tool` spans, see isSdkHostSpan), or when its
    * `service.instance.id` matches an app process in another conversation; otherwise it is the terminal Copilot CLI.
    */
-  function listSessions(records) {
+  function listSessions(records, appInstances = appServiceInstances(records)) {
     const sessionOf = sessionResolver(records);
-    // App and CLI share resource attributes. Their process instance IDs let us carry app evidence
-    // across conversations from the same unnamespaced runtime process.
-    const appInstances = new Set();
-    for (const r of records) {
-      if (baseClient(r.resource || {}) !== CLI_OR_APP || !isSdkHostSpan(r)) continue;
-      const instanceId = r.resource['service.instance.id'];
-      if (typeof instanceId === 'string' && instanceId) appInstances.add(instanceId);
-    }
     const sessions = new Map();
     for (const r of records) {
       if (!r.resource) continue;
@@ -2210,7 +2212,8 @@
     const errors = {};
     for (const r of logs.concat(spans)) if (r.attributes['error.type']) inc(errors, r.attributes['error.type']);
 
-    const sessions = listSessions(records);
+    // Keep app evidence from other conversations without including their activity in a filtered analysis.
+    const sessions = listSessions(records, appServiceInstances(allRecords));
     const versions = {};
     for (const s of sessions) if (s.serviceVersion) inc(versions, s.serviceVersion);
 
