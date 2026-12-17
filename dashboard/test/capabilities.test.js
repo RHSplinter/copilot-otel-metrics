@@ -106,7 +106,9 @@ test('resolves hashed MCP names from tool definitions with separators in server 
   const server = c.mcp.servers.find(s => s.id === sha('my-private-server'));
   assert.equal(server.name, 'my-private-server');
   assert.deepEqual(server.tools.map(t => t.name), ['do_thing']);
-  assert.deepEqual(c.mcp.servers.find(s => s.id === sha('other_srv')).tools.map(t => t.name), ['list_items']);
+  const vsServer = c.mcp.servers.find(s => s.id === sha('other_srv'));
+  assert.equal(vsServer.name, 'other_srv');
+  assert.deepEqual(vsServer.tools.map(t => t.name), ['list_items']);
 });
 
 test('groups opaque and synced VS Code host entries without double counting conversations', () => {

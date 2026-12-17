@@ -1122,8 +1122,13 @@
           candidates.add(n);
           // Copilot CLI exposes MCP tools as "<server>-<tool>" and VS Code as "mcp_<server>_<tool>"; either name may
           // contain the separator, so try every split.
-          const sep = n.startsWith('mcp_') ? '_' : '-';
-          for (let i = n.indexOf(sep); i > 0; i = n.indexOf(sep, i + 1)) { candidates.add(n.slice(0, i)); candidates.add(n.slice(i + 1)); }
+          const vscodeMcp = n.startsWith('mcp_');
+          const qualifiedName = vscodeMcp ? n.slice(4) : n;
+          const sep = vscodeMcp ? '_' : '-';
+          for (let i = qualifiedName.indexOf(sep, 1); i >= 0 && i < qualifiedName.length - 1; i = qualifiedName.indexOf(sep, i + 1)) {
+            candidates.add(qualifiedName.slice(0, i));
+            candidates.add(qualifiedName.slice(i + 1));
+          }
         }
       }
       for (const c of candidates) map.set(sha256Hex(c), c);
