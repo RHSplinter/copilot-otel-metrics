@@ -208,6 +208,8 @@ def compact(input_path, output_path):
     if not input_path.is_file():
         raise CompactionError("Input must be an existing regular file.")
 
+    # Each series keeps its first point as well as its latest: the dashboard merges series in first-seen order.
+    first = {}
     latest = {}
     eligible = 0
     fragment_bytes = 0
@@ -220,6 +222,7 @@ def compact(input_path, output_path):
         def remember(key, end, ordinal):
             nonlocal eligible
             eligible += 1
+            first.setdefault(key, (line, ordinal))
             candidate = end, line, ordinal
             previous = latest.get(key)
             if previous is None or candidate > previous:
@@ -238,13 +241,13 @@ def compact(input_path, output_path):
             with tempfile.NamedTemporaryFile(mode="wb", dir=output_path.parent, delete=False) as target:
                 temporary = Path(target.name)
 
-                def is_latest(key, end, ordinal):
-                    return latest.get(key) == (end, line, ordinal)
+                def is_retained(key, end, ordinal):
+                    return latest.get(key) == (end, line, ordinal) or first.get(key) == (line, ordinal)
 
                 for line, raw, record in read_snapshot(source, size, second_digest):
                     if record is FRAGMENT:
                         continue
-                    changed, retained = process_record(record, is_latest, rewrite=True)
+                    changed, retained = process_record(record, is_retained, rewrite=True)
                     if not changed:
                         target.write(raw)
                     elif retained is not None:
@@ -264,7 +267,8 @@ def compact(input_path, output_path):
             if temporary is not None:
                 temporary.unlink()
 
-    return Summary(size, output_bytes, eligible - len(latest), fragment_bytes)
+    retained = len(latest) + sum(first[key] != latest[key][1:] for key in latest)
+    return Summary(size, output_bytes, eligible - retained, fragment_bytes)
 
 
 def main(argv=None):

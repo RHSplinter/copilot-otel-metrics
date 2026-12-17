@@ -74,24 +74,32 @@ class CompactionTest(unittest.TestCase):
             flat(winning_point),
             flat(point(99, 1, attributes={"worker": 1, "region": "local"})),
         )
-        self.assertEqual(summary.removed_points, 2)
-        older, winner = map(json.loads, output.splitlines())
-        self.assertEqual(older["dataPoints"], [other_epoch, other_dimensions])
+        self.assertEqual(summary.removed_points, 1)
+        first, winner = map(json.loads, output.splitlines())
+        self.assertEqual(first["dataPoints"], [point(10, 2, attributes=keyed), other_epoch, other_dimensions])
         self.assertEqual(winner["dataPoints"], [winning_point])
 
+    def test_first_point_is_kept_so_series_keep_their_first_seen_order(self):
+        first, gauge, latest = flat(point(1)), flat(point(2, start=START + 1), dataPointType=2), flat(point(3, 2))
+        summary, output = self.run_compaction(first, gauge, flat(point(2, 1)), latest)
+        self.assertEqual(summary.removed_points, 1)
+        self.assertEqual(output, line(first) + line(gauge) + line(latest))
+
     def test_sub_millisecond_end_times_tie_like_the_dashboard(self):
+        first = flat(point(1))
         earlier = flat(point(12))
         earlier["dataPoints"][0]["endTime"][1] = 2
         later = flat(point(99))
         later["dataPoints"][0]["endTime"][1] = 1
-        summary, output = self.run_compaction(earlier, later)
+        summary, output = self.run_compaction(first, earlier, later)
         self.assertEqual(summary.removed_points, 1)
-        self.assertEqual(output, line(later))
+        self.assertEqual(output, line(first) + line(later))
 
     def test_sdk_batches_drop_only_emptied_wrappers_and_keep_other_metadata(self):
         histogram = {"count": 3, "sum": 7, "min": 1, "max": 4, "buckets": {"counts": [2, 1]}}
         hist = sdk_metric("duration", point(histogram), dataPointType=0)
         delta = sdk_metric("delta", point(4), aggregationTemporality=0)
+        first = batch(scope(sdk_metric("count", point(0))))
         old = scope(sdk_metric("count", point(1), point(2, 1)), hist, delta)
         duplicate = scope(sdk_metric("count", point(3, 2)), metadata={"name": "other"})
         preserved_scope = {"scope": {"name": "empty"}, "metrics": []}
@@ -100,10 +108,11 @@ class CompactionTest(unittest.TestCase):
             resource={"_rawAttributes": list(reversed(SDK_RESOURCE["_rawAttributes"]))},
         )
         summary, output = self.run_compaction(
-            batch(old, duplicate, preserved_scope), batch(scope(sdk_metric("count", point(7, 2)))), newest
+            first, batch(old, duplicate, preserved_scope), batch(scope(sdk_metric("count", point(7, 2)))), newest
         )
         self.assertEqual(summary.removed_points, 3)
-        modified, final = output.splitlines(keepends=True)
+        kept, modified, final = output.splitlines(keepends=True)
+        self.assertEqual(kept, line(first))
         self.assertEqual(json.loads(modified), json.loads(line(batch(scope(hist, delta), duplicate, preserved_scope))))
         self.assertEqual(final, line(newest))
 
@@ -147,14 +156,14 @@ class CompactionTest(unittest.TestCase):
                 with self.source.open("ab") as writer:
                     writer.write(b" true}\n" + line(flat(point(99, 4))))
 
-        original = line(flat(point(1))) + line(flat(point(5, 1))) + tail
+        original = line(flat(point(0))) + line(flat(point(1))) + line(flat(point(5, 1))) + tail
         self.source.write_bytes(original)
         with patch.object(compactor, "read_snapshot", side_effect=append_after_pass):
             summary = compactor.compact(self.source, self.target)
         self.assertEqual(summary.input_bytes, len(original))
         self.assertEqual(summary.fragment_bytes, len(tail))
         self.assertEqual(summary.removed_points, 1)
-        self.assertEqual(self.target.read_bytes(), line(flat(point(5, 1))))
+        self.assertEqual(self.target.read_bytes(), line(flat(point(0))) + line(flat(point(5, 1))))
         self.assertGreater(self.source.stat().st_size, len(original))
 
     def test_malformed_line_and_existing_output_fail_without_writes(self):

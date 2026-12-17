@@ -59,6 +59,6 @@ Copilot periodically exports cumulative metrics even when their values haven't c
 python .\scripts\compact_otel_metrics.py "$HOME\.copilot\otel\copilot-otel.jsonl" "$HOME\.copilot\otel\copilot-otel-compacted.jsonl"
 ```
 
-The script needs Python 3 and no third-party packages. It keeps the latest cumulative point per series and reset epoch for Copilot runtime and VS Code SDK file exports. Delta metrics, gauges, unsupported formats such as OTLP/JSON, spans, and logs are retained. The source is not edited, the destination must not exist, and its filesystem must support hard links for safe publication.
+The script needs Python 3 and no third-party packages. It keeps the first and latest cumulative point per series and reset epoch for Copilot runtime and VS Code SDK file exports, so the dashboard shows the same totals. Delta metrics, gauges, unsupported formats such as OTLP/JSON, spans, and logs are retained. The source is not edited, the destination must not exist, and its filesystem must support hard links for safe publication.
 
 An actively written file is read up to its starting size. New appends are excluded, an incomplete final line is skipped with a warning, and invalid JSON on a complete line prevents output. Open the new JSONL file normally in the dashboard. Keep the raw export for timelines and activity dates: dropping earlier metric points can change observation counts, time ranges, and first-activity dates. The compacted file still contains sensitive telemetry, including any captured content.
