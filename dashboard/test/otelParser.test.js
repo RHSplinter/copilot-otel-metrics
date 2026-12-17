@@ -110,6 +110,20 @@ test('normalizes SDK log records (raw resource attributes, hrTime)', () => {
   assert.equal(r.attributes['gen_ai.tool.name'], 'read_file');
 });
 
+test('builds inventory data separately when the dashboard requests it', () => {
+  const secondResource = { _rawAttributes: [['service.name', 'copilot-chat'], ['session.id', 'win-2']], _asyncAttributesPending: false };
+  const one = sdkLog('one.event', {});
+  const two = { ...sdkLog('two.event', {}), resource: secondResource };
+  const records = P.parseJsonl([one, two].map(JSON.stringify).join('\n')).records;
+  const summary = P.analyze(records, { includeInventory: false });
+  assert.equal('catalogs' in summary, false);
+  assert.equal('resourceAttributes' in summary, false);
+
+  const inventory = P.analyzeInventory(records, { sessionId: 'win-2' });
+  assert.deepEqual(inventory.catalogs.events.map(event => event.name), ['two.event']);
+  assert.deepEqual(inventory.resourceAttributes['session.id'], ['win-2']);
+});
+
 test('treats empty objects as lost spans and reports invalid JSON', () => {
   const { records, lines, errors } = P.parseJsonl('{}\n\nnot json\n' + JSON.stringify(sdkLog('x', {})) + '\n');
   assert.equal(lines, 3);
@@ -998,6 +1012,13 @@ test('cost totals respect invocation ancestry, session boundaries, missing credi
     attrs: { 'gen_ai.operation.name': 'chat', [credit]: 1000000000 } });
   const zero = invoke('zero', 0, 'two', 't3', { [credit]: 0 });
   const records = P.parseJsonl([sub, root, root, fallback, nested, priced, priced, zero].map(JSON.stringify).join('\n')).records;
+  const sessionRecords = records.filter(r => r.kind === 'log' || r.kind === 'span');
+  const detailCost = P.analyzeFusion(sessionRecords, sessionRecords.filter(r => r.kind === 'log'),
+    sessionRecords.filter(r => r.kind === 'span'), name => name).cost;
+  const summaryCost = P.analyzeFusion(sessionRecords, sessionRecords.filter(r => r.kind === 'log'),
+    sessionRecords.filter(r => r.kind === 'span'), name => name, { includeDetails: false });
+  assert.deepEqual(summaryCost, { cost: detailCost });
+  assert.deepEqual(P.analyze(records, { includeInventory: false }).summary.cost, { nanoAiu: 8000000000, partial: false });
   assert.deepEqual(P.analyze(records, { sessionId: 'one' }).summary.cost, { nanoAiu: 8000000000, partial: false });
   assert.deepEqual(P.analyze(records, { sessionId: 'two' }).summary.cost, { nanoAiu: 0, partial: false });
   assert.deepEqual(P.analyze(records).summary.cost, { nanoAiu: 8000000000, partial: false });

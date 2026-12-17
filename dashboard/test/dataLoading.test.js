@@ -19,13 +19,15 @@ const fileHandle = (name, getFile) => ({
   requestPermission: async () => 'granted',
 });
 
-function dashboard({ storage, picker, charts, hash = '', clock = Date } = {}) {
+function dashboard({ storage, picker, charts, hash = '', clock = Date, initialPeriod = '' } = {}) {
   const elements = new Map();
   const downloads = [];
   const wrappedCalls = [];
   const get = id => {
     if (!elements.has(id)) elements.set(id, {
-      value: '', hidden: false, textContent: '', innerHTML: '', clicks: 0,
+      value: id === 'periodFilter' ? initialPeriod : '', hidden: false, open: false, textContent: '', innerHTML: '', clicks: 0, attributes: {},
+      setAttribute(name, value) { this.attributes[name] = String(value); },
+      removeAttribute(name) { delete this.attributes[name]; },
       addEventListener(name, handler) { this[name === 'click' ? 'onclick' : name] = handler; },
       click(...args) { this.clicks++; return this.onclick && this.onclick(...args); },
     });
@@ -145,7 +147,7 @@ test('files without OTel records clear previously loaded data and show an error 
     assert.match(ui.get('jsonlError').textContent, /JSONL format error: skipped 1 invalid line\./);
     assert.match(ui.get('notices').innerHTML, /unrecognized shape/);
     ui.get('sessionFilter').value = 'one';
-    ui.get('sessionFilter').change();
+    await ui.get('sessionFilter').change();
     assert.equal(ui.get('downloadSession').hidden, false);
     assert.equal(await storage.restore(), handle);
     await select(ui, localFile('renamed.jsonl', text));
@@ -153,6 +155,7 @@ test('files without OTel records clear previously loaded data and show an error 
     assert.match(ui.get('loadError').textContent, /Unable to load data:.*(?:not JSONL|No Copilot OTel records).*one JSON object per line/);
     assert.equal(ui.get('fileAccessNotice').hidden, true);
     assert.equal(ui.window.__analysis, undefined);
+    assert.equal(ui.get('periodFilter').value, 'month');
     assert.equal(ui.get('empty').hidden, false);
     assert.equal(ui.get('content').hidden, true);
     assert.equal(ui.get('sessionControls').hidden, true);
@@ -196,6 +199,8 @@ test('renamed multiline JSON documents cannot load nested telemetry as JSONL', a
     await select(ui, localFile('valid.jsonl', log));
     assert.equal(ui.get('empty').hidden, true);
     assert.equal(ui.get('loadError').hidden, true);
+    ui.get('periodFilter').value = '';
+    await ui.get('periodFilter').change();
     assert.equal(ui.window.__analysis.summary.logs, 1);
   }
 });
@@ -232,7 +237,7 @@ test('session controls appear with data and downloads contain only the selected 
   assert.equal(ui.get('sessionControls').hidden, false);
   assert.equal(ui.get('downloadSession').hidden, true);
   ui.get('sessionFilter').value = 'one';
-  ui.get('sessionFilter').change();
+  await ui.get('sessionFilter').change();
   assert.equal(ui.get('downloadSession').hidden, false);
   assert.equal(ui.get('fusionPanel').hidden, false, 'sessions without model calls can still be downloaded');
   assert.equal(ui.get('fusionBody').hidden, true);
@@ -245,10 +250,10 @@ test('session controls appear with data and downloads contain only the selected 
   assert.equal(exported.records.length, 1);
   assert.equal(exported.records[0].resource['session.id'], 'one');
   ui.get('sessionFilter').value = parser.NO_SESSION_ID;
-  ui.get('sessionFilter').change();
+  await ui.get('sessionFilter').change();
   assert.equal(ui.get('downloadSession').hidden, true);
   ui.get('sessionFilter').value = '';
-  ui.get('sessionFilter').change();
+  await ui.get('sessionFilter').change();
   assert.equal(ui.get('downloadSession').hidden, true);
 });
 
@@ -265,7 +270,7 @@ test('downloads use loaded data even when the source becomes unreadable, and emp
   const ui = dashboard();
   await select(ui, file);
   ui.get('sessionFilter').value = 'one';
-  ui.get('sessionFilter').change();
+  await ui.get('sessionFilter').change();
   await ui.get('downloadSession').click();
   assert.equal(reads, 1);
   assert.equal(ui.downloads.length, 1);
@@ -484,7 +489,7 @@ test('session filtering and model tags still work with telemetry-only labels', a
   assert.match(selectElement.innerHTML, /value="window-0"[^>]*>\[Fusion\] \[HydraFusion \(legacy\)\] window-0/);
   assert.match(selectElement.innerHTML, /value="window-1"[^>]*>\[Fusion\] \[HydraFusion Max \(legacy\)\] window-1/);
   selectElement.value = 'window-1';
-  selectElement.change();
+  await selectElement.change();
   assert.equal(ui.window.__analysis.summary.sessions, 1);
 });
 
@@ -511,7 +516,7 @@ test('session KPI counts windows and sessions across clients, and token totals s
   assert.equal((ui.get('kpis').innerHTML.match(/class="kpi"/g) || []).length, 8);
 
   ui.get('sessionFilter').value = 'cli';
-  ui.get('sessionFilter').change();
+  await ui.get('sessionFilter').change();
   assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
   assert.match(ui.get('kpis').innerHTML, /Input \/ output tokens/);
 });
@@ -546,7 +551,7 @@ test('Sessions by client charts a resumed session at its first activity on each 
   assert.equal(ui.get('clientChartDescription').hidden, false);
 
   ui.get('sessionFilter').value = 'resumed';
-  ui.get('sessionFilter').change();
+  await ui.get('sessionFilter').change();
   assert.equal(ui.get('clientChartDescription').hidden, true);
   const table = ui.get('clientOverview').innerHTML.replace(/ class=""/g, '');
   assert.match(table, /VS Code \(Agent Host\)<\/td><td>github-copilot<\/td><td>1\.0\.125/);
@@ -578,7 +583,7 @@ test('carries app client evidence across conversations from the same runtime ins
   assert.match(ui.get('clientSide').innerHTML, /GitHub Copilot CLI \(1\)/);
 
   ui.get('sessionFilter').value = 'resumed-app';
-  ui.get('sessionFilter').change();
+  await ui.get('sessionFilter').change();
   const { sessions, summary } = ui.window.__analysis;
   assert.deepEqual(sessions.map(s => [s.id, s.client]), [['resumed-app', 'GitHub Copilot App']]);
   assert.equal(summary.records, 1);
@@ -640,7 +645,7 @@ test('unassigned telemetry is separate from dated sessions and never shown as se
   assert.match(sel.innerHTML, /value="real"[\s\S]*<optgroup label="Other telemetry">/);
   assert.match(sel.innerHTML, /<option value="\(no session.id\)"[^>]*>Unassigned telemetry \(across sessions\)<\/option>/);
   assert.equal(ui.window.__analysis.summary.linesAdded, 17);
-  sel.value = parser.NO_SESSION_ID; sel.change();
+  sel.value = parser.NO_SESSION_ID; await sel.change();
   assert.equal(ui.get('clientOverview').hidden, true);
   assert.equal(ui.get('clientSideTitle').textContent, 'Telemetry coverage');
   assert.doesNotMatch(ui.get('clientSide').innerHTML, /Duration|Started/);
@@ -678,7 +683,7 @@ test('both chart headings show their bucket sizes and weekly tooltips cover Mond
 
   const session = ui.get('sessionFilter');
   session.value = start.toISOString();
-  session.change();
+  await session.change();
   assert.equal(ui.get('clientContext').textContent, 'Selected session');
   assert.equal(ui.get('bucketLabel').textContent, 'Per minute');
 });
@@ -716,7 +721,7 @@ test('Today and Last 7 days use the same local bucket boundaries in both charts'
     ['7', weekStarts, 'Per day', 3, 2],
   ]) {
     period.value = value;
-    period.change();
+    await period.change();
     assert.equal(ui.get('clientContext').textContent, label);
     assert.equal(ui.get('bucketLabel').textContent, label);
     const clients = plotted.get(ui.get('clientSide'));
@@ -751,7 +756,7 @@ test('session dates use first activity while retaining provisioning time separat
   const format = value => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const sel = ui.get('sessionFilter');
   assert.ok(sel.innerHTML.includes('resumed · ' + format(active)));
-  sel.value = 'resumed'; sel.change();
+  sel.value = 'resumed'; await sel.change();
   const rows = new Map(JSON.parse(ui.get('clientSide').innerHTML));
   assert.equal(rows.get('First seen'), format(first));
   assert.equal(rows.get('First activity'), format(active));
@@ -760,11 +765,14 @@ test('session dates use first activity while retaining provisioning time separat
 });
 
 test('date presets filter whole sessions by local first activity without changing the export dates', async () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const picker = html.match(/<select id="periodFilter"[^>]*>([\s\S]*?)<\/select>/)[1];
+  const initialPeriod = picker.match(/<option value="([^"]*)" selected>/)[1];
   const now = new Date(2026, 11, 17, 12);
   const clock = class extends Date {
     constructor(...args) { super(...(args.length ? args : [now.getTime()])); }
   };
-  const ui = dashboard({ clock });
+  const ui = dashboard({ clock, initialPeriod });
   const event = (id, offset, hour = 0, name = id) => ({
     hrTime: [new Date(2026, 11, 17 - offset, hour).getTime() / 1000, 0],
     resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': id } },
@@ -785,13 +793,17 @@ test('date presets filter whole sessions by local first activity without changin
   const session = ui.get('sessionFilter');
   const source = ui.get('source').textContent;
   const date = value => value.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-  assert.equal(period.value, '');
+  assert.equal(period.value, 'month');
+  assert.equal(ui.window.__analysis.summary.sessions, 5);
+  assert.doesNotMatch(session.innerHTML, /Other telemetry/);
+  period.value = '';
+  await period.change();
   assert.equal(ui.window.__analysis.summary.sessions, 11);
   assert.ok(source.endsWith(`${date(new Date(2026, 11, 17 - 90))} → ${date(new Date(2026, 11, 18))}`));
   assert.match(session.innerHTML, /Other telemetry/);
 
   session.value = 'week-out';
-  session.change();
+  await session.change();
   for (const [value, count, included, excluded] of [
     ['7', 3, 'week', 'week-out'],
     ['30', 7, 'thirty', 'thirty-out'],
@@ -800,7 +812,7 @@ test('date presets filter whole sessions by local first activity without changin
     ['today', 1, 'today', 'yesterday'],
   ]) {
     period.value = value;
-    period.change();
+    await period.change();
     assert.equal(session.value, '');
     assert.match(session.innerHTML, new RegExp(`All sessions \\(${count}\\)`));
     assert.ok(session.innerHTML.includes(`value="${included}"`));
@@ -809,13 +821,15 @@ test('date presets filter whole sessions by local first activity without changin
     assert.equal(ui.window.__analysis.summary.sessions, count);
     assert.equal(ui.get('source').textContent, source);
   }
+  ui.get('explorerPanel').open = true;
+  ui.get('explorerPanel').toggle();
   assert.equal(ui.window.__analysis.summary.records, 2, 'keep provisioning for the matching session');
   assert.equal(ui.get('explorerCount').textContent, '2 match(es)');
   assert.doesNotMatch(ui.get('explorer').innerHTML, /resumed|unassigned/);
   session.value = 'today';
-  session.change();
+  await session.change();
   period.value = '';
-  period.change();
+  await period.change();
   assert.equal(session.value, 'today');
   assert.match(session.innerHTML, /All sessions \(11\)/);
 });
@@ -841,7 +855,7 @@ test('the #wrapped route renders the full export without rereading the file or r
   assert.equal(ui.get('sessionControls').hidden, false);
 
   ui.get('periodFilter').value = 'today';
-  ui.get('periodFilter').change();
+  await ui.get('periodFilter').change();
   assert.match(ui.get('notices').innerHTML, /No sessions started/);
   ui.location.hash = '#wrapped';
   ui.window.hashchange();
@@ -876,6 +890,72 @@ test('debug sections are independently collapsible and closed by default', () =>
     assert.ok(panel[2].includes(`<summary><h2>${title}</h2></summary>`));
     assert.ok(panel[2].includes(`id="${contentId}"`));
   }
+});
+
+test('inventory and explorer render on demand and refresh for newly loaded data', async () => {
+  const record = name => JSON.stringify({
+    body: name,
+    resource: { attributes: { 'session.id': 'session-one', 'service.name': 'test' } },
+    attributes: { 'event.name': name },
+  });
+  const ui = dashboard();
+  await select(ui, localFile('first.jsonl', record('first.event')));
+  assert.equal(ui.window.__analysis.catalogs, undefined);
+  assert.equal(ui.window.__analysis.resourceAttributes, undefined);
+  assert.equal(ui.get('explorer').innerHTML, '');
+
+  const inventoryPanel = ui.get('inventoryPanel');
+  inventoryPanel.open = true;
+  inventoryPanel.toggle();
+  assert.ok(ui.window.__analysis.catalogs.events.some(event => event.name === 'first.event'));
+  await select(ui, localFile('second.jsonl', record('second.event')));
+  assert.ok(ui.window.__analysis.catalogs.events.some(event => event.name === 'second.event'));
+  assert.ok(!ui.window.__analysis.catalogs.events.some(event => event.name === 'first.event'));
+  inventoryPanel.open = false;
+  inventoryPanel.toggle();
+  assert.equal(ui.window.__analysis.catalogs, undefined);
+  assert.equal(ui.get('eventCatalog').innerHTML, '');
+
+  const explorerPanel = ui.get('explorerPanel');
+  explorerPanel.open = true;
+  explorerPanel.toggle();
+  assert.match(ui.get('explorer').innerHTML, /second\.event/);
+  explorerPanel.open = false;
+  explorerPanel.toggle();
+  assert.equal(ui.get('explorer').innerHTML, '');
+
+  await select(ui, localFile('third.jsonl', record('third.event')));
+  explorerPanel.open = true;
+  explorerPanel.toggle();
+  assert.match(ui.get('explorer').innerHTML, /third\.event/);
+  assert.doesNotMatch(ui.get('explorer').innerHTML, /first\.event|second\.event/);
+});
+
+test('range and session switches show an updating indicator and render only the latest selection', async () => {
+  const event = id => JSON.stringify({
+    body: id,
+    resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': id } },
+    attributes: { 'event.name': 'copilot_chat.session.start' },
+  });
+  const ui = dashboard();
+  await select(ui, localFile('sessions.jsonl', [event('one'), event('two')].join('\n')));
+  const session = ui.get('sessionFilter');
+  const before = ui.window.__analysis;
+  const analyzed = [];
+  ui.window.CopilotOtel = { ...parser, analyze: (records, options) => { analyzed.push(options.sessionId); return parser.analyze(records, options); } };
+  session.value = 'one';
+  const first = session.change();
+  session.value = 'two';
+  const second = session.change();
+  assert.equal(ui.get('updating').hidden, false);
+  assert.equal(ui.get('content').attributes['aria-busy'], 'true');
+  assert.equal(ui.window.__analysis, before, 'analysis waits for the indicator to paint');
+  await Promise.all([first, second]);
+  assert.deepEqual(analyzed, ['two']);
+  assert.equal(ui.get('updating').hidden, true);
+  assert.equal(ui.get('content').attributes['aria-busy'], undefined);
+  assert.equal(ui.window.__analysis.summary.records, 1);
+  assert.equal(ui.get('fusionSessionIdValue').textContent, 'two');
 });
 
 test('empty dashboard links to the Copilot OTel setup guide on main', () => {
@@ -1243,7 +1323,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.doesNotMatch(sel.innerHTML, /\[Fusion\] conv-plain|value="conv-plain"[^>]*>\[/);
 
   sel.value = 'conv-fusion';
-  sel.change();
+  await sel.change();
   assert.match(ui.get('kpis').innerHTML, /Session est\. cost<\/div>.*?\$0\.11.*?10\.5 AI credits/);
   assert.doesNotMatch(ui.get('kpis').innerHTML, /partial/);
   assert.equal(panel.hidden, false);
@@ -1294,7 +1374,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.doesNotMatch(overview.innerHTML, /50 of 60 model calls charted/);
 
   sel.value = 'conv-plain';
-  sel.change();
+  await sel.change();
   assert.match(ui.get('kpis').innerHTML, /Session est\. cost<\/div><div class="value">-<\/div><\/div>/);
   assert.equal(panel.hidden, false, 'shown for any session with model calls');
   assert.equal(ui.get('fusionBadge').hidden, true, 'without the Fusion label');
@@ -1306,7 +1386,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.doesNotMatch(ui.get('fusionRouting').innerHTML, /Prompt cache hit|time to first token|Calls by role|Reasoning/, 'columns without recorded values are hidden');
 
   sel.value = '';
-  sel.change();
+  await sel.change();
   assert.equal(panel.hidden, true, 'hidden for All sessions');
   assert.equal(inv.innerHTML, '', 'contents are cleared');
   assert.equal(overview.innerHTML, '');
@@ -1314,7 +1394,7 @@ test('Fusion panel sits below the KPIs, visualizes escaped model activity and cl
   assert.equal(ui.get('fusionRouting').innerHTML, '');
 
   sel.value = 'conv-fusion';
-  sel.change();
+  await sel.change();
   assert.equal(panel.hidden, false);
   await select(ui, localFile('other.jsonl', lines[lines.length - 1]));
   assert.equal(panel.hidden, true, 'loading a different file clears the panel');
@@ -1340,7 +1420,7 @@ test('Fusion request timeline follows pagination without charting untimed or unl
   await select(ui, localFile('requests.jsonl', lines.map(o => JSON.stringify(o)).join('\n')));
   const sel = ui.get('sessionFilter');
   sel.value = 'conv';
-  sel.change();
+  await sel.change();
 
   const overview = ui.get('fusionRequestOverview'), inv = ui.get('fusionInvocations');
   const chartedIds = () => [...overview.innerHTML.matchAll(/aria-controls="fusion-request-(\d+)"/g)].map(([, n]) => Number(n));
@@ -1374,7 +1454,7 @@ test('Fusion model routing charts the context window and tables switches, served
   const ui = dashboard({ charts: realCharts() });
   await select(ui, localFile('route.jsonl', lines.map(o => JSON.stringify(o)).join('\n')));
   const sel = ui.get('sessionFilter');
-  sel.value = 'conv-route'; sel.change();
+  sel.value = 'conv-route'; await sel.change();
   const routing = ui.get('fusionRouting').innerHTML;
   const text = routing.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.doesNotMatch(routing, /<b>luna/, 'model names are escaped');
@@ -1402,7 +1482,7 @@ test('the shared timeline shows compact chat-turn durations at unit boundaries',
   const ui = dashboard({ charts: realCharts() });
   await select(ui, localFile('fit.jsonl', lines.map(o => JSON.stringify(o)).join('\n')));
   const sel = ui.get('sessionFilter');
-  sel.value = 'conv-fit'; sel.change();
+  sel.value = 'conv-fit'; await sel.change();
   assert.equal(ui.get('fusionSessionId').hidden, false);
   assert.equal(ui.get('fusionSessionIdValue').textContent, 'conv-fit');
   const timeline = ui.get('fusionRequestOverview').innerHTML;
@@ -1428,9 +1508,9 @@ test('shows tool calls per turn for sessions with and without turn boundaries', 
   const ui = dashboard({ charts: realCharts() });
   await select(ui, localFile('turns.jsonl', lines.map(JSON.stringify).join('\n')));
   const sel = ui.get('sessionFilter');
-  sel.value = 'with-turns'; sel.change();
+  sel.value = 'with-turns'; await sel.change();
   assert.match(ui.get('toolsPerTurn').innerHTML, /2 tool calls/);
 
-  sel.value = 'without-turns'; sel.change();
+  sel.value = 'without-turns'; await sel.change();
   assert.match(ui.get('toolsPerTurn').innerHTML, /No usable agent turn boundaries/);
 });

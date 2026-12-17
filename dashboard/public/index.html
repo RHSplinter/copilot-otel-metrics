@@ -19,10 +19,11 @@
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
           <option value="90">Last 90 days</option>
-          <option value="month">Current month</option>
-          <option value="" selected>All time</option>
+          <option value="month" selected>Current month</option>
+          <option value="">All time</option>
         </select>
         <select id="sessionFilter" aria-label="Session"><option value="">All sessions</option></select>
+        <span id="updating" class="updating" role="status" hidden><span class="spinner small" aria-hidden="true"></span>Updating…</span>
       </div>
       <div class="file-actions">
         <button id="openFile" type="button">Open telemetry export…</button>

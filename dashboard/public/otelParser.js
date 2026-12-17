@@ -1448,25 +1448,30 @@
    * are reconstructed: calls are grouped under their nearest `invoke_agent` ancestor (resolved by trace + span id,
    * independent of file order). Pattern, roles and winner are reported only if explicitly exported.
    */
-  function analyzeFusion(records, logs, spans, resolveName) {
+  function analyzeFusion(records, logs, spans, resolveName, options) {
+    const includeDetails = !options || options.includeDetails !== false;
     const harnesses = {};
-    for (const r of records) if (r.resource && r.resource['service.name']) inc(harnesses, r.resource['service.name']);
+    if (includeDetails) {
+      for (const r of records) if (r.resource && r.resource['service.name']) inc(harnesses, r.resource['service.name']);
+    }
 
     let signature = 0, autoObserved = 0;
     const legacy = new Set();
     const evidence = [];
-    for (const r of logs.concat(spans)) {
-      if (r.attributes && r.attributes[MODEL_REQ] === 'auto') autoObserved++;
-      const ev = fusionEvidence(r);
-      if (!ev) continue;
-      const source = { line: r.line, spanId: r.spanId, name: r.name };
-      if (ev.signature) {
-        signature++;
-        if (evidence.length < 10) evidence.push({ kind: 'signature', ...source });
-      } else {
-        for (const variant of ev.legacy) {
-          legacy.add(variant);
-          if (evidence.length < 10) evidence.push({ kind: 'legacy', variant, ...source });
+    if (includeDetails) {
+      for (const r of logs.concat(spans)) {
+        if (r.attributes && r.attributes[MODEL_REQ] === 'auto') autoObserved++;
+        const ev = fusionEvidence(r);
+        if (!ev) continue;
+        const source = { line: r.line, spanId: r.spanId, name: r.name };
+        if (ev.signature) {
+          signature++;
+          if (evidence.length < 10) evidence.push({ kind: 'signature', ...source });
+        } else {
+          for (const variant of ev.legacy) {
+            legacy.add(variant);
+            if (evidence.length < 10) evidence.push({ kind: 'legacy', variant, ...source });
+          }
         }
       }
     }
@@ -1483,10 +1488,12 @@
         if (vals.size < 5) vals.add(sampleValue(attrs[k]));
       }
     };
-    for (const l of logs) scanAttrs(l.attributes);
-    for (const s of spans) {
-      scanAttrs(s.attributes);
-      for (const e of s.events) if (isObject(e)) scanAttrs(e.attributes);
+    if (includeDetails) {
+      for (const l of logs) scanAttrs(l.attributes);
+      for (const s of spans) {
+        scanAttrs(s.attributes);
+        for (const e of s.events) if (isObject(e)) scanAttrs(e.attributes);
+      }
     }
     const exported = [...exportedMap.entries()].map(([key, v]) => ({ key, values: [...v] }));
     const exportedValues = re => exported.filter(e => re.test(e.key)).flatMap(e => e.values);
@@ -1531,7 +1538,8 @@
           inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]), nanoAiu: optNum(a['github.copilot.nano_aiu']),
           turnCount: optNum(a['github.copilot.turn_count']), finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
           error: inv && spanError(inv), statusCode: inv?.status?.code,
-          interactionIds: new Set(), calls: [], auto: [], tools: {},
+          interactionIds: includeDetails ? new Set() : undefined, calls: [], auto: includeDetails ? [] : undefined,
+          tools: includeDetails ? {} : undefined,
         };
         groups.set(inv, g);
       }
@@ -1541,6 +1549,12 @@
 
     const callRow = (r, source, span) => {
       const a = r.attributes;
+      if (!includeDetails) {
+        return {
+          source, traceId: r.traceId, spanId: r.spanId, parentSpanId: span?.parentSpanId,
+          nanoAiu: optNum(a['github.copilot.nano_aiu']),
+        };
+      }
       return {
         source, line: r.line, traceId: r.traceId, spanId: r.spanId, parentSpanId: span?.parentSpanId, start: span?.start ?? r.time, durationMs: span?.durationMs,
         startFromSpan: Number.isFinite(span?.start),
@@ -1567,7 +1581,9 @@
       const row = callRow(s, 'span', s);
       // Calls nested under another span (e.g. a compaction request under a chat span) keep their direct parent
       if (inv && s.parentSpanId !== inv.spanId) row.nestedUnder = s.parentSpanId;
-      if (placeholder) { autoRecords++; g.auto.push(row); } else g.calls.push(row);
+      if (placeholder) {
+        if (includeDetails) { autoRecords++; g.auto.push(row); }
+      } else g.calls.push(row);
     }
     for (const e of inferenceEvents) {
       const span = e.traceId && e.spanId ? spanByKey.get(keyOf(e.traceId, e.spanId)) : undefined;
@@ -1575,15 +1591,17 @@
       const chatSpan = span?.attributes[OP] === 'chat' && !isAutoPlaceholder(span) ? span : undefined;
       groupFor(inv).calls.push(callRow(e, 'event', chatSpan));
     }
-    for (const s of spans) {
-      const iid = s.attributes['github.copilot.interaction_id'];
-      const isTool = s.attributes[OP] === 'execute_tool';
-      if ((!iid && !isTool) || !isFirstSpan(s)) continue;
-      const inv = isInvoke(s) ? s : invocationOf(s);
-      if (!inv) continue;
-      const g = groups.get(inv);
-      if (iid) g.interactionIds.add(iid);
-      if (isTool) inc(g.tools, toolDisplayName(s.attributes[TOOL] || s.name, resolveName));
+    if (includeDetails) {
+      for (const s of spans) {
+        const iid = s.attributes['github.copilot.interaction_id'];
+        const isTool = s.attributes[OP] === 'execute_tool';
+        if ((!iid && !isTool) || !isFirstSpan(s)) continue;
+        const inv = isInvoke(s) ? s : invocationOf(s);
+        if (!inv) continue;
+        const g = groups.get(inv);
+        if (iid) g.interactionIds.add(iid);
+        if (isTool) inc(g.tools, toolDisplayName(s.attributes[TOOL] || s.name, resolveName));
+      }
     }
 
     const modelOf = c => c.requestModel || c.responseModel || 'unknown';
@@ -1592,6 +1610,14 @@
     const finishReasons = {};
     let unassignableTurns = 0;
     const invocations = [...groups.values()].map(g => {
+      if (!includeDetails) {
+        let callNanoAiu, callsWithCredits = 0;
+        for (const c of g.calls) {
+          callNanoAiu = addOpt(callNanoAiu, c.nanoAiu);
+          if (c.nanoAiu !== undefined) callsWithCredits++;
+        }
+        return Object.assign(g, { callNanoAiu, callsWithCredits });
+      }
       const byStart = (x, y) => (x.start ?? Infinity) - (y.start ?? Infinity);
       g.calls.sort(byStart);
       g.auto.sort(byStart);
@@ -1699,6 +1725,8 @@
       cost.nanoAiu = addOpt(cost.nanoAiu, call.nanoAiu);
       if (call.nanoAiu === undefined) cost.partial = true;
     }
+
+    if (!includeDetails) return { cost };
 
     const linked = invocations.filter(g => g.linked && g.calls.length);
     let switchesBetweenInvocations = 0;
@@ -1876,20 +1904,11 @@
     return observedTurns;
   }
 
-  /**
-   * Builds dashboard-ready statistics from normalized records.
-   * @param {object[]} allRecords output of parseJsonl().records
-   * @param {{ sessionId?: string, sessionIds?: Set<string>, knownNames?: string[], callRecords?: Set<object>,
-   *   timelineWindow?: { bucketMs: number, boundaries: number[] } }} [options]
-   *   `sessionId` filters sessions; `knownNames` are extra plain names used to resolve sha256-hashed names.
-   *   `callRecords` limits model and tool call statistics to the selected records, without aggregate call fallbacks.
-   *   `timelineWindow` supplies ordered bucket boundaries (including the exclusive end); it does not limit summary totals.
-   */
-  function analyze(allRecords, options) {
-    const opts = options || {};
-    const { sessionId, sessionIds } = opts;
+  /** Applies the same session selection rules used by the dashboard analyzer. */
+  function analysisRecords(allRecords, options) {
+    const { sessionId, sessionIds } = options || {};
     const sessionOf = (sessionId || sessionIds) && sessionResolver(allRecords);
-    const records = sessionOf
+    return sessionOf
       ? allRecords.filter(r => {
         if (!sessionIds && (r.kind === 'lostSpan' || r.kind === 'unknown')) return true;
         if (!r.resource) return false;
@@ -1897,20 +1916,12 @@
         return (!sessionIds || sessionIds.has(id)) && (!sessionId || sessionId === id);
       })
       : allRecords;
+  }
 
+  function analyzeInventoryRecords(records, aggregated) {
     const logs = records.filter(r => r.kind === 'log');
     const spans = records.filter(r => r.kind === 'span');
     const metricPoints = records.filter(r => r.kind === 'metric');
-    const lostSpans = records.filter(r => r.kind === 'lostSpan').length;
-    const unknown = records.filter(r => r.kind === 'unknown').length;
-    const metricExportLines = new Set(metricPoints.map(m => m.line)).size;
-
-    // --- time range
-    const timeRange = recordTimeRange(records);
-    const { start: minT, end: maxT } = timeRange || {};
-    const hasTime = !!timeRange;
-
-    // --- catalogs (what is in this file?)
     const eventCatalog = new Map();
     for (const l of logs) catalogAdd(eventCatalog, l.name, l.attributes);
     const spanCatalog = new Map();
@@ -1923,7 +1934,6 @@
       const e = catalogAdd(metricCatalogMap, m.name, m.attributes, { type: m.type, unit: m.unit, description: m.description, series: new Set() });
       e.series.add(stableKey(m.resource) + stableKey(m.attributes));
     }
-    const aggregated = [...aggregateMetrics(metricPoints).values()];
     const metricTotals = {};
     for (const a of aggregated) {
       const t = metricTotals[a.name] || (metricTotals[a.name] = { type: a.type, unit: a.unit, value: undefined });
@@ -1939,6 +1949,57 @@
         if (!resourceAttrs[k]) resourceAttrs[k] = new Set();
         if (resourceAttrs[k].size < 5) resourceAttrs[k].add(sampleValue(v));
       }
+    }
+
+    return {
+      resourceAttributes: Object.fromEntries(Object.entries(resourceAttrs).map(([k, v]) => [k, [...v]])),
+      catalogs: {
+        events: finalizeCatalog(eventCatalog),
+        metrics: metricCatalog,
+        spans: finalizeCatalog(spanCatalog).map(e => Object.assign(e, { avgMs: e.count ? e.totalMs / e.count : undefined })),
+      },
+    };
+  }
+
+  function analyzeInventory(allRecords, options) {
+    const records = analysisRecords(allRecords, options);
+    const metricPoints = records.filter(r => r.kind === 'metric');
+    return analyzeInventoryRecords(records, [...aggregateMetrics(metricPoints).values()]);
+  }
+
+  /**
+   * Builds dashboard-ready statistics from normalized records.
+   * @param {object[]} allRecords output of parseJsonl().records
+   * @param {{ sessionId?: string, sessionIds?: Set<string>, knownNames?: string[], callRecords?: Set<object>,
+   *   timelineWindow?: { bucketMs: number, boundaries: number[] }, includeInventory?: boolean }} [options]
+   *   `sessionId` filters sessions; `knownNames` are extra plain names used to resolve sha256-hashed names.
+   *   `callRecords` limits model and tool call statistics to the selected records, without aggregate call fallbacks.
+   *   `timelineWindow` supplies ordered bucket boundaries (including the exclusive end); it does not limit summary totals.
+   *   Set `includeInventory` to false to defer catalogs and resource attributes until they are requested.
+   */
+  function analyze(allRecords, options) {
+    const opts = options || {};
+    const { sessionId, sessionIds } = opts;
+    const records = analysisRecords(allRecords, opts);
+
+    const logs = records.filter(r => r.kind === 'log');
+    const spans = records.filter(r => r.kind === 'span');
+    const metricPoints = records.filter(r => r.kind === 'metric');
+    const lostSpans = records.filter(r => r.kind === 'lostSpan').length;
+    const unknown = records.filter(r => r.kind === 'unknown').length;
+    const metricExportLines = new Set(metricPoints.map(m => m.line)).size;
+
+    // --- time range
+    const timeRange = recordTimeRange(records);
+    const { start: minT, end: maxT } = timeRange || {};
+    const hasTime = !!timeRange;
+
+    // --- aggregates used by the dashboard analysis
+    const aggregated = [...aggregateMetrics(metricPoints).values()];
+    const metricTotals = {};
+    for (const a of aggregated) {
+      const t = metricTotals[a.name] || (metricTotals[a.name] = { type: a.type, unit: a.unit, value: undefined });
+      t.value = mergeValue(t.value, a.value, a.type);
     }
 
     // --- LLM usage (prefer per-call events, then spans, then aggregate metrics). Services that emit events also emit
@@ -2245,13 +2306,15 @@
     let fusion = null;
     const cost = { nanoAiu: undefined, partial: lostSpans > 0 };
     for (const [id, group] of costGroups) {
-      const detail = analyzeFusion(group.logs.concat(group.spans), group.logs, group.spans, resolveName);
+      const detail = analyzeFusion(group.logs.concat(group.spans), group.logs, group.spans, resolveName, {
+        includeDetails: !!sessionId && sessionId !== NO_SESSION_ID && id === sessionId,
+      });
       if (opts.sessionId && opts.sessionId !== NO_SESSION_ID && id === opts.sessionId) fusion = detail;
       cost.nanoAiu = addOpt(cost.nanoAiu, detail.cost.nanoAiu);
       cost.partial ||= detail.cost.partial;
     }
 
-    return {
+    const result = {
       summary: {
         records: records.length,
         logs: logs.length,
@@ -2275,12 +2338,6 @@
       },
       sources: { llm: llmSource, tools: toolSource },
       sessions,
-      resourceAttributes: Object.fromEntries(Object.entries(resourceAttrs).map(([k, v]) => [k, [...v]])),
-      catalogs: {
-        events: finalizeCatalog(eventCatalog),
-        metrics: metricCatalog,
-        spans: finalizeCatalog(spanCatalog).map(e => Object.assign(e, { avgMs: e.count ? e.totalMs / e.count : undefined })),
-      },
       llm: { byModel: Object.values(byModel).sort((a, b) => b.calls - a.calls), usageCalls, finishReasons, errors: llmErrors, latency },
       timeline: { bucketMs, buckets: timeline },
       tools: { list: toolList, errors: toolErrors },
@@ -2293,6 +2350,7 @@
       edits,
       errors,
     };
+    return opts.includeInventory === false ? result : Object.assign(result, analyzeInventoryRecords(records, aggregated));
   }
 
   /** Convenience: parse + analyze in one go. */
@@ -2318,5 +2376,5 @@
     return Number.isFinite(start) ? { start, end } : undefined;
   }
 
-  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel, countDistribution, recordTimeRange, timelineBucketIndex };
+  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeInventory, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel, countDistribution, recordTimeRange, timelineBucketIndex };
 });
