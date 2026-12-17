@@ -274,6 +274,17 @@ test('folds reordered attributes as one series and leaves gauge readings unfolde
   assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
 });
 
+test('does not fold zero-start series that share a total with missing-start points', () => {
+  const metric = (value, startTime) => ({ type: 'metric', name: 'count', resource: { attributes: { 'service.name': 'github-copilot' } },
+    dataPoints: [{ attributes: {}, value, endTime: [1750000060, 0], ...(startTime ? { startTime } : {}) }] });
+  const objects = [metric(1, [0, 0]), metric(2), metric(3, [0, 0])];
+  const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+  const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+  assert.equal(records.length, 3);
+  assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+  assert.equal([...P.aggregateMetrics(records).values()][0].value, 3);
+});
+
 test('deduplicates cumulative metrics across exports and sums across windows', () => {
   const other = { _rawAttributes: [['service.name', 'copilot-chat'], ['session.id', 'win-2']] };
   const attrs = { 'gen_ai.tool.name': 'read_file', success: true };

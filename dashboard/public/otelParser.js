@@ -439,7 +439,9 @@
       return key;
     };
     return function fold(r) {
-      if (r.kind !== 'metric' || r.temporality === 'delta' || r.type === 'gauge' || !Number.isFinite(r.start) || !Number.isFinite(r.end)) return false;
+      // aggregateMetrics reads missing times as 0, so folding only points with a nonzero start and positive end keeps
+      // unfolded points out of folded series; moving a folded point ahead of them could change the tie-break.
+      if (r.kind !== 'metric' || r.temporality === 'delta' || r.type === 'gauge' || !Number.isFinite(r.start) || r.start === 0 || !Number.isFinite(r.end) || !(r.end > 0)) return false;
       const key = r.name + '|' + keyOf(r.resource) + '|' + keyOf(r.attributes) + '|' + r.start;
       const kept = series.get(key);
       if (!kept) {
