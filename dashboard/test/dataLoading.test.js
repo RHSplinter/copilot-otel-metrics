@@ -534,14 +534,14 @@ test('Sessions by client charts a resumed session at its first activity on each 
   const ui = dashboard({ charts: realCharts() });
   await select(ui, localFile('resumed.jsonl', data));
   const chart = ui.get('clientSide').innerHTML;
-  assert.match(chart, /VS Code \(agent host\) \(1\)/);
-  assert.match(chart, /Copilot CLI \(1\)/);
-  assert.doesNotMatch(chart, /GitHub Copilot app| \+ /);
+  assert.match(chart, /VS Code \(Agent Host\) \(1\)/);
+  assert.match(chart, /GitHub Copilot CLI \(1\)/);
+  assert.doesNotMatch(chart, /GitHub Copilot App| \+ /);
   const labels = [...chart.matchAll(/class="col"[^>]+aria-label="([^"]+)"/g)].map(match => match[1]);
   const day = n => date(n).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   assert.equal(labels.length, 3);
-  assert.ok(labels[0].startsWith(day(2) + ', ') && labels[0].includes('VS Code (agent host): 1'));
-  assert.ok(labels[2].startsWith(day(4) + ', ') && labels[2].includes('Copilot CLI: 1'));
+  assert.ok(labels[0].startsWith(day(2) + ', ') && labels[0].includes('VS Code (Agent Host): 1'));
+  assert.ok(labels[2].startsWith(day(4) + ', ') && labels[2].includes('GitHub Copilot CLI: 1'));
   assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
   assert.equal(ui.get('clientChartDescription').hidden, false);
 
@@ -549,8 +549,39 @@ test('Sessions by client charts a resumed session at its first activity on each 
   ui.get('sessionFilter').change();
   assert.equal(ui.get('clientChartDescription').hidden, true);
   const table = ui.get('clientOverview').innerHTML.replace(/ class=""/g, '');
-  assert.match(table, /VS Code \(agent host\)<\/td><td>github-copilot<\/td><td>1\.0\.125/);
-  assert.match(table, /Copilot CLI<\/td><td>github-copilot<\/td><td>1\.0\.128/);
+  assert.match(table, /VS Code \(Agent Host\)<\/td><td>github-copilot<\/td><td>1\.0\.125/);
+  assert.match(table, /GitHub Copilot CLI<\/td><td>github-copilot<\/td><td>1\.0\.128/);
+});
+
+test('carries app client evidence across conversations from the same runtime instance', async () => {
+  const resource = { attributes: { 'service.name': 'github-copilot', 'service.instance.id': 'app-instance' } };
+  const cli = { attributes: { 'service.name': 'github-copilot', 'service.instance.id': 'cli-instance' } };
+  const span = (traceId, spanId, conversation, name, attributes = {}, res = resource) => JSON.stringify({
+    type: 'span', traceId, spanId, name, kind: 0,
+    startTime: [1796198392, 0], endTime: [1796198393, 0], resource: res,
+    attributes: { 'gen_ai.conversation.id': conversation, ...attributes },
+  });
+  const data = [
+    span('app-trace', 'provision', 'app-source', 'session.provisioning'),
+    span('app-trace', 'source-turn', 'app-source', 'invoke_agent copilot', { 'gen_ai.operation.name': 'invoke_agent' }),
+    span('resume-trace', 'resume-turn', 'resumed-app', 'invoke_agent copilot', { 'gen_ai.operation.name': 'invoke_agent' }),
+    span('cli-trace', 'cli-turn', 'cli-session', 'invoke_agent copilot', { 'gen_ai.operation.name': 'invoke_agent' }, cli),
+  ].join('\n');
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('clients.jsonl', data));
+  assert.deepEqual(Object.fromEntries(ui.window.__analysis.sessions.map(s => [s.id, s.client])), {
+    'app-source': 'GitHub Copilot App',
+    'resumed-app': 'GitHub Copilot App',
+    'cli-session': 'GitHub Copilot CLI',
+  });
+  assert.match(ui.get('clientSide').innerHTML, /GitHub Copilot App \(2\)/);
+  assert.match(ui.get('clientSide').innerHTML, /GitHub Copilot CLI \(1\)/);
+
+  ui.get('sessionFilter').value = 'resumed-app';
+  ui.get('sessionFilter').change();
+  const { sessions, summary } = ui.window.__analysis;
+  assert.deepEqual(sessions.map(s => [s.id, s.client]), [['resumed-app', 'GitHub Copilot App']]);
+  assert.equal(summary.records, 1);
 });
 
 test('empty sessions do not affect the picker, KPI, or client chart, but their telemetry is retained', async () => {
@@ -582,7 +613,7 @@ test('empty sessions do not affect the picker, KPI, or client chart, but their t
   assert.doesNotMatch(sel.innerHTML, /value="(?:probe|non-copilot)"/);
   assert.match(sel.innerHTML, /All sessions \(1\)[\s\S]*value="real"/);
   assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
-  assert.match(ui.get('clientSide').innerHTML, /GitHub Copilot app \(1\)/);
+  assert.match(ui.get('clientSide').innerHTML, /GitHub Copilot App \(1\)/);
   assert.doesNotMatch(ui.get('clientSide').innerHTML, /VS Code \(Copilot Chat\)/);
   const { sessions, summary } = ui.window.__analysis;
   assert.deepEqual(sessions.map(s => [s.id, s.empty]).sort(), [['non-copilot', true], ['probe', true], ['real', false]]);
