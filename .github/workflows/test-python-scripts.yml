@@ -1,0 +1,46 @@
+name: Test Python scripts
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - '.github/workflows/test-python-scripts.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - '.github/workflows/test-python-scripts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test Python scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.x'
+
+      - name: Run tests
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/python-script-tests.log"
+          status=0
+          python -B -m unittest discover -s scripts -v 2>&1 | tee "$log" || status=$?
+          ran=$(grep -E '^Ran [0-9]+ tests?' "$log" || echo 'No test summary found.')
+          result=$(tail -n 1 "$log")
+          if [ "$status" -eq 0 ]; then
+            printf '**Python script tests passed:** %s (%s)\n' "$ran" "$result" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '**Python script tests failed:** %s (%s)\n' "$ran" "$result" >> "$GITHUB_STEP_SUMMARY"
+            grep -E '^(FAIL|ERROR):' "$log" | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          exit "$status"
