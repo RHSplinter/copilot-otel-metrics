@@ -121,7 +121,9 @@ from the source code. `recordMetric` → histogram, `incrementCounter` → count
 Metrics use **cumulative** temporality (SDK enum `aggregationTemporality: 1`). To get totals the parser keeps the
 latest point per *(resource, metric, attributes, startTime)* and sums across resources (windows/restarts) of the same
 service: `service.name` plus `service.namespace` when set, so the CLI and the VS Code agent host (both
-`github-copilot`) stay separate. Agent invocations combine `copilot_chat.agent.invocation.duration` (services that emit it) with
+`github-copilot`) stay separate. Earlier points of a series are folded into one record while the file is read, keeping
+their count, export lines and earliest end time for record counts and first-activity dates. Agent invocations combine
+`copilot_chat.agent.invocation.duration` (services that emit it) with
 `invoke_agent` spans from other services (the CLI); unnamed main-agent CLI spans are listed as `Copilot CLI`.
 Delta-temporality points, if present, are summed directly.
 

@@ -422,10 +422,47 @@
     };
   }
 
+  /**
+   * Cumulative exports repeat every series' running total, and totals only use the latest point (see aggregateMetrics).
+   * Later points of a series are folded into the record of its first point, so record order is unchanged. Folded records
+   * keep non-enumerable `lines` (all observation line numbers) and `firstEnd` (earliest observation end), so counts and
+   * activity dates match the unfolded points. Points need interned resource/attributes and finite times to be folded.
+   */
+  function createMetricFolder() {
+    const series = new Map();
+    return function fold(r) {
+      if (r.kind !== 'metric' || r.temporality === 'delta' || !Number.isFinite(r.start) || !Number.isFinite(r.end)) return false;
+      let byAttributes = series.get(r.resource);
+      if (!byAttributes) series.set(r.resource, byAttributes = new Map());
+      let byName = byAttributes.get(r.attributes);
+      if (!byName) byAttributes.set(r.attributes, byName = new Map());
+      const key = r.name + '|' + r.start;
+      const kept = byName.get(key);
+      if (!kept) {
+        byName.set(key, r);
+        return false;
+      }
+      if (!kept.lines) {
+        Object.defineProperties(kept, {
+          lines: { value: [kept.line], writable: true },
+          firstEnd: { value: kept.end, writable: true },
+        });
+      }
+      kept.lines.push(r.line);
+      if (r.end < kept.firstEnd) kept.firstEnd = r.end;
+      if (r.end >= kept.end) Object.assign(kept, r); // Same tie-break as aggregateMetrics: the later point wins.
+      return true;
+    };
+  }
+
+  /** Number of exported points a (possibly folded) record represents. */
+  const observationCount = r => (r.lines ? r.lines.length : 1);
+
   function createJsonlParser() {
     const records = [];
     const errors = [];
     const compact = createInterner();
+    const fold = createMetricFolder();
     let lines = 0, line = 0;
     let fragments = [];
     let documentState = null;
@@ -470,7 +507,7 @@
         errors.push({ line, message: `Invalid OTel record: ${error.message}` });
         return;
       }
-      for (const r of normalized) records.push(compact(r));
+      for (const r of normalized) if (!fold(compact(r))) records.push(r);
     }
 
     return {
@@ -688,13 +725,13 @@
     return s.length > 80 ? s.slice(0, 77) + '…' : s;
   }
 
-  function catalogAdd(catalog, name, attributes, extra) {
+  function catalogAdd(catalog, name, attributes, extra, count = 1) {
     let entry = catalog.get(name);
     if (!entry) {
       entry = Object.assign({ name, count: 0, attributes: new Map() }, extra || {});
       catalog.set(name, entry);
     }
-    entry.count++;
+    entry.count += count;
     for (const [k, v] of Object.entries(attributes || {})) {
       let a = entry.attributes.get(k);
       if (!a) { a = { key: k, type: Array.isArray(v) ? 'array' : typeof v, samples: new Set() }; entry.attributes.set(k, a); }
@@ -877,7 +914,8 @@
         s = { id, cli: id !== NO_SESSION_ID && !r.resource['session.id'], serviceName: r.resource['service.name'], serviceVersion: r.resource['service.version'], first: undefined, firstActivity: undefined, last: undefined, records: 0, active: false, repos: {}, branches: {}, files: {}, skills: {}, tags: [], fusion: { signature: 0, legacy: [] }, clients: new Map(), sdkHost: false };
         sessions.set(id, s);
       }
-      s.records++;
+      const observations = observationCount(r);
+      s.records += observations;
       const client = baseClient(r.resource || {});
       if (!s.serviceName) s.serviceName = r.resource['service.name'];
       if (!s.serviceVersion) s.serviceVersion = r.resource['service.version'];
@@ -892,12 +930,12 @@
       const t = r.time ?? r.start ?? r.end;
       const end = r.time ?? r.end ?? r.start;
       // A cumulative metric's start is its collection epoch, not the time of this observation.
-      const activity = r.kind === 'metric' ? end : t;
+      const activity = r.kind === 'metric' ? r.firstEnd ?? end : t;
       const hasActivityTime = !lifecycle && id !== NO_SESSION_ID && Number.isFinite(activity);
       if (client) {
         let c = s.clients.get(client);
         if (!c) s.clients.set(client, c = { serviceNames: new Set(), versions: new Set(), first: undefined, firstActivity: undefined, last: undefined, records: 0 });
-        c.records++;
+        c.records += observations;
         if (r.resource['service.name']) c.serviceNames.add(r.resource['service.name']);
         if (r.resource['service.version']) c.versions.add(r.resource['service.version']);
         if (Number.isFinite(t)) c.first = c.first === undefined ? t : Math.min(c.first, t);
@@ -1931,7 +1969,7 @@
     }
     const metricCatalogMap = new Map();
     for (const m of metricPoints) {
-      const e = catalogAdd(metricCatalogMap, m.name, m.attributes, { type: m.type, unit: m.unit, description: m.description, series: new Set() });
+      const e = catalogAdd(metricCatalogMap, m.name, m.attributes, { type: m.type, unit: m.unit, description: m.description, series: new Set() }, observationCount(m));
       e.series.add(stableKey(m.resource) + stableKey(m.attributes));
     }
     const metricTotals = {};
@@ -1987,7 +2025,14 @@
     const metricPoints = records.filter(r => r.kind === 'metric');
     const lostSpans = records.filter(r => r.kind === 'lostSpan').length;
     const unknown = records.filter(r => r.kind === 'unknown').length;
-    const metricExportLines = new Set(metricPoints.map(m => m.line)).size;
+    const metricLines = new Set();
+    let metricPointCount = 0;
+    for (const m of metricPoints) {
+      if (m.lines) for (const line of m.lines) metricLines.add(line);
+      else metricLines.add(m.line);
+      metricPointCount += observationCount(m);
+    }
+    const metricExportLines = metricLines.size;
 
     // --- time range
     const timeRange = recordTimeRange(records);
@@ -2316,12 +2361,12 @@
 
     const result = {
       summary: {
-        records: records.length,
+        records: records.length - metricPoints.length + metricPointCount,
         logs: logs.length,
         spans: spans.length,
         lostSpans,
         metricExports: metricExportLines,
-        metricPoints: metricPoints.length,
+        metricPoints: metricPointCount,
         unknown,
         timeRange,
         sessions: sessions.filter(s => s.id !== NO_SESSION_ID && !s.empty).length,

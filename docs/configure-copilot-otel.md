@@ -50,3 +50,15 @@ Replace the example path with an absolute path in an existing directory, such as
 2. Drag `copilot-otel.jsonl` onto the dashboard or choose **Open telemetry export…**. The shell commands write to `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows and `~/.copilot/otel/copilot-otel.jsonl` on macOS and Linux. If you configured another path, select that file instead. You may need to show hidden folders in the file picker.
 
 The dashboard processes the file locally and doesn't need prompt or response content. Exports can contain sensitive metadata. Don't commit or share the raw file. See [the data schema](otel-data-schema.md) for what the dashboard reads.
+
+## Compact an export for metric totals
+
+Copilot periodically exports cumulative metrics even when their values haven't changed. The dashboard folds these repeated points while loading, so compaction isn't needed to view the export. To create a smaller copy to store or share, run the Python script from the repository root:
+
+```powershell
+python .\scripts\compact_otel_metrics.py "$HOME\.copilot\otel\copilot-otel.jsonl" "$HOME\.copilot\otel\copilot-otel-compacted.jsonl"
+```
+
+The script needs Python 3 and no third-party packages. It keeps the latest cumulative point per series and reset epoch for Copilot runtime and VS Code SDK file exports. Delta metrics, gauges, unsupported formats such as OTLP/JSON, spans, and logs are retained. The source is not edited, the destination must not exist, and its filesystem must support hard links for safe publication.
+
+An actively written file is read up to its starting size. New appends are excluded, an incomplete final line is skipped with a warning, and invalid JSON on a complete line prevents output. Open the new JSONL file normally in the dashboard. Keep the raw export for timelines and activity dates: dropping earlier metric points can change observation counts, time ranges, and first-activity dates. The compacted file still contains sensitive telemetry, including any captured content.

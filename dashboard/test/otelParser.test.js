@@ -228,11 +228,38 @@ test('stream parsing propagates read errors and cancels a pending read when abor
 
 test('shares repeated resources and metric attributes between records to bound memory', () => {
   const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');
-  const metrics = P.parseJsonl(fixture).records.filter(r => r.kind === 'metric' && r.name === 'copilot_chat.tool.call.count');
-  assert.ok(metrics.length > 1);
-  assert.ok(metrics.every(m => m.resource === metrics[0].resource && m.attributes === metrics[0].attributes));
-  assert.equal(metrics[0].resource['session.id'], 'win-abc');
+  const metrics = P.parseJsonl(fixture).records.filter(r => r.kind === 'metric' && r.resource['session.id'] === 'win-abc');
+  assert.ok(new Set(metrics.map(m => m.name)).size > 1);
+  assert.ok(metrics.every(m => m.resource === metrics[0].resource));
   assert.equal('buckets' in P.parseJsonl(fixture).records.find(r => r.type === 'histogram').value, false);
+});
+
+test('folds repeated cumulative points into the first record and keeps observation counts and activity dates', () => {
+  const attrs = { 'gen_ai.tool.name': 'read_file', success: true };
+  const delta = sdkSum('delta', 4, {}, 1750000060);
+  delta.scopeMetrics[0].metrics[0].aggregationTemporality = 0;
+  const objects = [
+    sdkSum('copilot_chat.tool.call.count', 5, attrs, 1750000120),
+    sdkLog('copilot_chat.tool.call', {}, 1750000100),
+    sdkSum('copilot_chat.tool.call.count', 3, attrs, 1750000060), // out of order: earlier observation
+    sdkSum('copilot_chat.tool.call.count', 6, attrs, 1750000120), // tie: the later line wins
+    delta, delta,
+  ];
+  const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+  const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+  assert.deepEqual(records.map(r => r.kind + ':' + r.name), ['metric:copilot_chat.tool.call.count', 'log:copilot_chat.tool.call', 'metric:delta', 'metric:delta']);
+  const [counter] = records;
+  assert.equal(counter.value, 6);
+  assert.equal(counter.line, 4);
+  assert.deepEqual(counter.lines, [1, 3, 4]);
+  assert.equal(counter.firstEnd, 1750000060000);
+  assert.equal(Object.keys(counter).includes('lines'), false, 'bookkeeping stays out of the record explorer JSON');
+  assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+
+  assert.deepEqual(P.listSessions(records), P.listSessions(unfolded));
+  const summary = ({ summary }) => summary;
+  assert.deepEqual(summary(P.analyze(records)), summary(P.analyze(unfolded)));
+  assert.deepEqual(P.analyzeInventory(records).catalogs.metrics, P.analyzeInventory(unfolded).catalogs.metrics);
 });
 
 test('deduplicates cumulative metrics across exports and sums across windows', () => {

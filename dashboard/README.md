@@ -20,14 +20,17 @@ contents from the selected file. The dashboard does not watch the file continuou
 
 ### Large exports
 
-The dashboard streams and decodes JSONL incrementally instead of buffering the entire raw file. Normalized records still
-remain in memory for analysis; a 1 GB export can require roughly 650–800 MB of JavaScript heap. Each individual JSONL
-line must fit in memory.
+The dashboard streams and decodes JSONL incrementally instead of buffering the entire raw file. Repeated cumulative
+metric points are folded while reading: each series keeps only its latest point, plus its observation count and earliest
+time, so totals, counts and session dates match the full export. Other normalized records remain in memory for analysis;
+a 1.5 GB export dominated by metric snapshots needs roughly 300 MB of JavaScript heap. Each individual JSONL line must
+fit in memory.
 
 ## Read the dashboard
 
 - Open **Record explorer** to filter raw telemetry by name or attribute value. Its records are rendered on demand;
-  open the panel before using Browser Find to search their JSON.
+  open the panel before using Browser Find to search their JSON. Cumulative metrics appear once per series, with their
+  latest value.
 - **Current month** is the default. It and the **Today**, **Last 7 days**, **Last 30 days**, and **Last 90 days** options
   show sessions whose first recorded activity falls in the selected period, using local calendar days and including today.
   Choose **All time** to remove the date filter.
@@ -65,7 +68,7 @@ line must fit in memory.
 - Select a specific session and choose **Download session** to save its OTel events, spans and metric points as JSONL.
   The download uses the already-loaded snapshot, so changes to the source file do not affect it, and can be reopened in
   the dashboard. It contains SDK-style records with the fields retained by the dashboard, not original exporter envelopes,
-  histogram buckets or exemplars. Unassigned telemetry, including CLI metrics aggregated across sessions, is excluded
+  histogram buckets, exemplars or earlier snapshots of cumulative metrics. Unassigned telemetry, including CLI metrics aggregated across sessions, is excluded
   because it cannot be attributed to that session.
 - AI credits are Copilot's usage units. Any USD cost shown is an estimate based on `$0.01` per credit, not the amount
   billed. Don't add parent and subagent usage together: parent totals may already include subagent usage. **Turns** sums model
