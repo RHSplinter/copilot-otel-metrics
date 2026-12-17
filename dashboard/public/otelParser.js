@@ -1075,7 +1075,9 @@
     'list_gists', 'get_gist', 'get_copilot_space', 'list_copilot_spaces', 'assign_copilot_to_issue', 'get_teams', 'get_team_members',
     'list_starred_repositories', 'projects_list', 'projects_get', 'search_commits',
     // MCP servers contributed by Copilot CLI plugins / VS Code extensions
-    'computer-use', 'browser-use', 'pylance mcp server', 'NuGet',
+    'computer-use', 'browser-use', 'pylance mcp server', 'NuGet', 'Copilot Azure Resources Extension Tools',
+    // Microsoft Learn MCP server and Azure MCP tools
+    'microsoft-learn', 'microsoft_docs_search', 'microsoft_docs_fetch', 'microsoft_code_sample_search', 'documentation',
     // host-provided ("external") tools of Copilot apps
     'ask_user', 'task_complete', 'open_canvas', 'invoke_canvas_action', 'list_canvas_capabilities', 'create_session',
     'send_session_message', 'rename_session', 'rename_branch', 'create_pull_request', 'create_issue', 'render_widget',
@@ -1114,9 +1116,10 @@
           const n = t && (t.name || (t.function && t.function.name));
           if (typeof n !== 'string') continue;
           candidates.add(n);
-          // Copilot CLI exposes MCP tools as "<server>-<tool>"
-          const i = n.indexOf('-');
-          if (i > 0) { candidates.add(n.slice(0, i)); candidates.add(n.slice(i + 1)); }
+          // Copilot CLI exposes MCP tools as "<server>-<tool>" and VS Code as "mcp_<server>_<tool>"; either name may
+          // contain the separator, so try every split.
+          const sep = n.startsWith('mcp_') ? '_' : '-';
+          for (let i = n.indexOf(sep); i > 0; i = n.indexOf(sep, i + 1)) { candidates.add(n.slice(0, i)); candidates.add(n.slice(i + 1)); }
         }
       }
       for (const c of candidates) map.set(sha256Hex(c), c);

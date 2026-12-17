@@ -97,6 +97,22 @@ test('analyzes agents, skills, custom agents, hashed MCP servers and permissions
   assert.equal(priv2.resolved, true);
 });
 
+test('resolves hashed MCP names from tool definitions with separators in server and tool names', () => {
+  const defs = JSON.stringify([{ name: 'my-private-server-do_thing' }, { name: 'mcp_other_srv_list_items' }]);
+  const tool = `${sha('my-private-server')}/${sha('do_thing')}`;
+  const vsTool = `${sha('other_srv')}/${sha('list_items')}`;
+  const lines = [
+    span('chat', { 'gen_ai.operation.name': 'chat', 'gen_ai.tool.definitions': defs }),
+    span(`execute_tool ${tool}`, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': tool, 'github.copilot.tool.parameters.mcp_server_name_hash': sha('my-private-server') }),
+    span(`execute_tool ${vsTool}`, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': vsTool, 'github.copilot.tool.parameters.mcp_server_name_hash': sha('other_srv') }),
+  ];
+  const c = P.analyzeJsonl(jsonl(lines)).capabilities;
+  const server = c.mcp.servers.find(s => s.id === sha('my-private-server'));
+  assert.equal(server.name, 'my-private-server');
+  assert.deepEqual(server.tools.map(t => t.name), ['do_thing']);
+  assert.deepEqual(c.mcp.servers.find(s => s.id === sha('other_srv')).tools.map(t => t.name), ['list_items']);
+});
+
 test('groups opaque and synced VS Code host entries without double counting conversations', () => {
   const opaque = `vscode-agent-${'a'.repeat(40)}`;
   const synced = 'VS Code Synced Data:docs-review';
