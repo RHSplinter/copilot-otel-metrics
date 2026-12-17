@@ -99,8 +99,8 @@ button:disabled { opacity: 0.6; cursor: progress; }
 #clientOverview[hidden] + div { grid-column: 1 / -1; }
 
 /* Horizontal bars */
-.hbar { display: grid; grid-template-columns: minmax(70px, 200px) minmax(40px, 1fr) auto; gap: 6px 10px; align-items: center; }
-.hbar .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+.hbar { display: grid; grid-template-columns: fit-content(50%) minmax(40px, 1fr) auto; gap: 6px 10px; align-items: center; }
+.hbar .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
 .hbar .track { height: 14px; background: color-mix(in srgb, var(--fg) 6%, transparent); border-radius: 3px; display: flex; overflow: hidden; }
 .hbar .seg { height: 100%; }
 .hbar .tracks { display: flex; flex-direction: column; gap: 2px; }
