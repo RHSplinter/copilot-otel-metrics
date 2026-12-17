@@ -427,7 +427,8 @@
    * Later points of a series are folded into the record of its first point, so record order is unchanged. Folded records
    * keep non-enumerable `lines` (all observation line numbers) and `firstEnd` (earliest observation end), so counts and
    * activity dates match the unfolded points. Series use aggregateMetrics' canonical key; deltas and gauges (individual
-   * readings, not running totals) and points without finite times are never folded.
+   * readings, not running totals) and points without finite times are never folded. An unfolded point with the same
+   * key ends the series, so later points start a new record after it and aggregateMetrics' tie-break order is kept.
    */
   function createMetricFolder() {
     const series = new Map();
@@ -439,10 +440,13 @@
       return key;
     };
     return function fold(r) {
-      // aggregateMetrics reads missing times as 0, so folding only points with a nonzero start and positive end keeps
-      // unfolded points out of folded series; moving a folded point ahead of them could change the tie-break.
-      if (r.kind !== 'metric' || r.temporality === 'delta' || r.type === 'gauge' || !Number.isFinite(r.start) || r.start === 0 || !Number.isFinite(r.end) || !(r.end > 0)) return false;
-      const key = r.name + '|' + keyOf(r.resource) + '|' + keyOf(r.attributes) + '|' + r.start;
+      if (r.kind !== 'metric' || r.temporality === 'delta') return false;
+      // Matches aggregateMetrics, which reads a missing start as 0.
+      const key = r.name + '|' + keyOf(r.resource) + '|' + keyOf(r.attributes) + '|' + (r.start || 0);
+      if (r.type === 'gauge' || !Number.isFinite(r.start) || r.start === 0 || !Number.isFinite(r.end) || !(r.end > 0)) {
+        series.delete(key);
+        return false;
+      }
       const kept = series.get(key);
       if (!kept) {
         series.set(key, r);

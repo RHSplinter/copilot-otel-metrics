@@ -274,6 +274,25 @@ test('folds reordered attributes as one series and leaves gauge readings unfolde
   assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
 });
 
+test('a gauge sharing a cumulative series key ends folding so the original tie-break is kept', () => {
+  const metric = (value, dataPointType) => ({
+    descriptor: { name: 'shared', unit: '1' }, aggregationTemporality: 1, dataPointType,
+    dataPoints: [{ attributes: {}, startTime: [1750000000, 0], endTime: [1750000060, 0], value }],
+  });
+  const scope = (name, metrics) => ({ scope: { name }, metrics });
+  const batch = scopes => ({ resource, scopeMetrics: scopes });
+  for (const objects of [
+    [batch([scope('a', [metric(1, 3)])]), batch([scope('b', [metric(2, 2)])]), batch([scope('a', [metric(3, 3)])])],
+    [batch([scope('a', [metric(1, 3)]), scope('b', [metric(2, 2)]), scope('a', [metric(3, 3)])])],
+  ]) {
+    const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+    const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+    assert.deepEqual(records.map(r => r.value), [1, 2, 3]);
+    assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+    assert.equal([...P.aggregateMetrics(records).values()][0].value, 3);
+  }
+});
+
 test('does not fold zero-start series that share a total with missing-start points', () => {
   const metric = (value, startTime) => ({ type: 'metric', name: 'count', resource: { attributes: { 'service.name': 'github-copilot' } },
     dataPoints: [{ attributes: {}, value, endTime: [1750000060, 0], ...(startTime ? { startTime } : {}) }] });
