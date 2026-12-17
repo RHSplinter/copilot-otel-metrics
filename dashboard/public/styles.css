@@ -29,20 +29,24 @@ h3 { font-size: 13px; margin: 20px 0 8px; }
 code { font-family: var(--mono); font-size: 12px; }
 .muted { color: var(--muted); font-weight: normal; font-size: 12px; }
 
-.topbar { position: sticky; top: 0; z-index: 10; display: flex; justify-content: space-between; align-items: center; gap: 16px;
-  padding: 12px 24px; background: var(--card); border-bottom: 1px solid var(--border); }
-.title { flex: 1 0 300px; min-width: 0; }
+.topbar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  padding: 10px clamp(12px, 2.4vw, 24px); background: var(--card); border-bottom: 1px solid var(--border); }
+.topbar .title { flex: 1 1 19rem; min-width: 0; }
 #source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.controls { display: flex; gap: 10px; align-items: center; min-width: 0; }
-.controls > button, .controls > .button { flex-shrink: 0; white-space: nowrap; }
-.controls > .button { text-decoration: none; }
-.controls label { display: flex; gap: 6px; align-items: center; color: var(--muted); min-width: 0; }
-#sessionControls { white-space: nowrap; }
-#sessionFilter { min-width: 0; max-width: min(35vw, 640px); text-overflow: ellipsis; }
-@media (max-width: 1100px) {
-  .topbar, .controls { flex-wrap: wrap; }
-  .title { flex-shrink: 1; }
-  #sessionFilter { max-width: 60vw; }
+.controls, #sessionControls, .file-actions, .wrapped-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.controls { flex: 2 1 30rem; flex-wrap: wrap; justify-content: flex-end; }
+.controls:has(#sessionControls[hidden]) { flex: 0 1 auto; }
+#sessionControls { flex: 1 1 17rem; max-width: 46rem; }
+#periodFilter { flex: none; }
+#sessionFilter { flex: 1 1 0; width: 0; min-width: 0; text-overflow: ellipsis; }
+.file-actions, .wrapped-actions { flex-wrap: wrap; max-width: 100%; }
+.wrapped-actions:not(:has(> :not([hidden]))) { display: none; }
+.controls :is(button, .button) { flex: none; white-space: nowrap; }
+.controls :is(select, button, .button) { min-height: 2rem; }
+.controls .button { display: inline-flex; align-items: center; }
+.button { text-decoration: none; }
+@media (max-width: 36rem) {
+  .controls { justify-content: flex-start; }
 }
 select, input[type=search], button, .button {
   background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; font: inherit; }
@@ -52,6 +56,9 @@ button:hover, .button:hover { border-color: var(--accent); }
 main { padding: 20px 24px 60px; max-width: 1600px; margin: 0 auto; }
 body.dragging main { outline: 2px dashed var(--accent); outline-offset: -8px; }
 .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px; min-width: 0; }
+.wrapped-promo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.wrapped-promo h2 { margin-bottom: 4px; }
+.wrapped-promo p { margin: 0; }
 .debug-panel > summary { cursor: pointer; }
 .debug-panel > summary h2 { display: inline; margin: 0; }
 .debug-panel[open] > summary { margin-bottom: 12px; }

@@ -6,7 +6,7 @@ export. It is a static app: there is no installation, build, server, or telemetr
 
 ## Open an export
 
-Open [`public/index.html`](public/index.html) in a browser, or use the [deployed GitHub Pages dashboard](https://rhsplinter.github.io/copilot-otel-metrics). Drop a `.jsonl` export onto the page or choose `Open JSONL…`. 
+Open [`public/index.html`](public/index.html) in a browser, or use the [deployed GitHub Pages dashboard](https://rhsplinter.github.io/copilot-otel-metrics). Drop a `.jsonl` export onto the page or choose **Open telemetry export…**.
 Use a `.jsonl` file with one complete JSON object per line, not a `.json` document. If some lines contain invalid JSON or malformed OTel records, the dashboard reports how many it skipped and analyzes the remaining records.
 Multiline JSON documents renamed to `.jsonl` and unsupported non-telemetry files return the dashboard to its start page with an error explaining why the file was rejected, rather than empty charts. Previously loaded data and the remembered file are cleared.
 To create an export, follow the [Copilot OTel setup guide](../docs/configure-copilot-otel.md). 
@@ -28,15 +28,21 @@ line must fit in memory.
 
 - Use **Record explorer** to filter raw telemetry by name or attribute value. Browser Find can also unfold collapsed
   records when their JSON contains a match.
-- **All sessions** combines the available session data. Use **Window / session** to filter to one VS Code window or Copilot
-  CLI conversation. Some metrics have no session identifier and remain aggregated across sessions.
+- **All time** is the default. Choose **Today**, **Last 7 days**, **Last 30 days**, **Last 90 days**, or **Current month**
+  to show sessions whose first recorded activity falls in that period. These use local calendar days and include today.
+  The dashboard keeps each matching session's full telemetry; the dates next to the file name still describe the whole export.
+- **All sessions** combines the sessions in the selected period. Use the session dropdown to narrow the dashboard to one VS Code
+  window or Copilot conversation.
 - **Unassigned telemetry (across sessions)** is a separate selector option for records without a session identifier, not
-  an additional session. Its coverage can span the whole export; these records remain included in **All sessions**.
+  an additional session. Its coverage can span the whole export; these records are included only with **All time**.
 - Session dates use the first recorded activity, excluding provisioning/startup spans. **First seen** retains the earliest
   telemetry timestamp, which can precede the first turn. **Activity span** is elapsed time, not continuous working time.
 - **Sessions by client** counts each non-empty session once per client at its first recorded use there. The **Sessions**
-  counter counts it only once, even if it spans multiple clients. The chart uses local calendar days, switching to weekly
-  bars for ranges longer than 60 days. **Activity over time** uses UTC boundaries. Both charts group weeks Monday through Sunday.
+  counter counts it only once, even if it spans multiple clients. With **All sessions** selected, **Today** gives both
+  charts the same local hourly buckets, and **Last 7 days** gives both the same seven local calendar days. Activity
+  outside those chart windows still counts in the matching sessions' totals. For other periods, **Sessions by client**
+  uses local calendar days, switching to weekly bars for ranges longer than 60 days, while **Activity over time** uses
+  UTC boundaries. Both headings show the time covered by each bar, and both charts group weeks Monday through Sunday.
 - The KPIs and charts summarize recorded activity: activity over time, tokens and calls by model, latency, finish reasons,
   errors, tools, agents, skills, MCP servers, permissions, prompt sources and agent modes, skill triggers, session
   aborts, and edits. These reflect what the selected harness
@@ -71,7 +77,7 @@ line must fit in memory.
   or `replace_string`), side by side when space allows. Each source shows the range of
   survival samples per delay; few samples make a point unreliable. Survival measures how much of an edit's text was
   kept, not whether it was correct.
-- **Data inventory** lists the telemetry found in the file. **Record explorer** lets you filter and inspect individual
+- **Data inventory** lists the telemetry in the current selection. **Record explorer** lets you filter and inspect individual
   records. Both debug sections are collapsed by default; expand their headings to view them. MCP names may appear as
   short hashes when the export does not contain enough information to resolve them.
 
@@ -80,8 +86,8 @@ Only the selected file handle is stored by supported browsers; the telemetry its
 
 ## Copilot Wrapped
 
-Select **Copilot Wrapped** in the header, or open `index.html#wrapped`, for a swipeable, music-tour themed summary of the
-loaded export. Each slide is one moment of "The Copilot World Tour":
+Select **Explore Copilot Wrapped** in the card above **Data inventory**, or open `index.html#wrapped`, for a swipeable,
+music-tour themed summary of the full export, regardless of the dashboard filters. Each slide is one moment of "The Copilot World Tour":
 
 | Slide | Shows |
 |---|---|

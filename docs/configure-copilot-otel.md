@@ -47,6 +47,6 @@ Replace the example path with an absolute path in an existing directory, such as
 ## Open the export in the dashboard
 
 1. Send a prompt in a new Copilot session and wait for the response. If the file hasn't appeared yet, give the exporter time to write. For the CLI, exit the session to let it flush.
-2. Drag `copilot-otel.jsonl` onto the dashboard or choose **Open JSONL…**. The shell commands write to `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows and `~/.copilot/otel/copilot-otel.jsonl` on macOS and Linux. If you configured another path, select that file instead. You may need to show hidden folders in the file picker.
+2. Drag `copilot-otel.jsonl` onto the dashboard or choose **Open telemetry export…**. The shell commands write to `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows and `~/.copilot/otel/copilot-otel.jsonl` on macOS and Linux. If you configured another path, select that file instead. You may need to show hidden folders in the file picker.
 
 The dashboard processes the file locally and doesn't need prompt or response content. Exports can contain sensitive metadata. Don't commit or share the raw file. See [the data schema](otel-data-schema.md) for what the dashboard reads.
