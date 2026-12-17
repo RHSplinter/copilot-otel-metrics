@@ -426,20 +426,24 @@
    * Cumulative exports repeat every series' running total, and totals only use the latest point (see aggregateMetrics).
    * Later points of a series are folded into the record of its first point, so record order is unchanged. Folded records
    * keep non-enumerable `lines` (all observation line numbers) and `firstEnd` (earliest observation end), so counts and
-   * activity dates match the unfolded points. Points need interned resource/attributes and finite times to be folded.
+   * activity dates match the unfolded points. Series use aggregateMetrics' canonical key; deltas and gauges (individual
+   * readings, not running totals) and points without finite times are never folded.
    */
   function createMetricFolder() {
     const series = new Map();
+    const canonical = new WeakMap();
+    const keyOf = o => {
+      if (!isObject(o)) return stableKey(o);
+      let key = canonical.get(o);
+      if (key === undefined) canonical.set(o, key = stableKey(o));
+      return key;
+    };
     return function fold(r) {
-      if (r.kind !== 'metric' || r.temporality === 'delta' || !Number.isFinite(r.start) || !Number.isFinite(r.end)) return false;
-      let byAttributes = series.get(r.resource);
-      if (!byAttributes) series.set(r.resource, byAttributes = new Map());
-      let byName = byAttributes.get(r.attributes);
-      if (!byName) byAttributes.set(r.attributes, byName = new Map());
-      const key = r.name + '|' + r.start;
-      const kept = byName.get(key);
+      if (r.kind !== 'metric' || r.temporality === 'delta' || r.type === 'gauge' || !Number.isFinite(r.start) || !Number.isFinite(r.end)) return false;
+      const key = r.name + '|' + keyOf(r.resource) + '|' + keyOf(r.attributes) + '|' + r.start;
+      const kept = series.get(key);
       if (!kept) {
-        byName.set(key, r);
+        series.set(key, r);
         return false;
       }
       if (!kept.lines) {

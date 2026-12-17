@@ -262,6 +262,18 @@ test('folds repeated cumulative points into the first record and keeps observati
   assert.deepEqual(P.analyzeInventory(records).catalogs.metrics, P.analyzeInventory(unfolded).catalogs.metrics);
 });
 
+test('folds reordered attributes as one series and leaves gauge readings unfolded', () => {
+  const a = { 'gen_ai.tool.name': 'read_file', success: true };
+  const b = { success: true, 'gen_ai.tool.name': 'read_file' };
+  const gauge = sdkSum('gauge', 1, {}, 1750000060);
+  gauge.scopeMetrics[0].metrics[0].dataPointType = 2;
+  const objects = [sdkSum('count', 1, a, 1750000060), sdkSum('count', 2, b, 1750000060), sdkSum('count', 3, a, 1750000060), gauge, gauge];
+  const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+  const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+  assert.deepEqual(records.map(r => r.name + ':' + r.value), ['count:3', 'gauge:1', 'gauge:1']);
+  assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+});
+
 test('deduplicates cumulative metrics across exports and sums across windows', () => {
   const other = { _rawAttributes: [['service.name', 'copilot-chat'], ['session.id', 'win-2']] };
   const attrs = { 'gen_ai.tool.name': 'read_file', success: true };

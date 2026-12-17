@@ -39,6 +39,12 @@ def timestamp(value):
     return None
 
 
+def dashboard_ms(nanoseconds):
+    # Same double-precision milliseconds as the dashboard's toMs, so the same point wins in both.
+    seconds, fraction = divmod(nanoseconds, 1_000_000_000)
+    return seconds * 1000 + fraction / 1e6
+
+
 def resource_key(resource):
     if not isinstance(resource, dict) or resource.get("_asyncAttributesPending"):
         return None
@@ -98,7 +104,7 @@ def cumulative_points(metric, flat, implicit_cumulative):
         start, end = timestamp(point.get("startTime")), timestamp(point.get("endTime"))
         kind = point_kind(point_type, point.get("value"))
         if start is not None and end is not None and end >= start and kind is not None:
-            yield index, (metadata, kind, start, canonical(point["attributes"])), end
+            yield index, (metadata, kind, dashboard_ms(start), canonical(point["attributes"])), dashboard_ms(end)
 
 
 def process_record(record, visit, rewrite):

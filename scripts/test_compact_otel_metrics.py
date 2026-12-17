@@ -13,11 +13,11 @@ SDK_RESOURCE = {"_rawAttributes": [["service.name", "copilot-chat"], ["session.i
 SDK_SCOPE = {"name": "copilot-chat", "version": "1"}
 
 
-def point(value, end_ns=0, start=START, attributes=None):
+def point(value, end_ms=0, start=START, attributes=None):
     return {
         "attributes": {} if attributes is None else attributes,
         "startTime": [start, 0],
-        "endTime": [START + 3, end_ns],
+        "endTime": [START + 3, end_ms * 1_000_000],
         "value": value,
     }
 
@@ -64,7 +64,7 @@ class CompactionTest(unittest.TestCase):
         self.assertEqual((summary.input_bytes, summary.output_bytes), (len(raw), len(output)))
         return summary, output
 
-    def test_latest_by_exact_end_time_with_ties_resets_and_dimensions(self):
+    def test_latest_by_end_time_with_ties_resets_and_dimensions(self):
         keyed = {"region": "local", "worker": 1}
         other_epoch = point(7, start=START + 1, attributes=keyed)
         other_dimensions = point(0, attributes={"region": "local", "worker": 2})
@@ -78,6 +78,15 @@ class CompactionTest(unittest.TestCase):
         older, winner = map(json.loads, output.splitlines())
         self.assertEqual(older["dataPoints"], [other_epoch, other_dimensions])
         self.assertEqual(winner["dataPoints"], [winning_point])
+
+    def test_sub_millisecond_end_times_tie_like_the_dashboard(self):
+        earlier = flat(point(12))
+        earlier["dataPoints"][0]["endTime"][1] = 2
+        later = flat(point(99))
+        later["dataPoints"][0]["endTime"][1] = 1
+        summary, output = self.run_compaction(earlier, later)
+        self.assertEqual(summary.removed_points, 1)
+        self.assertEqual(output, line(later))
 
     def test_sdk_batches_drop_only_emptied_wrappers_and_keep_other_metadata(self):
         histogram = {"count": 3, "sum": 7, "min": 1, "max": 4, "buckets": {"counts": [2, 1]}}
