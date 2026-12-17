@@ -15,6 +15,7 @@ Review the top-level entries when updating this diagram.
 ├── AGENTS.md		← This file / Agents entry point
 ├── dashboard/		← Static web-app used to analyze GitHub Copilot OTel data
 ├── docs/			← Shared documentation (docs/README.md is the index)
+├── scripts/		← Helper scripts
 └── .github/		← instructions/, workflows/, copilot-instructions.md
 ```
 
@@ -22,6 +23,8 @@ Review the top-level entries when updating this diagram.
 
 From `dashboard/`:
 - `npm test` runs all test cases for the dashboard.
+
+From the repository root, `python -m unittest discover -s scripts` runs the Python tool tests.
 
 ## Development Guidelines
 

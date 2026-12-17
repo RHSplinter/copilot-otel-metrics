@@ -228,11 +228,106 @@ test('stream parsing propagates read errors and cancels a pending read when abor
 
 test('shares repeated resources and metric attributes between records to bound memory', () => {
   const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'sdk-file-exporter.jsonl'), 'utf8');
-  const metrics = P.parseJsonl(fixture).records.filter(r => r.kind === 'metric' && r.name === 'copilot_chat.tool.call.count');
-  assert.ok(metrics.length > 1);
-  assert.ok(metrics.every(m => m.resource === metrics[0].resource && m.attributes === metrics[0].attributes));
-  assert.equal(metrics[0].resource['session.id'], 'win-abc');
+  const metrics = P.parseJsonl(fixture).records.filter(r => r.kind === 'metric' && r.resource['session.id'] === 'win-abc');
+  assert.ok(new Set(metrics.map(m => m.name)).size > 1);
+  assert.ok(metrics.every(m => m.resource === metrics[0].resource));
   assert.equal('buckets' in P.parseJsonl(fixture).records.find(r => r.type === 'histogram').value, false);
+});
+
+test('folds repeated cumulative points into the first record and keeps observation counts and activity dates', () => {
+  const attrs = { 'gen_ai.tool.name': 'read_file', success: true };
+  const delta = sdkSum('delta', 4, {}, 1750000060);
+  delta.scopeMetrics[0].metrics[0].aggregationTemporality = 0;
+  const objects = [
+    sdkSum('copilot_chat.tool.call.count', 5, attrs, 1750000120),
+    sdkLog('copilot_chat.tool.call', {}, 1750000100),
+    sdkSum('copilot_chat.tool.call.count', 3, attrs, 1750000060), // out of order: earlier observation
+    sdkSum('copilot_chat.tool.call.count', 6, attrs, 1750000120), // tie: the later line wins
+    delta, delta,
+  ];
+  const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+  const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+  assert.deepEqual(records.map(r => r.kind + ':' + r.name), ['metric:copilot_chat.tool.call.count', 'log:copilot_chat.tool.call', 'metric:delta', 'metric:delta']);
+  const [counter] = records;
+  assert.equal(counter.value, 6);
+  assert.equal(counter.line, 4);
+  assert.deepEqual(counter.lines, [1, 3, 4]);
+  assert.equal(counter.firstEnd, 1750000060000);
+  assert.equal(Object.keys(counter).includes('lines'), false, 'bookkeeping stays out of the record explorer JSON');
+  assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+
+  assert.deepEqual(P.listSessions(records), P.listSessions(unfolded));
+  const summary = ({ summary }) => summary;
+  assert.deepEqual(summary(P.analyze(records)), summary(P.analyze(unfolded)));
+  assert.deepEqual(P.analyzeInventory(records).catalogs.metrics, P.analyzeInventory(unfolded).catalogs.metrics);
+});
+
+test('folds reordered attributes as one series and leaves gauge readings unfolded', () => {
+  const a = { 'gen_ai.tool.name': 'read_file', success: true };
+  const b = { success: true, 'gen_ai.tool.name': 'read_file' };
+  const gauge = sdkSum('gauge', 1, {}, 1750000060);
+  gauge.scopeMetrics[0].metrics[0].dataPointType = 2;
+  const objects = [sdkSum('count', 1, a, 1750000060), sdkSum('count', 2, b, 1750000060), sdkSum('count', 3, a, 1750000060), gauge, gauge];
+  const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+  const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+  assert.deepEqual(records.map(r => r.name + ':' + r.value), ['count:3', 'gauge:1', 'gauge:1']);
+  assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+});
+
+test('a gauge sharing a cumulative series key ends folding so the original tie-break is kept', () => {
+  const metric = (value, dataPointType) => ({
+    descriptor: { name: 'shared', unit: '1' }, aggregationTemporality: 1, dataPointType,
+    dataPoints: [{ attributes: {}, startTime: [1750000000, 0], endTime: [1750000060, 0], value }],
+  });
+  const scope = (name, metrics) => ({ scope: { name }, metrics });
+  const batch = scopes => ({ resource, scopeMetrics: scopes });
+  for (const objects of [
+    [batch([scope('a', [metric(1, 3)])]), batch([scope('b', [metric(2, 2)])]), batch([scope('a', [metric(3, 3)])])],
+    [batch([scope('a', [metric(1, 3)]), scope('b', [metric(2, 2)]), scope('a', [metric(3, 3)])])],
+  ]) {
+    const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+    const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+    assert.deepEqual(records.map(r => r.value), [1, 2, 3]);
+    assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+    assert.equal([...P.aggregateMetrics(records).values()][0].value, 3);
+  }
+});
+
+test('preserves instrument metadata and tie order when folding points with the same aggregation key', async () => {
+  const metric = (value, { type = 3, unit = '1', description = '', monotonic = true } = {}) => {
+    const obj = sdkSum('shared', value, {}, 1750000060);
+    const m = obj.scopeMetrics[0].metrics[0];
+    Object.assign(m.descriptor, { unit, description });
+    Object.assign(m, { dataPointType: type, isMonotonic: monotonic });
+    return obj;
+  };
+  for (const [metadata, value] of [
+    [{ type: 0 }, { count: 1, sum: 2 }],
+    [{ unit: 'ms' }, 2],
+    [{ description: 'other instrument' }, 2],
+    [{ monotonic: false }, 2],
+  ]) {
+    const objects = [metric(1), metric(value, metadata), metric(3), metric(4)];
+    const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+    const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+    const expected = [unfolded[0], unfolded[1], unfolded[3]];
+    assert.deepEqual(withoutLineNumbers(records), withoutLineNumbers(expected));
+    assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+    assert.deepEqual(P.analyzeInventory(records).catalogs.metrics, P.analyzeInventory(unfolded).catalogs.metrics);
+    const exported = await P.exportSessionJsonl(records, 'win-1');
+    assert.deepEqual(withoutLineNumbers(P.parseJsonl(exported.join('')).records), withoutLineNumbers(expected));
+  }
+});
+
+test('does not fold zero-start series that share a total with missing-start points', () => {
+  const metric = (value, startTime) => ({ type: 'metric', name: 'count', resource: { attributes: { 'service.name': 'github-copilot' } },
+    dataPoints: [{ attributes: {}, value, endTime: [1750000060, 0], ...(startTime ? { startTime } : {}) }] });
+  const objects = [metric(1, [0, 0]), metric(2), metric(3, [0, 0])];
+  const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+  const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+  assert.equal(records.length, 3);
+  assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+  assert.equal([...P.aggregateMetrics(records).values()][0].value, 3);
 });
 
 test('deduplicates cumulative metrics across exports and sums across windows', () => {
