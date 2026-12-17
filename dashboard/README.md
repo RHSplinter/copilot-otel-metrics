@@ -21,16 +21,17 @@ contents from the selected file. The dashboard does not watch the file continuou
 ### Large exports
 
 The dashboard streams and decodes JSONL incrementally instead of buffering the entire raw file. Repeated cumulative
-metric points are folded while reading: each series keeps only its latest point, plus its observation count and earliest
-time, so totals, counts and session dates match the full export. Other normalized records remain in memory for analysis;
+metric points are folded while reading: each run of matching points in a series keeps only its latest point, plus its
+observation count and earliest time. A change in instrument metadata starts a new run, preserving distinct readings
+without changing totals, counts or session dates. Other normalized records remain in memory for analysis;
 a 1.5 GB export dominated by metric snapshots needs roughly 300 MB of JavaScript heap. Each individual JSONL line must
 fit in memory.
 
 ## Read the dashboard
 
 - Open **Record explorer** to filter raw telemetry by name or attribute value. Its records are rendered on demand;
-  open the panel before using Browser Find to search their JSON. Cumulative metrics appear once per series, with their
-  latest value.
+  open the panel before using Browser Find to search their JSON. Folded cumulative metrics show the latest value
+  for each run of matching points.
 - **Current month** is the default. It and the **Today**, **Last 7 days**, **Last 30 days**, and **Last 90 days** options
   show sessions whose first recorded activity falls in the selected period, using local calendar days and including today.
   Choose **All time** to remove the date filter.

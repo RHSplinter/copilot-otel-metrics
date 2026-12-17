@@ -427,8 +427,8 @@
    * Later points of a series are folded into the record of its first point, so record order is unchanged. Folded records
    * keep non-enumerable `lines` (all observation line numbers) and `firstEnd` (earliest observation end), so counts and
    * activity dates match the unfolded points. Series use aggregateMetrics' canonical key; deltas and gauges (individual
-   * readings, not running totals) and points without finite times are never folded. An unfolded point with the same
-   * key ends the series, so later points start a new record after it and aggregateMetrics' tie-break order is kept.
+   * readings, not running totals) and points without finite times are never folded. An unfolded point or a change
+   * in instrument metadata ends the run for that key, preserving aggregateMetrics' tie-break order.
    */
   function createMetricFolder() {
     const series = new Map();
@@ -448,7 +448,8 @@
         return false;
       }
       const kept = series.get(key);
-      if (!kept) {
+      if (!kept || kept.type !== r.type || kept.unit !== r.unit || kept.description !== r.description
+          || kept.isMonotonic !== r.isMonotonic) {
         series.set(key, r);
         return false;
       }

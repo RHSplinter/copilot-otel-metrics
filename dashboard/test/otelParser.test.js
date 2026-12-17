@@ -293,6 +293,32 @@ test('a gauge sharing a cumulative series key ends folding so the original tie-b
   }
 });
 
+test('preserves instrument metadata and tie order when folding points with the same aggregation key', async () => {
+  const metric = (value, { type = 3, unit = '1', description = '', monotonic = true } = {}) => {
+    const obj = sdkSum('shared', value, {}, 1750000060);
+    const m = obj.scopeMetrics[0].metrics[0];
+    Object.assign(m.descriptor, { unit, description });
+    Object.assign(m, { dataPointType: type, isMonotonic: monotonic });
+    return obj;
+  };
+  for (const [metadata, value] of [
+    [{ type: 0 }, { count: 1, sum: 2 }],
+    [{ unit: 'ms' }, 2],
+    [{ description: 'other instrument' }, 2],
+    [{ monotonic: false }, 2],
+  ]) {
+    const objects = [metric(1), metric(value, metadata), metric(3), metric(4)];
+    const unfolded = objects.flatMap((o, i) => P.normalizeObject(o, i + 1));
+    const { records } = P.parseJsonl(objects.map(JSON.stringify).join('\n'));
+    const expected = [unfolded[0], unfolded[1], unfolded[3]];
+    assert.deepEqual(withoutLineNumbers(records), withoutLineNumbers(expected));
+    assert.deepEqual(P.aggregateMetrics(records), P.aggregateMetrics(unfolded));
+    assert.deepEqual(P.analyzeInventory(records).catalogs.metrics, P.analyzeInventory(unfolded).catalogs.metrics);
+    const exported = await P.exportSessionJsonl(records, 'win-1');
+    assert.deepEqual(withoutLineNumbers(P.parseJsonl(exported.join('')).records), withoutLineNumbers(expected));
+  }
+});
+
 test('does not fold zero-start series that share a total with missing-start points', () => {
   const metric = (value, startTime) => ({ type: 'metric', name: 'count', resource: { attributes: { 'service.name': 'github-copilot' } },
     dataPoints: [{ attributes: {}, value, endTime: [1750000060, 0], ...(startTime ? { startTime } : {}) }] });
