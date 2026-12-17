@@ -1054,13 +1054,13 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Hashed names (Copilot CLI reports MCP server / MCP tool / permission tool names as sha256(name))
+  // Hashed names (Copilot reports MCP server, MCP tool and host tool names as sha256(name))
   // ---------------------------------------------------------------------------
 
   const HASH_RE = /^[0-9a-f]{64}$/;
   const HASHED_TOOL_RE = /^([0-9a-f]{64})\/([0-9a-f]{64})$/;
   const OPAQUE_VSCODE_AGENT_RE = /^vscode-agent-[0-9a-f]{32,}$/;
-  // Well-known MCP server and tool names tried when resolving hashes (extend via options.knownNames).
+  // Well-known server and tool names tried when resolving hashes (extend via options.knownNames).
   const KNOWN_NAMES = [
     'github-mcp-server', 'github', 'GitHub', 'playwright', 'context7', 'io.github.upstash/context7', 'Azure MCP', 'azure',
     'microsoft-docs', 'microsoft.docs.mcp', 'fetch', 'filesystem', 'memory', 'sequential-thinking', 'git', 'time',
@@ -1075,12 +1075,18 @@
     'list_gists', 'get_gist', 'get_copilot_space', 'list_copilot_spaces', 'assign_copilot_to_issue', 'get_teams', 'get_team_members',
     'list_starred_repositories', 'projects_list', 'projects_get', 'search_commits',
     // MCP servers contributed by Copilot CLI plugins / VS Code extensions
-    'computer-use', 'browser-use', 'pylance mcp server', 'NuGet',
+    'computer-use', 'browser-use', 'pylance mcp server', 'NuGet', 'Copilot Azure Resources Extension Tools',
+    // Microsoft Learn MCP server and Azure MCP tools
+    'microsoft-learn', 'microsoft_docs_search', 'microsoft_docs_fetch', 'microsoft_code_sample_search', 'documentation',
     // host-provided ("external") tools of Copilot apps
     'ask_user', 'task_complete', 'open_canvas', 'invoke_canvas_action', 'list_canvas_capabilities', 'create_session',
     'send_session_message', 'rename_session', 'rename_branch', 'create_pull_request', 'create_issue', 'render_widget',
     'discover_widgets', 'list_projects', 'list_sessions_and_chats', 'get_sessions_status', 'get_session', 'navigate_to',
     'fork_session', 'archive_session', 'query_library', 'add_to_library',
+    'list_repositories', 'get_changes_overview', 'get_main_session_transcript', 'reply_and_resolve_review_thread',
+    'publish_chat_update',
+    // VS Code browser tools
+    'navigatePage', 'openBrowserPage', 'runPlaywrightCode', 'screenshotPage',
   ];
 
   function parseList(v) {
@@ -1090,7 +1096,7 @@
   }
 
   /**
-   * Returns `resolve(hash) -> name | undefined`. Candidates: well-known names, `extraNames` (e.g. from local MCP configs)
+   * Returns `resolve(hash) -> name | undefined`. Candidates: well-known names, caller-provided `extraNames`
    * and plain tool names found in the data (`gen_ai.tool.definitions`, `gen_ai.tool.name`). Built lazily.
    */
   function createNameResolver(records, extraNames) {
@@ -1114,9 +1120,15 @@
           const n = t && (t.name || (t.function && t.function.name));
           if (typeof n !== 'string') continue;
           candidates.add(n);
-          // Copilot CLI exposes MCP tools as "<server>-<tool>"
-          const i = n.indexOf('-');
-          if (i > 0) { candidates.add(n.slice(0, i)); candidates.add(n.slice(i + 1)); }
+          // Copilot CLI exposes MCP tools as "<server>-<tool>" and VS Code as "mcp_<server>_<tool>"; either name may
+          // contain the separator, so try every split.
+          const vscodeMcp = n.startsWith('mcp_');
+          const qualifiedName = vscodeMcp ? n.slice(4) : n;
+          const sep = vscodeMcp ? '_' : '-';
+          for (let i = qualifiedName.indexOf(sep, 1); i >= 0 && i < qualifiedName.length - 1; i = qualifiedName.indexOf(sep, i + 1)) {
+            candidates.add(qualifiedName.slice(0, i));
+            candidates.add(qualifiedName.slice(i + 1));
+          }
         }
       }
       for (const c of candidates) map.set(sha256Hex(c), c);
@@ -2206,10 +2218,13 @@
     })));
     const tools = {};
     const toolErrors = {};
-    const toolEntry = name => tools[name] || (tools[name] = { name, calls: 0, failures: 0, totalMs: 0, maxMs: 0, timedCalls: 0 });
+    const toolEntry = rawName => {
+      const name = toolDisplayName(rawName, resolveName);
+      return tools[name] || (tools[name] = { name, calls: 0, failures: 0, totalMs: 0, maxMs: 0, timedCalls: 0 });
+    };
     if (toolItems.length) {
       for (const it of toolItems) {
-        const t = toolEntry(toolDisplayName(it.name, resolveName));
+        const t = toolEntry(it.name);
         t.calls++;
         if (it.failed) { t.failures++; inc(toolErrors, it.errorType); }
         t.totalMs += it.ms; t.timedCalls++; t.maxMs = Math.max(t.maxMs, it.ms);

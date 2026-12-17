@@ -199,7 +199,7 @@ dashboard recognizes NES calls by the `copilot-nes-` model prefix and shows them
 Copilot CLI does not use these models.
 
 **Resolving hashed names.** MCP server, tool and external tool names are SHA-256 hashes. The parser hashes candidate
-names and matches them: well-known names (GitHub MCP server and its tools, bundled plugins), plain tool names and
+names and matches them: well-known names (including Copilot app and VS Code browser tool IDs), plain tool names and
 tool definitions found in the file. The static dashboard does not read local MCP configs or installed VS Code
 extensions. Unresolved names are shown as a short hash.
 
