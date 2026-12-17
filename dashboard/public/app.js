@@ -5,7 +5,7 @@
   const { hbar, countBars, donut, columns, lines, histogram, table, statList, fmt, esc } = window.Charts;
   const $ = id => document.getElementById(id);
 
-  const state = { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, loadId: 0, loadController: null, sessions: [], periodSessionIds: undefined, timelineWindow: undefined };
+  const state = { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, loadId: 0, loadController: null, renderId: 0, sessions: [], periodSessionIds: undefined, timelineWindow: undefined };
   const JSONL_HINT = 'Choose a Copilot OTel JSON Lines (.jsonl) export with one JSON object per line.';
   // Rejected files return the page to its start state instead of showing an empty analysis.
   const invalidFile = message => Object.assign(new Error(`${message} ${JSONL_HINT}`), { invalidFile: true });
@@ -39,6 +39,10 @@
 
   // Lets the browser paint the indicator before analysis.
   const nextPaint = () => new Promise(resolve => setTimeout(resolve, 0));
+  // Waits until a frame containing the latest DOM changes has been painted.
+  const afterPaint = () => new Promise(resolve => (window.requestAnimationFrame
+    ? window.requestAnimationFrame(() => setTimeout(resolve, 0))
+    : setTimeout(resolve, 0)));
 
   function readData(stream, id, size) {
     return window.CopilotOtel.parseJsonlStream(stream, {
@@ -171,9 +175,12 @@
 
   function clearData() {
     Object.assign(state, { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, sessions: [], periodSessionIds: undefined, timelineWindow: undefined });
+    state.renderId++;
+    setUpdating(false);
     window.__analysis = undefined;
+    clearDeferredPanels();
     $('source').textContent = 'No data loaded';
-    $('periodFilter').value = '';
+    $('periodFilter').value = 'month';
     $('sessionFilter').value = '';
     $('sessionFilter').innerHTML = '<option value="">All sessions</option>';
     $('downloadSession').hidden = true;
@@ -321,7 +328,23 @@
     document.title = wrapped ? 'Copilot Wrapped' : 'Copilot OTel Dashboard';
   }
 
+  function setUpdating(busy) {
+    $('updating').hidden = !busy;
+    if (busy) $('content').setAttribute('aria-busy', 'true');
+    else $('content').removeAttribute('aria-busy');
+  }
+
+  // Shows an indicator while a range or session change is analyzed; only the latest selection is rendered.
+  async function updateSelection() {
+    const id = ++state.renderId;
+    setUpdating(true);
+    await afterPaint();
+    if (id === state.renderId) render();
+  }
+
   function render() {
+    state.renderId++;
+    setUpdating(false);
     $('empty').hidden = true;
     if (isWrapped()) {
       // Wrapped always summarizes the whole export, so the session controls don't apply.
@@ -339,6 +362,7 @@
       sessionId,
       sessionIds: state.periodSessionIds,
       timelineWindow,
+      includeInventory: $('inventoryPanel').open,
     });
     a.summary.lines = state.parsed.lines;
     a.summary.parseErrors = state.parsed.errors.length;
@@ -358,8 +382,8 @@
     renderAgent(a);
     renderCapabilities(a);
     renderEdits(a);
-    renderInventory(a);
-    renderExplorer();
+    if ($('inventoryPanel').open) renderInventory(a);
+    if ($('explorerPanel').open) renderExplorer();
   }
 
   function renderNotices(a) {
@@ -1164,6 +1188,34 @@
     return '<div class="attrs">' + attrs.map(x => `<span class="attr" title="${esc(x.type + ' · e.g. ' + x.samples.join(' | '))}">${esc(x.key)}</span>`).join('') + '</div>';
   }
 
+  function clearInventory() {
+    for (const id of ['recordTypes', 'resourceAttrs', 'eventCatalog', 'metricCatalog', 'spanCatalog', 'sessions']) $(id).innerHTML = '';
+    if (window.__analysis) {
+      delete window.__analysis.resourceAttributes;
+      delete window.__analysis.catalogs;
+    }
+  }
+
+  function clearExplorer() {
+    $('explorerCount').textContent = '';
+    $('explorer').innerHTML = '';
+  }
+
+  function clearDeferredPanels() {
+    clearInventory();
+    clearExplorer();
+  }
+
+  function renderInventoryForSelection() {
+    if (!state.parsed || !$('inventoryPanel').open || !window.__analysis) return;
+    const inventory = window.CopilotOtel.analyzeInventory(state.records, {
+      sessionId: $('sessionFilter').value || undefined,
+      sessionIds: state.periodSessionIds,
+    });
+    Object.assign(window.__analysis, inventory);
+    renderInventory(window.__analysis);
+  }
+
   function renderInventory(a) {
     const s = a.summary;
     donut($('recordTypes'), [
@@ -1206,6 +1258,7 @@
   }
 
   function renderExplorer() {
+    if (!$('explorerPanel').open) return;
     const kind = $('kindFilter').value;
     const q = $('textFilter').value.trim().toLowerCase();
     const sessionId = $('sessionFilter').value;
@@ -1234,10 +1287,18 @@
   // Wiring
   // ---------------------------------------------------------------------------
 
-  $('sessionFilter').addEventListener('change', render);
+  $('sessionFilter').addEventListener('change', () => updateSelection());
+  $('inventoryPanel').addEventListener('toggle', () => {
+    if ($('inventoryPanel').open) renderInventoryForSelection();
+    else clearInventory();
+  });
+  $('explorerPanel').addEventListener('toggle', () => {
+    if ($('explorerPanel').open) renderExplorer();
+    else clearExplorer();
+  });
   $('periodFilter').addEventListener('change', () => {
     populateSessions();
-    render();
+    return updateSelection();
   });
   $('kindFilter').addEventListener('change', renderExplorer);
   let debounce;

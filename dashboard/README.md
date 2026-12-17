@@ -26,10 +26,11 @@ line must fit in memory.
 
 ## Read the dashboard
 
-- Use **Record explorer** to filter raw telemetry by name or attribute value. Browser Find can also unfold collapsed
-  records when their JSON contains a match.
-- **All time** is the default. Choose **Today**, **Last 7 days**, **Last 30 days**, **Last 90 days**, or **Current month**
-  to show sessions whose first recorded activity falls in that period. These use local calendar days and include today.
+- Open **Record explorer** to filter raw telemetry by name or attribute value. Its records are rendered on demand;
+  open the panel before using Browser Find to search their JSON.
+- **Current month** is the default. It and the **Today**, **Last 7 days**, **Last 30 days**, and **Last 90 days** options
+  show sessions whose first recorded activity falls in the selected period, using local calendar days and including today.
+  Choose **All time** to remove the date filter.
   The dashboard keeps each matching session's full telemetry; the dates next to the file name still describe the whole export.
 - **All sessions** combines the sessions in the selected period. Use the session dropdown to narrow the dashboard to one VS Code
   window or Copilot conversation.
