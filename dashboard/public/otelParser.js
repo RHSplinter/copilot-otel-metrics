@@ -1054,13 +1054,13 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Hashed names (Copilot CLI reports MCP server / MCP tool / permission tool names as sha256(name))
+  // Hashed names (Copilot reports MCP server, MCP tool and host tool names as sha256(name))
   // ---------------------------------------------------------------------------
 
   const HASH_RE = /^[0-9a-f]{64}$/;
   const HASHED_TOOL_RE = /^([0-9a-f]{64})\/([0-9a-f]{64})$/;
   const OPAQUE_VSCODE_AGENT_RE = /^vscode-agent-[0-9a-f]{32,}$/;
-  // Well-known MCP server and tool names tried when resolving hashes (extend via options.knownNames).
+  // Well-known server and tool names tried when resolving hashes (extend via options.knownNames).
   const KNOWN_NAMES = [
     'github-mcp-server', 'github', 'GitHub', 'playwright', 'context7', 'io.github.upstash/context7', 'Azure MCP', 'azure',
     'microsoft-docs', 'microsoft.docs.mcp', 'fetch', 'filesystem', 'memory', 'sequential-thinking', 'git', 'time',
@@ -1083,6 +1083,10 @@
     'send_session_message', 'rename_session', 'rename_branch', 'create_pull_request', 'create_issue', 'render_widget',
     'discover_widgets', 'list_projects', 'list_sessions_and_chats', 'get_sessions_status', 'get_session', 'navigate_to',
     'fork_session', 'archive_session', 'query_library', 'add_to_library',
+    'list_repositories', 'get_changes_overview', 'get_main_session_transcript', 'reply_and_resolve_review_thread',
+    'publish_chat_update',
+    // VS Code browser tools
+    'navigatePage', 'openBrowserPage', 'runPlaywrightCode', 'screenshotPage',
   ];
 
   function parseList(v) {
@@ -1092,7 +1096,7 @@
   }
 
   /**
-   * Returns `resolve(hash) -> name | undefined`. Candidates: well-known names, `extraNames` (e.g. from local MCP configs)
+   * Returns `resolve(hash) -> name | undefined`. Candidates: well-known names, caller-provided `extraNames`
    * and plain tool names found in the data (`gen_ai.tool.definitions`, `gen_ai.tool.name`). Built lazily.
    */
   function createNameResolver(records, extraNames) {
@@ -2209,10 +2213,13 @@
     })));
     const tools = {};
     const toolErrors = {};
-    const toolEntry = name => tools[name] || (tools[name] = { name, calls: 0, failures: 0, totalMs: 0, maxMs: 0, timedCalls: 0 });
+    const toolEntry = rawName => {
+      const name = toolDisplayName(rawName, resolveName);
+      return tools[name] || (tools[name] = { name, calls: 0, failures: 0, totalMs: 0, maxMs: 0, timedCalls: 0 });
+    };
     if (toolItems.length) {
       for (const it of toolItems) {
-        const t = toolEntry(toolDisplayName(it.name, resolveName));
+        const t = toolEntry(it.name);
         t.calls++;
         if (it.failed) { t.failures++; inc(toolErrors, it.errorType); }
         t.totalMs += it.ms; t.timedCalls++; t.maxMs = Math.max(t.maxMs, it.ms);

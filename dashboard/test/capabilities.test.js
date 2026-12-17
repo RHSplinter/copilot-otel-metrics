@@ -2,11 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const P = require('../public/otelParser.js');
-const { readMcpServerNames } = require('../scripts/mcpNames.js');
 
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 const res = { attributes: { 'service.name': 'github-copilot', 'service.version': '1.0.95-0' } };
@@ -196,25 +192,34 @@ test('counts CLI spans alongside VS Code events without double counting VS Code 
   assert.deepEqual(a.tools.list.map(t => [t.name, t.calls]).sort(), [['read_file', 1], ['view', 1]]);
 });
 
-test('readMcpServerNames returns only server names from Copilot CLI and VS Code configs', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mcpnames-'));
-  try {
-    fs.mkdirSync(path.join(home, '.copilot', 'pkg', 'win32-x64', '1.0.0', 'plugins', 'computer-use'), { recursive: true });
-    fs.writeFileSync(path.join(home, '.copilot', 'mcp-config.json'), JSON.stringify({ mcpServers: { 'cli-server': { command: 'x', env: { TOKEN: 'secret' } } } }));
-    fs.writeFileSync(path.join(home, '.copilot', 'pkg', 'win32-x64', '1.0.0', 'plugins', 'computer-use', 'mcp.json'), JSON.stringify({ mcpServers: { 'computer-use': {} } }));
-    const user = path.join(home, '.config', 'Code', 'User');
-    fs.mkdirSync(user, { recursive: true });
-    fs.writeFileSync(path.join(user, 'mcp.json'), '{\n // comment with "quotes"\n "servers": { "vscode-server": { "url": "https://x//y" }, },\n}');
-    fs.writeFileSync(path.join(home, 'broken.json'), '{');
-    const ext = path.join(home, '.vscode', 'extensions', 'pub.azure-1.0.0');
-    fs.mkdirSync(ext, { recursive: true });
-    fs.writeFileSync(path.join(ext, 'package.json'), JSON.stringify({ contributes: { mcpServerDefinitionProviders: [{ id: 'a', label: '%mcp.label%' }, { id: 'b', label: 'Plain Label' }] } }));
-    fs.writeFileSync(path.join(ext, 'package.nls.json'), JSON.stringify({ 'mcp.label': 'Copilot Azure Resources Extension Tools' }));
-    const names = readMcpServerNames({ home, platform: 'linux', env: {}, cwd: home });
-    assert.deepEqual(names, ['cli-server', 'computer-use', 'Copilot Azure Resources Extension Tools', 'Plain Label', 'vscode-server'].sort());
-  } finally {
-    fs.rmSync(home, { recursive: true, force: true });
-  }
+test('tool usage resolves hashed browser and Copilot app tools without guessing unknown names', () => {
+  const toolSpan = name => span(`execute_tool ${name}`, { 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': name });
+  const unknown = sha('unrecognized_host_tool');
+  const { tools } = P.analyzeJsonl(jsonl([
+    toolSpan(sha('runPlaywrightCode')),
+    toolSpan('runPlaywrightCode'),
+    toolSpan(sha('reply_and_resolve_review_thread')),
+    toolSpan(unknown),
+  ]));
+  assert.deepEqual(Object.fromEntries(tools.list.map(t => [t.name, t.calls])), {
+    runPlaywrightCode: 2,
+    reply_and_resolve_review_thread: 1,
+    [`${unknown.slice(0, 8)}…`]: 1,
+  });
+});
+
+test('tool usage combines metric counts and durations for hashed and plain names', () => {
+  const metric = (suffix, name, value) => ({
+    type: 'metric', name: `copilot_chat.tool.call.${suffix}`, resource: res, instrumentationScope: scope,
+    dataPoints: [{ attributes: { 'gen_ai.tool.name': name, success: true }, startTime: [1790000000, 0], endTime: [1790000002, 0], value }],
+  });
+  const { tools } = P.analyzeJsonl(jsonl([
+    metric('count', sha('screenshotPage'), 2),
+    metric('duration', 'screenshotPage', { count: 2, sum: 80, max: 50 }),
+  ]));
+  assert.deepEqual(tools.list.map(({ name, calls, avgMs }) => ({ name, calls, avgMs })), [
+    { name: 'screenshotPage', calls: 2, avgMs: 40 },
+  ]);
 });
 
 test('counts prompt sources, agent modes, skill triggers and aborts from span events', () => {
