@@ -31,6 +31,16 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
+def simple_attributes(attributes):
+    # The dashboard preserves property order inside arrays. Only key flat attributes
+    # and arrays of scalars, where sorting keys cannot merge distinct series.
+    return isinstance(attributes, dict) and all(
+        not isinstance(value, dict)
+        and (not isinstance(value, list) or all(not isinstance(item, (dict, list)) for item in value))
+        for value in attributes.values()
+    )
+
+
 def timestamp(value):
     if (isinstance(value, list) and len(value) == 2
             and all(type(part) is int for part in value)
@@ -48,17 +58,23 @@ def dashboard_ms(nanoseconds):
 def resource_key(resource):
     if not isinstance(resource, dict) or resource.get("_asyncAttributesPending"):
         return None
-    attributes = resource.get("attributes", resource.get("_memoizedAttributes"))
-    if attributes is None and isinstance(resource.get("_rawAttributes"), list):
+    attributes = resource.get("attributes")
+    if isinstance(attributes, list):
+        return None
+    if not isinstance(attributes, dict):
+        attributes = resource.get("_memoizedAttributes")
+    raw = not isinstance(attributes, dict) and isinstance(resource.get("_rawAttributes"), list)
+    if raw:
         attributes = {}
         for pair in resource["_rawAttributes"]:
             if (not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[0], str)
                     or pair[0] in attributes or pair[1] is None or isinstance(pair[1], dict)):
                 return None
             attributes[pair[0]] = pair[1]
-    if not isinstance(attributes, dict) or not attributes:
+    if not attributes or not simple_attributes(attributes):
         return None
-    return canonical([attributes, resource.get("schemaUrl")])
+    # Raw SDK attributes are filtered differently by the dashboard than resolved ones.
+    return canonical([raw, attributes, resource.get("schemaUrl")])
 
 
 def point_kind(point_type, value):
@@ -99,7 +115,7 @@ def cumulative_points(metric, flat, implicit_cumulative):
         if key != "dataPoints" and (not flat or key not in ("resource", "instrumentationScope"))
     })
     for index, point in enumerate(points):
-        if not isinstance(point, dict) or not isinstance(point.get("attributes"), dict):
+        if not isinstance(point, dict) or not simple_attributes(point.get("attributes")):
             continue
         start, end = timestamp(point.get("startTime")), timestamp(point.get("endTime"))
         kind = point_kind(point_type, point.get("value"))

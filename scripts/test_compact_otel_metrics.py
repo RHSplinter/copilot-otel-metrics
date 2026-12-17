@@ -128,6 +128,31 @@ class CompactionTest(unittest.TestCase):
         self.assertEqual(summary.removed_points, 0)
         self.assertEqual(output, b"".join(map(line, samples)))
 
+    def test_structured_point_and_resource_attributes_are_not_compacted(self):
+        a = [{"a": 1, "b": 2}]
+        b = [{"b": 2, "a": 1}]
+        samples = []
+        for value, order in ((1, a), (10, b), (3, a)):
+            samples.append(flat(point(value, attributes={"nested": order})))
+            samples.append(flat(point(value), resource={
+                "attributes": {"service.name": "github-copilot", "nested": order},
+            }))
+        summary, output = self.run_compaction(*samples)
+        self.assertEqual(summary.removed_points, 0)
+        self.assertEqual(output, b"".join(map(line, samples)))
+
+    def test_raw_and_resolved_resource_attributes_are_not_combined(self):
+        attributes = {"service.name": "copilot-chat", "labels": ["a", "b"]}
+        raw = {"_rawAttributes": list(attributes.items())}
+        resolved = {"attributes": attributes}
+        first = batch(scope(sdk_metric("count", point(1))), resource=raw)
+        other = batch(scope(sdk_metric("count", point(10))), resource=resolved)
+        middle = batch(scope(sdk_metric("count", point(2, 1))), resource=raw)
+        latest = batch(scope(sdk_metric("count", point(3, 2))), resource=raw)
+        summary, output = self.run_compaction(first, other, middle, latest)
+        self.assertEqual(summary.removed_points, 1)
+        self.assertEqual(output, b"".join(map(line, (first, other, latest))))
+
     def test_non_cumulative_and_unknown_inputs_are_preserved_verbatim(self):
         unknown_point = {**point(1), "endTime": "unknown"}
         records = (
