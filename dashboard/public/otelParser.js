@@ -720,6 +720,11 @@
     return options[options.length - 1];
   }
 
+  function timelineBucketIndex(boundaries, time) {
+    if (!Number.isFinite(time)) return -1;
+    return Math.max(-1, boundaries.findIndex(end => time < end) - 1);
+  }
+
   const NO_SESSION_ID = '(no session.id)';
   /** byLanguage bucket for Copilot CLI line counters, which carry no language attribute. */
   const CLI_LANGUAGE = '(not reported: Copilot CLI)';
@@ -1874,15 +1879,23 @@
   /**
    * Builds dashboard-ready statistics from normalized records.
    * @param {object[]} allRecords output of parseJsonl().records
-   * @param {{ sessionId?: string, knownNames?: string[], callRecords?: Set<object> }} [options]
+   * @param {{ sessionId?: string, sessionIds?: Set<string>, knownNames?: string[], callRecords?: Set<object>,
+   *   timelineWindow?: { bucketMs: number, boundaries: number[] } }} [options]
    *   `sessionId` filters sessions; `knownNames` are extra plain names used to resolve sha256-hashed names.
    *   `callRecords` limits model and tool call statistics to the selected records, without aggregate call fallbacks.
+   *   `timelineWindow` supplies ordered bucket boundaries (including the exclusive end); it does not limit summary totals.
    */
   function analyze(allRecords, options) {
     const opts = options || {};
-    const sessionOf = opts.sessionId && sessionResolver(allRecords);
-    const records = opts.sessionId
-      ? allRecords.filter(r => r.kind === 'lostSpan' || r.kind === 'unknown' || (r.resource && sessionOf(r) === opts.sessionId))
+    const { sessionId, sessionIds } = opts;
+    const sessionOf = (sessionId || sessionIds) && sessionResolver(allRecords);
+    const records = sessionOf
+      ? allRecords.filter(r => {
+        if (!sessionIds && (r.kind === 'lostSpan' || r.kind === 'unknown')) return true;
+        if (!r.resource) return false;
+        const id = sessionOf(r);
+        return (!sessionIds || sessionIds.has(id)) && (!sessionId || sessionId === id);
+      })
       : allRecords;
 
     const logs = records.filter(r => r.kind === 'log');
@@ -1893,13 +1906,9 @@
     const metricExportLines = new Set(metricPoints.map(m => m.line)).size;
 
     // --- time range
-    let minT = Infinity, maxT = -Infinity;
-    for (const r of records) {
-      for (const t of [r.time, r.start, r.end]) {
-        if (typeof t === 'number' && isFinite(t)) { if (t < minT) minT = t; if (t > maxT) maxT = t; }
-      }
-    }
-    const hasTime = isFinite(minT);
+    const timeRange = recordTimeRange(records);
+    const { start: minT, end: maxT } = timeRange || {};
+    const hasTime = !!timeRange;
 
     // --- catalogs (what is in this file?)
     const eventCatalog = new Map();
@@ -2040,16 +2049,24 @@
     const llmCalls = usageCalls + latency.reduce((s, l) => s + (l.fallbackCalls ?? 0), 0);
 
     // --- timeline
-    const bucketMs = hasTime ? pickBucketMs(minT, maxT) : 0;
-    const timeline = [];
+    const { timelineWindow } = opts;
+    const bucketMs = hasTime ? (timelineWindow?.bucketMs ?? pickBucketMs(minT, maxT)) : 0;
+    const emptyBucket = t => ({ t, llmCalls: 0, inputTokens: 0, outputTokens: 0, toolCalls: 0 });
+    let timeline = [];
     let bucketAt = () => undefined;
     if (hasTime) {
-      // The Unix epoch fell on a Thursday; anchor weekly buckets to the following Monday.
-      const anchor = bucketMs === WEEK_MS ? Date.UTC(1970, 0, 5) : 0;
-      const startB = Math.floor((minT - anchor) / bucketMs) * bucketMs + anchor;
-      const n = Math.floor((maxT - startB) / bucketMs) + 1;
-      for (let i = 0; i < n; i++) timeline.push({ t: startB + i * bucketMs, llmCalls: 0, inputTokens: 0, outputTokens: 0, toolCalls: 0 });
-      bucketAt = t => (typeof t === 'number' ? timeline[Math.min(n - 1, Math.max(0, Math.floor((t - startB) / bucketMs)))] : undefined);
+      if (timelineWindow) {
+        const { boundaries } = timelineWindow;
+        timeline = boundaries.slice(0, -1).map(emptyBucket);
+        bucketAt = t => timeline[timelineBucketIndex(boundaries, t)];
+      } else {
+        // The Unix epoch fell on a Thursday; anchor weekly buckets to the following Monday.
+        const anchor = bucketMs === WEEK_MS ? Date.UTC(1970, 0, 5) : 0;
+        const startB = Math.floor((minT - anchor) / bucketMs) * bucketMs + anchor;
+        const n = Math.floor((maxT - startB) / bucketMs) + 1;
+        for (let i = 0; i < n; i++) timeline.push(emptyBucket(startB + i * bucketMs));
+        bucketAt = t => (typeof t === 'number' ? timeline[Math.min(n - 1, Math.max(0, Math.floor((t - startB) / bucketMs)))] : undefined);
+      }
       for (const it of llmItems) {
         const b = bucketAt(it.t);
         if (b) { b.llmCalls++; b.inputTokens += num(it.a[IN_TOK]); b.outputTokens += num(it.a[OUT_TOK]); }
@@ -2243,7 +2260,7 @@
         metricExports: metricExportLines,
         metricPoints: metricPoints.length,
         unknown,
-        timeRange: hasTime ? { start: minT, end: maxT } : undefined,
+        timeRange,
         sessions: sessions.filter(s => s.id !== NO_SESSION_ID && !s.empty).length,
         chatSessions: sessionStarts.length || (sessionCountMetric ? num(sessionCountMetric.value) : 0),
         llmCalls,
@@ -2288,5 +2305,18 @@
     return result;
   }
 
-  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel, countDistribution };
+  function recordTimeRange(records) {
+    let start = Infinity, end = -Infinity;
+    for (const r of records) {
+      for (const t of [r.time, r.start, r.end]) {
+        if (Number.isFinite(t)) {
+          if (t < start) start = t;
+          if (t > end) end = t;
+        }
+      }
+    }
+    return Number.isFinite(start) ? { start, end } : undefined;
+  }
+
+  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel, countDistribution, recordTimeRange, timelineBucketIndex };
 });

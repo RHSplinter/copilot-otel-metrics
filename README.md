@@ -10,7 +10,7 @@ available varies by client and what it records.
 1. **Enable OTel file export.** Follow the [setup guide](docs/configure-copilot-otel.md) for your Copilot client. No
    collector is required.
 2. **Open the dashboard.** Visit the [hosted dashboard](https://rhsplinter.github.io/copilot-otel-metrics), or open
-   [`dashboard/public/index.html`](dashboard/public/index.html) in a browser. Choose **Open JSONL…** or drag the export
+   [`dashboard/public/index.html`](dashboard/public/index.html) in a browser. Choose **Open telemetry export…** or drag the export
    onto the page. The setup guide's example export path is `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows
    and `~/.copilot/otel/copilot-otel.jsonl` on macOS and Linux; select the path you configured if it differs.
 3. **Explore the recorded activity.** Review usage, model, tool, agent, edit, and other telemetry in the dashboard.

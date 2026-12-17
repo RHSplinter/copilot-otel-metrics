@@ -5,7 +5,7 @@
   const { hbar, countBars, donut, columns, lines, histogram, table, statList, fmt, esc } = window.Charts;
   const $ = id => document.getElementById(id);
 
-  const state = { records: [], parsed: null, sourceLabel: '', fileHandle: null, loadId: 0, loadController: null, sessions: [] };
+  const state = { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, loadId: 0, loadController: null, sessions: [], periodSessionIds: undefined, timelineWindow: undefined };
   const JSONL_HINT = 'Choose a Copilot OTel JSON Lines (.jsonl) export with one JSON object per line.';
   // Rejected files return the page to its start state instead of showing an empty analysis.
   const invalidFile = message => Object.assign(new Error(`${message} ${JSONL_HINT}`), { invalidFile: true });
@@ -65,7 +65,7 @@
       if (id !== state.loadId || !handle) return;
       await loadFile(null, handle, false);
     } catch (error) {
-      if (id === state.loadId) fileAccessNotice(`Unable to restore the previous file: ${error.message}. Use Open JSONL to select it.`);
+      if (id === state.loadId) fileAccessNotice(`Unable to restore the previous file: ${error.message}. Use Open telemetry export to select it.`);
     }
   }
 
@@ -91,7 +91,7 @@
           $('source').textContent = 'No data loaded';
           return;
         }
-        if (permission !== 'granted') throw new Error('File access requires permission. Click Reload to reconnect, or use Open JSONL to select a file.');
+        if (permission !== 'granted') throw new Error('File access requires permission. Click Reload to reconnect, or use Open telemetry export to select a file.');
         file = await handle.getFile();
         if (id !== state.loadId) return;
       }
@@ -163,16 +163,17 @@
   }
 
   function showLoadError(error) {
-    if (state.parsed) $('source').textContent = state.sourceLabel;
+    if (state.parsed) $('source').textContent = state.sourceLabel + (isWrapped() ? '' : state.sourceRange);
     else { showEmpty(); $('source').textContent = 'No data loaded'; }
     $('loadError').textContent = `Unable to load data: ${error.message}`;
     $('loadError').hidden = false;
   }
 
   function clearData() {
-    Object.assign(state, { records: [], parsed: null, sourceLabel: '', fileHandle: null, sessions: [] });
+    Object.assign(state, { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, sessions: [], periodSessionIds: undefined, timelineWindow: undefined });
     window.__analysis = undefined;
     $('source').textContent = 'No data loaded';
+    $('periodFilter').value = '';
     $('sessionFilter').value = '';
     $('sessionFilter').innerHTML = '<option value="">All sessions</option>';
     $('downloadSession').hidden = true;
@@ -195,6 +196,9 @@
     state.parsed = parsed;
     state.records = state.parsed.records;
     state.sourceLabel = label;
+    const range = window.CopilotOtel.recordTimeRange(state.records);
+    state.sourceRange = range ? ` · ${dateOnly(range.start)} → ${dateOnly(range.end)}` : '';
+    state.sessions = window.CopilotOtel.listSessions(state.records);
     populateSessions();
     render();
   }
@@ -243,19 +247,59 @@
   // ---------------------------------------------------------------------------
 
   const dateTime = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const capabilityDate = t => (Number.isFinite(t) ? new Date(t).toLocaleDateString(undefined, {
+  const dateOnly = t => (Number.isFinite(t) ? new Date(t).toLocaleDateString(undefined, {
     year: 'numeric', month: 'short', day: 'numeric',
   }) : '–');
   const pct = v => (v === undefined ? '–' : (v * 100).toFixed(1) + '%');
   const secs = v => (v === undefined ? '–' : v < 1 ? Math.round(v * 1000) + ' ms' : v.toFixed(2) + ' s');
   const ms = v => (v === undefined ? '–' : v >= 1000 ? (v / 1000).toFixed(2) + ' s' : Math.round(v) + ' ms');
+  const perBucket = (count, unit) => count === 1 ? `Per ${unit}` : `Per ${count} ${unit}s`;
+  const HOUR_MS = 3600e3;
+  const DAY_MS = 24 * HOUR_MS;
+
+  function periodBounds(period) {
+    const now = new Date();
+    const year = now.getFullYear(), month = now.getMonth(), today = now.getDate();
+    const first = period === 'month' ? 1 : period === 'today' ? today : today - Number(period) + 1;
+    return {
+      from: new Date(year, month, first).getTime(),
+      until: new Date(year, month, today + 1).getTime(),
+    };
+  }
+
+  function calendarTimelineWindow(period, { from, until }) {
+    const hourly = period === 'today';
+    const bucketMs = hourly ? HOUR_MS : DAY_MS;
+    const boundaries = [];
+    for (let t = from; t < until;) {
+      boundaries.push(t);
+      if (hourly) t += HOUR_MS;
+      else {
+        // Advance to the next local midnight even if the offset changes.
+        const d = new Date(t);
+        t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+      }
+    }
+    return { bucketMs, boundaries: [...boundaries, until] };
+  }
 
   function populateSessions() {
     const sel = $('sessionFilter');
     const current = sel.value;
-    state.sessions = window.CopilotOtel.listSessions(state.records);
-    const shown = state.sessions.filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && !s.empty);
-    const unassigned = state.sessions.find(s => s.id === window.CopilotOtel.NO_SESSION_ID);
+    const period = $('periodFilter').value;
+    let shown = state.sessions.filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && !s.empty);
+    state.periodSessionIds = undefined;
+    state.timelineWindow = undefined;
+    if (period) {
+      const bounds = periodBounds(period);
+      shown = shown.filter(s => {
+        const time = s.firstActivity ?? s.first;
+        return time >= bounds.from && time < bounds.until;
+      });
+      state.periodSessionIds = new Set(shown.map(s => s.id));
+      if (period === 'today' || period === '7') state.timelineWindow = calendarTimelineWindow(period, bounds);
+    }
+    const unassigned = period ? undefined : state.sessions.find(s => s.id === window.CopilotOtel.NO_SESSION_ID);
     sel.innerHTML = '<option value="">All sessions (' + shown.length + ')</option>' + shown.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
       const clients = (s.clientDetails || []).map(c => c.client + (c.serviceName ? ` (${c.serviceName}${c.serviceVersion ? ' ' + c.serviceVersion : ''})` : ''));
@@ -272,8 +316,7 @@
 
   function updateView() {
     const wrapped = isWrapped();
-    $('viewToggle').textContent = wrapped ? 'Dashboard' : 'Copilot Wrapped';
-    $('viewToggle').href = wrapped ? '#' : '#wrapped';
+    $('backToDashboard').hidden = !wrapped;
     document.querySelector('.topbar h1').textContent = wrapped ? 'Copilot Wrapped' : 'GitHub Copilot · OpenTelemetry';
     document.title = wrapped ? 'Copilot Wrapped' : 'Copilot OTel Dashboard';
   }
@@ -290,21 +333,26 @@
       return;
     }
     window.WrappedView.hide();
-    const a = window.CopilotOtel.analyze(state.records, { sessionId: $('sessionFilter').value || undefined });
+    const sessionId = $('sessionFilter').value || undefined;
+    const timelineWindow = sessionId ? undefined : state.timelineWindow;
+    const a = window.CopilotOtel.analyze(state.records, {
+      sessionId,
+      sessionIds: state.periodSessionIds,
+      timelineWindow,
+    });
     a.summary.lines = state.parsed.lines;
     a.summary.parseErrors = state.parsed.errors.length;
     window.__analysis = a; // handy for debugging in devtools
 
     $('content').hidden = false;
     $('sessionControls').hidden = state.records.length === 0;
-    const s = a.summary;
-    $('source').textContent = state.sourceLabel + (s.timeRange ? ` · ${dateTime(s.timeRange.start)} → ${dateTime(s.timeRange.end)}` : '');
+    $('source').textContent = state.sourceLabel + state.sourceRange;
 
     renderNotices(a);
     renderKpis(a);
-    renderClients();
+    renderClients(timelineWindow);
     renderFusion(a);
-    renderTimeline(a);
+    renderTimeline(a, timelineWindow);
     renderLlm(a);
     renderTools(a);
     renderAgent(a);
@@ -317,6 +365,7 @@
   function renderNotices(a) {
     const s = a.summary;
     const notes = [];
+    if (state.periodSessionIds?.size === 0) notes.push('<div class="notice info" role="status">No sessions started in this date range.</div>');
     if (s.lostSpans && !s.spans) {
       notes.push(`<div class="notice"><b>${fmt(s.lostSpans)} span records are empty <code>{}</code>.</b> The Copilot Chat file exporter cannot serialize SDK spans (circular reference — <a href="https://github.com/microsoft/vscode/issues/319993" target="_blank" rel="noopener">microsoft/vscode#319993</a>), so per-span trace trees and durations are unavailable. Enable <code>github.copilot.chat.otel.dbSpanExporter.enabled</code> or an OTLP exporter for full traces.</div>`);
     }
@@ -360,7 +409,7 @@
     ].join('');
   }
 
-  function renderClients() {
+  function renderClients(timelineWindow) {
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
     const context = $('clientContext');
     const overview = $('clientOverview');
@@ -399,22 +448,30 @@
       return;
     }
 
-    context.textContent = '';
     const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && !s.empty)
+      .filter(s => !state.periodSessionIds || state.periodSessionIds.has(s.id))
       .flatMap(s => s.clientDetails.map(c => ({ client: c.client, start: c.firstActivity ?? c.first })));
-    const counts = {};
-    for (const s of sessions) counts[s.client] = (counts[s.client] || 0) + 1;
-    const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    renderClientTimeline(sessions, rows);
+    renderClientTimeline(sessions, timelineWindow);
   }
 
-  // Stacked columns of first use per day (or week for long ranges), one series per client.
-  function renderClientTimeline(sessions, rows) {
+  // Stacked columns of first use, one series per client.
+  function renderClientTimeline(sessions, timelineWindow) {
+    const boundaries = timelineWindow?.boundaries;
+    const scoped = boundaries ? sessions.flatMap(s => {
+      const index = window.CopilotOtel.timelineBucketIndex(boundaries, s.start);
+      return index < 0 ? [] : [{ ...s, bucket: boundaries[index] }];
+    }) : sessions;
+    const counts = {};
+    for (const s of scoped) counts[s.client] = (counts[s.client] || 0) + 1;
+    const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]);
     const clients = rows.map(r => r[0]);
-    const started = sessions.filter(s => s.start !== undefined);
+    const started = scoped.filter(s => s.start !== undefined);
     const min = Math.min(...started.map(s => s.start)), max = Math.max(...started.map(s => s.start));
-    const weekly = started.length && max - min > 60 * 86400e3;
-    $('clientSideTitle').textContent = `First use by ${weekly ? 'week' : 'day'}`;
+    const weekly = !timelineWindow && max - min > 60 * DAY_MS;
+    const hourly = timelineWindow?.bucketMs === HOUR_MS;
+    const bucketDays = weekly ? 7 : 1;
+    $('clientContext').textContent = started.length ? (hourly ? perBucket(1, 'hour') : perBucket(bucketDays, 'day')) : '';
+    $('clientSideTitle').textContent = `First use by ${hourly ? 'hour' : weekly ? 'week' : 'day'}`;
     const bucketOf = t => {
       const d = new Date(t);
       d.setHours(0, 0, 0, 0);
@@ -424,20 +481,22 @@
     const keys = clients.map((c, i) => 'c' + i);
     const map = new Map();
     for (const s of started) {
-      const t = bucketOf(s.start);
+      const t = s.bucket ?? bucketOf(s.start);
       if (!map.has(t)) map.set(t, { t });
       const b = map.get(t), k = keys[clients.indexOf(s.client)];
       b[k] = (b[k] || 0) + 1;
     }
     // Fill empty buckets so gaps in usage stay visible
     const buckets = [];
-    if (started.length) {
-      for (let d = new Date(bucketOf(min)); d.getTime() <= max; d.setDate(d.getDate() + (weekly ? 7 : 1))) {
+    if (started.length && boundaries) {
+      for (const t of boundaries.slice(0, -1)) buckets.push(map.get(t) || { t });
+    } else if (started.length) {
+      for (let d = new Date(bucketOf(min)); d.getTime() <= max; d.setDate(d.getDate() + bucketDays)) {
         buckets.push(map.get(d.getTime()) || { t: d.getTime() });
       }
     }
     const day = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    columns($('clientSide'), buckets, clients.map((c, i) => ({ key: keys[i], label: c, legend: `${c} (${fmt(rows[i][1])})` })), {
+    const labels = timelineWindow ? activityTimelineLabels(timelineWindow.bucketMs, timelineWindow) : {
       formatX: t => {
         if (!weekly) return day(t);
         const end = new Date(t);
@@ -445,6 +504,9 @@
         return `${day(t)} – ${day(end)}`;
       },
       formatTick: day,
+    };
+    columns($('clientSide'), buckets, clients.map((c, i) => ({ key: keys[i], label: c, legend: `${c} (${fmt(rows[i][1])})` })), {
+      ...labels,
       empty: 'No timestamped sessions',
     });
   }
@@ -868,22 +930,35 @@
     renderFusionInvocations();
   });
 
-  function renderTimeline(a) {
-    const bucketMs = a.timeline.bucketMs;
-    const label = bucketMs >= 86400e3 ? `${bucketMs / 86400e3} day` : bucketMs >= 3600e3 ? `${bucketMs / 3600e3} hour` : `${bucketMs / 60e3} min`;
-    $('bucketLabel').textContent = bucketMs ? `per ${label}` : '';
-    // Daily and weekly buckets start at UTC midnight, so label them in UTC to show the exact days covered.
-    const shortDate = (t, extra) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC', ...extra });
+  function activityTimelineLabels(bucketMs, timelineWindow) {
+    // Automatic daily and weekly buckets use UTC; the preset windows use local calendar boundaries.
+    const timeZone = timelineWindow ? undefined : 'UTC';
+    const shortDate = (t, extra) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone, ...extra });
     const clockTime = t => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    return {
+      formatX(t) {
+        if (bucketMs > DAY_MS) return `${shortDate(t)} – ${shortDate(t + bucketMs - 1)}`;
+        if (bucketMs === DAY_MS) return shortDate(t, { weekday: 'short' });
+        const end = Math.min(t + bucketMs, timelineWindow?.boundaries.at(-1) ?? Infinity);
+        const endLabel = new Date(t).toDateString() === new Date(end).toDateString() ? clockTime(end) : dateTime(end);
+        return `${dateTime(t)} – ${endLabel}`;
+      },
+      formatTick: t => (bucketMs >= DAY_MS ? shortDate(t) : timelineWindow ? clockTime(t) : dateTime(t)),
+    };
+  }
+
+  function renderTimeline(a, timelineWindow) {
+    const bucketMs = a.timeline.bucketMs;
+    $('bucketLabel').textContent = !bucketMs ? ''
+      : bucketMs >= DAY_MS ? perBucket(bucketMs / DAY_MS, 'day')
+        : bucketMs >= HOUR_MS ? perBucket(bucketMs / HOUR_MS, 'hour')
+          : perBucket(bucketMs / 60e3, 'minute');
     columns($('timeline'), a.timeline.buckets, [
       { key: 'llmCalls', label: 'LLM calls', color: 'var(--c1)' },
       { key: 'toolCalls', label: 'Tool calls', color: 'var(--c2)' },
     ], {
       line: { key: 'inputTokens', label: 'Input tokens (right axis)', tipLabel: 'Input tokens', color: 'var(--c5)' },
-      formatX: t => (bucketMs > 86400e3 ? `${shortDate(t)} – ${shortDate(t + bucketMs - 1)}`
-        : bucketMs === 86400e3 ? shortDate(t, { weekday: 'short' })
-          : `${dateTime(t)} – ${new Date(t).toDateString() === new Date(t + bucketMs).toDateString() ? clockTime(t + bucketMs) : dateTime(t + bucketMs)}`),
-      formatTick: t => (bucketMs >= 86400e3 ? shortDate(t) : dateTime(t)),
+      ...activityTimelineLabels(bucketMs, timelineWindow),
       empty: 'No timestamped activity',
     });
   }
@@ -1007,9 +1082,9 @@
 
   function renderCapabilities(a) {
     const c = a.capabilities;
-    const lastUsed = { key: 'lastUsed', label: 'Last used', render: r => esc(capabilityDate(r.lastUsed)) };
+    const lastUsed = { key: 'lastUsed', label: 'Last used', render: r => esc(dateOnly(r.lastUsed)) };
     const recencyColumns = [
-      { key: 'lastLoaded', label: 'Last loaded', render: r => esc(capabilityDate(r.lastLoaded)) },
+      { key: 'lastLoaded', label: 'Last loaded', render: r => esc(dateOnly(r.lastLoaded)) },
       lastUsed,
     ];
     table($('capAgents'), [
@@ -1035,7 +1110,7 @@
       ...recencyColumns,
     ], used, { empty: c.skills.length ? 'No skill invocations' : 'No skill data' });
     $('capSkillsUnused').innerHTML = unused.length
-      ? `<div class="muted sub-head">Loaded but never invoked (${unused.length})</div><div class="attrs">${unused.map(s => `<span class="attr" title="${esc(`Loaded in ${s.availableIn} conversation(s). Last loaded: ${capabilityDate(s.lastLoaded)}. Last used: ${capabilityDate(s.lastUsed)}.`)}">${esc(s.name)}</span>`).join('')}</div>`
+      ? `<div class="muted sub-head">Loaded but never invoked (${unused.length})</div><div class="attrs">${unused.map(s => `<span class="attr" title="${esc(`Loaded in ${s.availableIn} conversation(s). Last loaded: ${dateOnly(s.lastLoaded)}. Last used: ${dateOnly(s.lastUsed)}.`)}">${esc(s.name)}</span>`).join('')}</div>`
       : '';
 
     const serverName = s => (s.resolved ? esc(s.name) : `<code title="${esc('sha256 ' + s.id + ' — add the server to a local MCP config to resolve it')}">${esc(s.name)}</code>`);
@@ -1097,7 +1172,7 @@
       { label: 'Spans', value: s.spans, color: 'var(--c3)' },
       { label: 'Empty {} (lost spans)', value: s.lostSpans, color: 'var(--c5)' },
       { label: 'Unrecognized', value: s.unknown, color: 'var(--c6)' },
-    ], { center: fmt(s.lines) + ' lines' });
+    ], { center: state.periodSessionIds ? fmt(s.records) + ' records' : fmt(s.lines) + ' lines' });
     table($('resourceAttrs'), [
       { key: 'key', label: 'Resource attribute', render: r => `<code>${esc(r.key)}</code>` },
       { key: 'values', label: 'Values', render: r => r.values.map(v => `<code>${esc(v)}</code>`).join('<br>') },
@@ -1134,11 +1209,15 @@
     const kind = $('kindFilter').value;
     const q = $('textFilter').value.trim().toLowerCase();
     const sessionId = $('sessionFilter').value;
-    const sessionOf = sessionId && window.CopilotOtel.sessionResolver(state.records);
+    const period = state.periodSessionIds;
+    const sessionOf = (sessionId || period) && window.CopilotOtel.sessionResolver(state.records);
     const matches = [];
     for (const r of state.records) {
       if (kind && r.kind !== kind) continue;
-      if (sessionId && r.resource && sessionOf(r) !== sessionId) continue;
+      if (period || (sessionId && r.resource)) {
+        const id = sessionOf(r);
+        if ((period && (!r.resource || !period.has(id))) || (sessionId && id !== sessionId)) continue;
+      }
       if (q && !JSON.stringify(r).toLowerCase().includes(q)) continue;
       matches.push(r);
       if (matches.length >= 200) break;
@@ -1156,6 +1235,10 @@
   // ---------------------------------------------------------------------------
 
   $('sessionFilter').addEventListener('change', render);
+  $('periodFilter').addEventListener('change', () => {
+    populateSessions();
+    render();
+  });
   $('kindFilter').addEventListener('change', renderExplorer);
   let debounce;
   $('textFilter').addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(renderExplorer, 200); });

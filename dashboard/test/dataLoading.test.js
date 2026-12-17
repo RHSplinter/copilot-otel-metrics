@@ -19,7 +19,7 @@ const fileHandle = (name, getFile) => ({
   requestPermission: async () => 'granted',
 });
 
-function dashboard({ storage, picker, charts, hash = '' } = {}) {
+function dashboard({ storage, picker, charts, hash = '', clock = Date } = {}) {
   const elements = new Map();
   const downloads = [];
   const wrappedCalls = [];
@@ -54,7 +54,7 @@ function dashboard({ storage, picker, charts, hash = '' } = {}) {
     ...(picker && { showOpenFilePicker: picker }),
   };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8'), {
-    window, document, location, setTimeout, clearTimeout, AbortController, Blob, URL,
+    window, document, location, setTimeout, clearTimeout, AbortController, Blob, URL, Date: clock,
     fetch() { assert.fail('A static dashboard must not fetch telemetry or local metadata'); },
   });
   return { window, document, location, get, downloads, wrappedCalls };
@@ -650,7 +650,7 @@ test('unassigned telemetry is separate from dated sessions and never shown as se
   assert.equal(sel.value, parser.NO_SESSION_ID, 'repopulating preserves the unassigned selection');
 });
 
-test('both weekly chart tooltips show Monday through Sunday without a UTC suffix on activity', async () => {
+test('both chart headings show their bucket sizes and weekly tooltips cover Monday through Sunday', async () => {
   const ui = dashboard({ charts: realCharts() });
   const log = date => JSON.stringify({ hrTime: [date.getTime() / 1000, 0],
     resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': date.toISOString() } },
@@ -661,15 +661,77 @@ test('both weekly chart tooltips show Monday through Sunday without a UTC suffix
 
   await loadThrough(new Date(2027, 0, 4, 12));
   assert.ok(ui.get('clientSide').innerHTML.includes(`${day(start)} – ${day(new Date(2026, 10, 1))}`));
-  assert.equal(ui.get('clientContext').textContent, '');
-  assert.equal(ui.get('bucketLabel').textContent, 'per 7 day');
+  assert.equal(ui.get('clientContext').textContent, 'Per 7 days');
+  assert.equal(ui.get('bucketLabel').textContent, 'Per 7 days');
   const utcDay = t => day(new Date(t), 'UTC');
   assert.ok(ui.get('timeline').innerHTML.includes(`${utcDay(Date.UTC(2026, 10, 2))} – ${utcDay(Date.UTC(2026, 10, 8))}`));
   assert.doesNotMatch(ui.get('timeline').innerHTML, /\(UTC\)/);
 
   await loadThrough(new Date(2026, 10, 16, 12));
-  assert.equal(ui.get('bucketLabel').textContent, 'per 1 day');
+  assert.equal(ui.get('clientContext').textContent, 'Per day');
+  assert.equal(ui.get('bucketLabel').textContent, 'Per day');
   assert.doesNotMatch(ui.get('timeline').innerHTML, /\(UTC\)/);
+
+  await loadThrough(new Date(2026, 10, 1, 12));
+  assert.equal(ui.get('clientContext').textContent, 'Per day');
+  assert.equal(ui.get('bucketLabel').textContent, 'Per 6 hours');
+
+  const session = ui.get('sessionFilter');
+  session.value = start.toISOString();
+  session.change();
+  assert.equal(ui.get('clientContext').textContent, 'Selected session');
+  assert.equal(ui.get('bucketLabel').textContent, 'Per minute');
+});
+
+test('Today and Last 7 days use the same local bucket boundaries in both charts', async () => {
+  const at = (day, hour = 0, minute = 0) => new Date(2026, 2, day, hour, minute).getTime();
+  const clock = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [at(8, 12)])); }
+  };
+  const plotted = new Map();
+  const ui = dashboard({ clock, charts: {
+    ...realCharts(),
+    columns(el, buckets, bars, labels) { plotted.set(el, { buckets, labels }); },
+  } });
+  const log = (id, t, name = 'gen_ai.client.inference.operation.details') => ({
+    hrTime: [t / 1000, 0],
+    resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': id } },
+    attributes: { 'event.name': name, 'gen_ai.request.model': 'test', 'gen_ai.usage.input_tokens': 3, success: true },
+  });
+  await select(ui, localFile('windows.jsonl', [
+    log('earlier', at(2)),
+    log('today', at(8)),
+    log('today', at(8, 9, 15)),
+    log('today', at(8, 9, 45), 'copilot_chat.tool.call'),
+    log('today', at(9)),
+    log('today', at(9), 'copilot_chat.tool.call'),
+  ].map(JSON.stringify).join('\n')));
+
+  const hourMs = 3600e3;
+  const todayStarts = Array.from({ length: Math.ceil((at(9) - at(8)) / hourMs) }, (_, i) => at(8) + i * hourMs);
+  const weekStarts = Array.from({ length: 7 }, (_, i) => at(2 + i));
+  const period = ui.get('periodFilter');
+  for (const [value, expected, label, calls, sessions] of [
+    ['today', todayStarts, 'Per hour', 2, 1],
+    ['7', weekStarts, 'Per day', 3, 2],
+  ]) {
+    period.value = value;
+    period.change();
+    assert.equal(ui.get('clientContext').textContent, label);
+    assert.equal(ui.get('bucketLabel').textContent, label);
+    const clients = plotted.get(ui.get('clientSide'));
+    const activity = plotted.get(ui.get('timeline'));
+    assert.deepEqual(Array.from(clients.buckets, b => b.t), expected);
+    assert.deepEqual(Array.from(activity.buckets, b => b.t), expected);
+    assert.deepEqual(expected.map(clients.labels.formatX), expected.map(activity.labels.formatX));
+    assert.equal(clients.buckets.reduce((sum, b) => sum + (b.c0 || 0), 0), sessions);
+    assert.equal(activity.buckets.reduce((sum, b) => sum + b.llmCalls, 0), calls);
+    assert.equal(activity.buckets.reduce((sum, b) => sum + b.toolCalls, 0), 1);
+    assert.equal(ui.window.__analysis.summary.llmCalls, calls + 1, 'keep later calls in the session totals');
+    assert.equal(ui.window.__analysis.summary.toolCalls, 2);
+    const toolBucket = value === 'today' ? at(8, 9) : at(8);
+    assert.equal(activity.buckets.find(b => b.toolCalls).t, toolBucket);
+  }
 });
 
 test('session dates use first activity while retaining provisioning time separately', async () => {
@@ -697,12 +759,73 @@ test('session dates use first activity while retaining provisioning time separat
   assert.equal(rows.get('Activity span'), '14m 3s');
 });
 
-test('the #wrapped route renders Wrapped from loaded records without reading the file again', async () => {
+test('date presets filter whole sessions by local first activity without changing the export dates', async () => {
+  const now = new Date(2026, 11, 17, 12);
+  const clock = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [now.getTime()])); }
+  };
+  const ui = dashboard({ clock });
+  const event = (id, offset, hour = 0, name = id) => ({
+    hrTime: [new Date(2026, 11, 17 - offset, hour).getTime() / 1000, 0],
+    resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': id } },
+    attributes: { 'event.name': `copilot_chat.${name}` },
+  });
+  await select(ui, localFile('periods.jsonl', [
+    event('today', 0), event('yesterday', 1), event('week', 6), event('week-out', 7),
+    event('month-start', 16), event('month-out', 17), event('thirty', 29), event('thirty-out', 30),
+    event('ninety', 89), event('ninety-out', 90), event('future', -1),
+    event('week-out', 0, 3, 'resumed'), event(undefined, 0, 2, 'unassigned'),
+    { type: 'span', name: 'session.provisioning', traceId: 'today', spanId: 'provisioning',
+      startTime: new Date(2026, 11, 16, 23).toISOString(),
+      endTime: new Date(2026, 11, 16, 23).toISOString(),
+      resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': 'today' } } },
+  ].map(JSON.stringify).join('\n')));
+
+  const period = ui.get('periodFilter');
+  const session = ui.get('sessionFilter');
+  const source = ui.get('source').textContent;
+  const date = value => value.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  assert.equal(period.value, '');
+  assert.equal(ui.window.__analysis.summary.sessions, 11);
+  assert.ok(source.endsWith(`${date(new Date(2026, 11, 17 - 90))} → ${date(new Date(2026, 11, 18))}`));
+  assert.match(session.innerHTML, /Other telemetry/);
+
+  session.value = 'week-out';
+  session.change();
+  for (const [value, count, included, excluded] of [
+    ['7', 3, 'week', 'week-out'],
+    ['30', 7, 'thirty', 'thirty-out'],
+    ['90', 9, 'ninety', 'ninety-out'],
+    ['month', 5, 'month-start', 'month-out'],
+    ['today', 1, 'today', 'yesterday'],
+  ]) {
+    period.value = value;
+    period.change();
+    assert.equal(session.value, '');
+    assert.match(session.innerHTML, new RegExp(`All sessions \\(${count}\\)`));
+    assert.ok(session.innerHTML.includes(`value="${included}"`));
+    assert.ok(!session.innerHTML.includes(`value="${excluded}"`));
+    assert.doesNotMatch(session.innerHTML, /Other telemetry|future/);
+    assert.equal(ui.window.__analysis.summary.sessions, count);
+    assert.equal(ui.get('source').textContent, source);
+  }
+  assert.equal(ui.window.__analysis.summary.records, 2, 'keep provisioning for the matching session');
+  assert.equal(ui.get('explorerCount').textContent, '2 match(es)');
+  assert.doesNotMatch(ui.get('explorer').innerHTML, /resumed|unassigned/);
+  session.value = 'today';
+  session.change();
+  period.value = '';
+  period.change();
+  assert.equal(session.value, 'today');
+  assert.match(session.innerHTML, /All sessions \(11\)/);
+});
+
+test('the #wrapped route renders the full export without rereading the file or resetting filters', async () => {
   const log = id => JSON.stringify({ hrTime: [1750000000, 0], body: 'test', resource: { attributes: { 'session.id': id } }, attributes: {} });
   let reads = 0;
   const text = [log('one'), log('two')].join('\n');
   const ui = dashboard({ hash: '#wrapped' });
-  assert.equal(ui.get('viewToggle').textContent, 'Dashboard');
+  assert.equal(ui.get('backToDashboard').hidden, false);
   await select(ui, { name: 'data.jsonl', size: text.length, stream: () => { reads++; return new Blob([text]).stream(); } });
   assert.equal(ui.wrappedCalls.length, 1);
   assert.equal(ui.wrappedCalls[0].records.length, 2);
@@ -712,15 +835,21 @@ test('the #wrapped route renders Wrapped from loaded records without reading the
 
   ui.location.hash = '';
   ui.window.hashchange();
-  assert.equal(ui.get('viewToggle').textContent, 'Copilot Wrapped');
+  assert.equal(ui.get('backToDashboard').hidden, true);
   assert.equal(ui.get('wrapped').hidden, true);
   assert.equal(ui.get('content').hidden, false);
   assert.equal(ui.get('sessionControls').hidden, false);
 
+  ui.get('periodFilter').value = 'today';
+  ui.get('periodFilter').change();
+  assert.match(ui.get('notices').innerHTML, /No sessions started/);
   ui.location.hash = '#wrapped';
   ui.window.hashchange();
   assert.equal(ui.get('content').hidden, true);
   assert.equal(ui.wrappedCalls[1].records, ui.wrappedCalls[0].records);
+  ui.location.hash = '';
+  ui.window.hashchange();
+  assert.equal(ui.get('periodFilter').value, 'today');
   assert.equal(reads, 1);
 });
 

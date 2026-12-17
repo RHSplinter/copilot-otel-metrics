@@ -13,14 +13,26 @@
       <div id="source" class="muted">No data loaded</div>
     </div>
     <div class="controls">
-      <label id="sessionControls" hidden>Window / session
-        <select id="sessionFilter"><option value="">All sessions</option></select>
-      </label>
-      <button id="shareImage" type="button" hidden>Download tour poster</button>
-      <button id="openFile" type="button">Open JSONL…</button>
-      <input type="file" id="fileInput" accept=".jsonl" hidden />
-      <button id="reload" type="button">Reload</button>
-      <a class="button" id="viewToggle" href="#wrapped">Copilot Wrapped</a>
+      <div id="sessionControls" hidden>
+        <select id="periodFilter" aria-label="Session date range">
+          <option value="today">Today</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option>
+          <option value="month">Current month</option>
+          <option value="" selected>All time</option>
+        </select>
+        <select id="sessionFilter" aria-label="Session"><option value="">All sessions</option></select>
+      </div>
+      <div class="file-actions">
+        <button id="openFile" type="button">Open telemetry export…</button>
+        <input type="file" id="fileInput" accept=".jsonl" hidden />
+        <button id="reload" type="button">Reload</button>
+      </div>
+      <div class="wrapped-actions">
+        <button id="shareImage" type="button" hidden>Download tour poster</button>
+        <a class="button" id="backToDashboard" href="#" hidden>Back to dashboard</a>
+      </div>
     </div>
   </header>
 
@@ -40,7 +52,7 @@
 
     <section id="empty" class="card empty">
       <h2>Drop a <code>copilot-otel.jsonl</code> file here</h2>
-      <p>Or use <button id="openEmptyFile" type="button">Open JSONL…</button> to select <code>.copilot/otel/copilot-otel.jsonl</code> from your user profile, or another <code>.jsonl</code> OTel export with one JSON object per line.</p>
+      <p>Or use <button id="openEmptyFile" type="button">Open telemetry export…</button> to select <code>.copilot/otel/copilot-otel.jsonl</code> from your user profile, or another <code>.jsonl</code> OTel export with one JSON object per line.</p>
       <p>Need an export file? <a href="https://github.com/RHSplinter/copilot-otel-metrics/blob/main/docs/configure-copilot-otel.md">Configure OpenTelemetry for GitHub Copilot</a>.</p>
       <p>All telemetry is processed in your browser and never uploaded. No local server is needed.</p>
     </section>
@@ -208,9 +220,17 @@
         <div class="grid survival-grid" id="survival"></div>
       </section>
 
+      <section class="card wrapped-promo" aria-labelledby="wrappedPromoTitle">
+        <div>
+          <h2 id="wrappedPromoTitle">Copilot Wrapped</h2>
+          <p class="muted">Take a tour of your Copilot activity: revisit your busiest days, favorite models, and most-used tools across the full export.</p>
+        </div>
+        <a class="button" href="#wrapped">Explore Copilot Wrapped</a>
+      </section>
+
       <details class="card debug-panel" id="inventoryPanel">
         <summary><h2>Data inventory</h2></summary>
-        <p class="muted">Everything discovered in the file: record types, event names, metric instruments, spans and their attributes.</p>
+        <p class="muted">Record types, event names, metric instruments, spans and attributes in the current selection.</p>
         <div class="grid two inner">
           <div id="recordTypes"></div>
           <div id="resourceAttrs"></div>
