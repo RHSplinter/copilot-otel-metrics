@@ -10,13 +10,18 @@ Open [`public/index.html`](public/index.html) in a browser, or use the [deployed
 Use a `.jsonl` file with one complete JSON object per line, not a `.json` document. If some lines contain invalid JSON or malformed OTel records, the dashboard reports how many it skipped and analyzes the remaining records.
 Multiline JSON documents renamed to `.jsonl` and unsupported non-telemetry files return the dashboard to its start page with an error explaining why the file was rejected, rather than empty charts. Previously loaded data and the remembered file are cleared.
 To create an export, follow the [Copilot OTel setup guide](../docs/configure-copilot-otel.md). 
-The setup guide's example file path is `~/.copilot/otel/copilot-otel.jsonl` on macOS/Linux and
-`%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows. For VS Code settings or a custom path, select the location
+The setup guide's example file path is `~/copilot-otel/copilot-otel.jsonl` on macOS/Linux and
+`%USERPROFILE%\copilot-otel\copilot-otel.jsonl` on Windows. For VS Code settings or a custom path, select the location
 you configured.
 
 The dashboard processes the selected file locally. In browsers that support file handles, it can remember the selected file
 and reload it later; otherwise, select or drop the file again when you want to refresh the data. **Reload** reads the latest
 contents from the selected file. The dashboard does not watch the file continuously.
+
+If Chrome or Edge says it cannot open the file because the folder contains system files, the export is probably in a hidden
+dot-folder directly under your home folder, such as `~/.copilot/otel`. These browsers block such folders. Point the exporter at
+a regular folder as described in the [setup guide](../docs/configure-copilot-otel.md#open-the-export-in-the-dashboard).
+If a load stalls, choose **Cancel load** to return to the dashboard or select a different export.
 
 ### Large exports
 

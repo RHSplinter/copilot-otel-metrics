@@ -1,6 +1,6 @@
 # Copilot OTel data schema (file exporter)
 
-What a Copilot OTel file export (for example `~/.copilot/otel/copilot-otel.jsonl`) contains and how the dashboard reads it.
+What a Copilot OTel file export (for example `~/copilot-otel/copilot-otel.jsonl`) contains and how the dashboard reads it.
 See [Configure OpenTelemetry for GitHub Copilot](configure-copilot-otel.md) to create one. VS Code Copilot Chat writes a
 different line format from Copilot runtime clients (GitHub Copilot CLI, GitHub Copilot App, VS Code Agent Host); both
 formats are covered below. Reference: the
