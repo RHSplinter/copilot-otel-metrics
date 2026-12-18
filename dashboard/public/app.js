@@ -15,7 +15,7 @@
   // ---------------------------------------------------------------------------
 
   // Shows the loading indicator; returns a token so a slower, superseded load cannot overwrite a newer one.
-  function startLoading(name, detail) {
+  function startLoading(name) {
     const id = ++state.loadId;
     if (state.loadController) state.loadController.abort();
     state.loadController = new AbortController();
@@ -23,7 +23,7 @@
     $('fileAccessNotice').hidden = true;
     $('empty').hidden = true;
     $('loadingTitle').textContent = name ? `Loading ${name}…` : 'Loading data…';
-    $('loadingDetail').textContent = detail || '';
+    $('loadingDetail').textContent = '';
     $('loading').hidden = false;
     $('source').textContent = name ? `Loading ${name}…` : 'Loading…';
     $('reload').disabled = true;
@@ -32,9 +32,18 @@
 
   function stopLoading(id) {
     if (id !== state.loadId) return false;
+    state.loadController = null;
     $('loading').hidden = true;
     $('reload').disabled = false;
     return true;
+  }
+
+  function cancelLoading() {
+    if (!state.loadController) return;
+    const id = ++state.loadId;
+    state.loadController.abort();
+    stopLoading(id);
+    restoreSourceDisplay();
   }
 
   // Lets the browser paint the indicator before analysis.
@@ -83,6 +92,7 @@
       }
       if (handle) {
         if (!interactive) state.fileHandle = handle; // Allow Reload to reconnect a restored file.
+        $('loadingDetail').textContent = 'Checking browser file access…';
         let permission = await handle.queryPermission({ mode: 'read' });
         if (id !== state.loadId) return;
         // Permission prompts require a user gesture, so startup only checks existing access.
@@ -96,6 +106,7 @@
           return;
         }
         if (permission !== 'granted') throw new Error('File access requires permission. Click Reload to reconnect, or use Open telemetry export to select a file.');
+        $('loadingDetail').textContent = 'Opening the local file…';
         file = await handle.getFile();
         if (id !== state.loadId) return;
       }
@@ -166,9 +177,13 @@
     }
   }
 
-  function showLoadError(error) {
+  function restoreSourceDisplay() {
     if (state.parsed) $('source').textContent = state.sourceLabel + (isWrapped() ? '' : state.sourceRange);
     else { showEmpty(); $('source').textContent = 'No data loaded'; }
+  }
+
+  function showLoadError(error) {
+    restoreSourceDisplay();
     $('loadError').textContent = `Unable to load data: ${error.message}`;
     $('loadError').hidden = false;
   }
@@ -1309,6 +1324,7 @@
   };
   $('openFile').addEventListener('click', chooseFile);
   $('openEmptyFile').addEventListener('click', chooseFile);
+  $('cancelLoading').addEventListener('click', cancelLoading);
   $('downloadSession').addEventListener('click', downloadSession);
   $('fileInput').addEventListener('change', e => {
     const file = e.target.files[0];

@@ -9,19 +9,19 @@ Choose one method, depending on how you use Copilot: environment variables for a
 ### PowerShell
 
 ```powershell
-mkdir -Force "$HOME/.copilot/otel" # Create the output directory.
+mkdir -Force "$HOME/copilot-otel" # Create the output directory.
 $env:COPILOT_OTEL_ENABLED = "true" # Enable OpenTelemetry.
 $env:COPILOT_OTEL_EXPORTER_TYPE = "file" # Export to a local file.
-$env:COPILOT_OTEL_FILE_EXPORTER_PATH = "$HOME/.copilot/otel/copilot-otel.jsonl" # Set the output file.
+$env:COPILOT_OTEL_FILE_EXPORTER_PATH = "$HOME/copilot-otel/copilot-otel.jsonl" # Set the output file.
 ```
 
 ### Bash
 
 ```bash
-mkdir -p "$HOME/.copilot/otel" # Create the output directory.
+mkdir -p "$HOME/copilot-otel" # Create the output directory.
 export COPILOT_OTEL_ENABLED=true # Enable OpenTelemetry.
 export COPILOT_OTEL_EXPORTER_TYPE=file # Export to a local file.
-export COPILOT_OTEL_FILE_EXPORTER_PATH="$HOME/.copilot/otel/copilot-otel.jsonl" # Set the output file.
+export COPILOT_OTEL_FILE_EXPORTER_PATH="$HOME/copilot-otel/copilot-otel.jsonl" # Set the output file.
 ```
 
 These commands apply to the current shell and anything started from it, such as `copilot` or `code`. For apps launched another way, set the variables in your user environment and restart the app. Prompt and response content isn't captured by default. See the [GitHub OpenTelemetry reference](https://docs.github.com/en/copilot/reference/enterprise-administrators/opentelemetry-reference) for all options.
@@ -42,12 +42,14 @@ Run **Preferences: Open User Settings (JSON)** from the Command Palette and add 
 }
 ```
 
-Replace the example path with an absolute path in an existing directory, such as `/home/alex/.copilot/otel/copilot-otel.jsonl` on Linux or `C:\\Users\\Alex\\.copilot\\otel\\copilot-otel.jsonl` on Windows (double backslashes in JSON). Reload the VS Code window after saving. For Agent Host sessions, see the [VS Code monitoring guide](https://code.visualstudio.com/docs/agents/guides/monitoring-agents#_enable-otel-monitoring), which describes the separate Agent Host configuration.
+Replace the example path with an absolute path in an existing directory, such as `/home/alex/copilot-otel/copilot-otel.jsonl` on Linux or `C:\\Users\\Alex\\copilot-otel\\copilot-otel.jsonl` on Windows (double backslashes in JSON). Reload the VS Code window after saving. For Agent Host sessions, see the [VS Code monitoring guide](https://code.visualstudio.com/docs/agents/guides/monitoring-agents#_enable-otel-monitoring), which describes the separate Agent Host configuration.
 
 ## Open the export in the dashboard
 
 1. Send a prompt in a new Copilot session and wait for the response. If the file hasn't appeared yet, give the exporter time to write. For the CLI, exit the session to let it flush.
-2. Drag `copilot-otel.jsonl` onto the dashboard or choose **Open telemetry export…**. The shell commands write to `%USERPROFILE%\.copilot\otel\copilot-otel.jsonl` on Windows and `~/.copilot/otel/copilot-otel.jsonl` on macOS and Linux. If you configured another path, select that file instead. You may need to show hidden folders in the file picker.
+2. Drag `copilot-otel.jsonl` onto the dashboard or choose **Open telemetry export…**. The shell commands write to `%USERPROFILE%\copilot-otel\copilot-otel.jsonl` on Windows and `~/copilot-otel/copilot-otel.jsonl` on macOS and Linux. If you configured another path, select that file instead.
+
+Keep the export out of hidden dot-folders directly under your home folder, such as `~/.copilot`. Chrome and Edge block File System Access API reads from these folders and everything below them, including when the dashboard reopens a remembered file. The picker shows "can't open files in this folder because it contains system files". Earlier versions of this guide used `~/.copilot/otel`; change `COPILOT_OTEL_FILE_EXPORTER_PATH` or the VS Code setting to the path above, restart Copilot, and move any existing export there. Dot-folders inside a normal folder, such as `~/copilot-otel/.archive`, are still allowed.
 
 The dashboard processes the file locally and doesn't need prompt or response content. Exports can contain sensitive metadata. Don't commit or share the raw file. See [the data schema](otel-data-schema.md) for what the dashboard reads.
 
@@ -56,7 +58,7 @@ The dashboard processes the file locally and doesn't need prompt or response con
 Copilot periodically exports cumulative metrics even when their values haven't changed. The dashboard folds these repeated points while loading, so compaction isn't needed to view the export. To create a smaller copy to store or share, run the Python script from the repository root:
 
 ```powershell
-python .\scripts\compact_otel_metrics.py "$HOME\.copilot\otel\copilot-otel.jsonl" "$HOME\.copilot\otel\copilot-otel-compacted.jsonl"
+python .\scripts\compact_otel_metrics.py "$HOME\copilot-otel\copilot-otel.jsonl" "$HOME\copilot-otel\copilot-otel-compacted.jsonl"
 ```
 
 The script needs Python 3 and no third-party packages. It keeps the first and latest cumulative point per series and reset epoch for Copilot runtime and VS Code SDK file exports, so the dashboard shows the same totals. It keeps raw and resolved SDK resources separate, and leaves points with nested attribute values, delta metrics, gauges, unsupported formats such as OTLP/JSON, spans, and logs untouched. The source is not edited, the destination must not exist, and its filesystem must support hard links for safe publication.

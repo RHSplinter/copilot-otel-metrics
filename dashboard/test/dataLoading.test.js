@@ -324,6 +324,29 @@ test('startup does not prompt for permission; Reload reconnects using a user ges
   assert.equal(ui.window.__analysis.summary.lines, 1);
 });
 
+test('cancel exits a stalled startup load and ignores a late browser file response', async () => {
+  let resolveFile;
+  const file = new Promise(resolve => { resolveFile = resolve; });
+  const handle = fileHandle('stalled.jsonl', () => file);
+  const ui = dashboard({ storage: storageFor(handle) });
+  await settle();
+  assert.equal(ui.get('loading').hidden, false);
+  assert.match(ui.get('loadingDetail').textContent, /Opening the local file/);
+
+  ui.get('cancelLoading').click();
+  assert.equal(ui.get('loading').hidden, true);
+  assert.equal(ui.get('empty').hidden, false);
+  assert.equal(ui.get('reload').disabled, false);
+  assert.equal(ui.get('source').textContent, 'No data loaded');
+
+  await select(ui, localFile('replacement.jsonl', '{}\n{}\n'));
+  resolveFile(localFile('stalled.jsonl', '{}\n'));
+  await settle();
+  assert.equal(ui.get('loadError').hidden, true);
+  assert.match(ui.get('source').textContent, /^replacement\.jsonl/);
+  assert.equal(ui.window.__analysis.summary.lines, 2);
+});
+
 test('picker remembers a handle, cancellation preserves data, and manual selection clears the saved handle', async () => {
   let pickerCalls = 0;
   const storage = storageFor(null);
@@ -437,6 +460,24 @@ test('streamed loads show progress, preserve data on a mid-stream failure, and r
   await ui.get('reload').click();
   assert.equal(ui.get('loadError').hidden, true);
   assert.equal(ui.get('reload').disabled, false);
+});
+
+test('cancel stops a pending stream and preserves the previously loaded dashboard', async () => {
+  const ui = dashboard();
+  await select(ui, localFile('previous.jsonl', '{}\n'));
+  let cancelled = false;
+  const pending = select(ui, {
+    name: 'stalled.jsonl', size: 3,
+    stream: () => new ReadableStream({ cancel() { cancelled = true; } }),
+  });
+  ui.get('cancelLoading').click();
+  await pending;
+  assert.equal(cancelled, true);
+  assert.equal(ui.get('loading').hidden, true);
+  assert.equal(ui.get('loadError').hidden, true);
+  assert.equal(ui.get('content').hidden, false);
+  assert.match(ui.get('source').textContent, /^previous\.jsonl/);
+  assert.equal(ui.window.__analysis.summary.lines, 1);
 });
 
 test('selecting another file cancels the previous stream', async () => {

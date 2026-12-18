@@ -44,17 +44,18 @@
     <div id="jsonlError" class="notice error" role="alert" hidden></div>
     <div id="notices"></div>
 
-    <section id="loading" class="card loading" role="status" aria-live="polite" hidden>
+    <section id="loading" class="card loading" hidden>
       <div class="spinner" aria-hidden="true"></div>
-      <div>
+      <div role="status" aria-live="polite">
         <h2 id="loadingTitle">Loading data…</h2>
         <div id="loadingDetail" class="muted"></div>
       </div>
+      <button id="cancelLoading" type="button">Cancel load</button>
     </section>
 
     <section id="empty" class="card empty">
-      <h2>Drop a <code>copilot-otel.jsonl</code> file here</h2>
-      <p>Or use <button id="openEmptyFile" type="button">Open telemetry export…</button> to select <code>.copilot/otel/copilot-otel.jsonl</code> from your user profile, or another <code>.jsonl</code> OTel export with one JSON object per line.</p>
+      <h2>Drop a Copilot telemetry export here</h2>
+      <p>Or use <button id="openEmptyFile" type="button">Open telemetry export…</button> to select a JSONL export with one JSON object per line.</p>
       <p>Need an export file? <a href="https://github.com/RHSplinter/copilot-otel-metrics/blob/main/docs/configure-copilot-otel.md">Configure OpenTelemetry for GitHub Copilot</a>.</p>
       <p>All telemetry is processed in your browser and never uploaded. No local server is needed.</p>
     </section>
