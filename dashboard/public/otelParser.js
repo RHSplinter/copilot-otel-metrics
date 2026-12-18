@@ -1479,7 +1479,7 @@
     const eventServices = new Set();
     for (const e of events) {
       eventServices.add(serviceKey(e.resource));
-      addCall(e, e.spanId && byKey.get(keyOf(e.traceId, e.spanId)));
+      addCall(e, e.traceId && e.spanId ? byKey.get(keyOf(e.traceId, e.spanId)) : undefined);
     }
     for (const s of unique) {
       if (s.attributes[OP] === 'chat' && !eventServices.has(serviceKey(s.resource)) && !isAutoPlaceholder(s)) addCall(s, s);
