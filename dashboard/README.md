@@ -69,7 +69,8 @@ fit in memory.
 - Startup-only sessions are omitted from the selector, the **Sessions** counter, and **Sessions by client**. Their
   telemetry is still included in the **All sessions** analysis.
 - **Sessions by client** shows the selected session ID. The **Copilot Fusion** badge and `[Fusion]` tag indicate
-  that the export contains a Fusion marker. They do not identify routing decisions or which model's answer was accepted.
+  that the export contains the CLI/app Fusion signature or a retired `hydrafusion` or `hydrafusion-max` model name.
+  They do not identify routing decisions or which model's answer was accepted.
 - Select a specific session and choose **Download session** to save its OTel events, spans and metric points as JSONL.
   The download uses the already-loaded snapshot, so changes to the source file do not affect it, and can be reopened in
   the dashboard. It contains SDK-style records with the fields retained by the dashboard, not original exporter envelopes,
