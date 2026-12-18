@@ -390,7 +390,6 @@
     renderNotices(a);
     renderKpis(a);
     renderClients(timelineWindow);
-    renderFusion(a);
     renderTimeline(a, timelineWindow);
     renderLlm(a);
     renderTools(a);
@@ -432,8 +431,8 @@
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
     const cliSession = !!(selected && selected.cli);
     const cost = s.cost;
-    const costValue = cost.nanoAiu === undefined ? '-' : estimatedCost(cost.nanoAiu);
-    const costDetail = cost.nanoAiu === undefined ? '' : `${credits(cost.nanoAiu)} AI credits`;
+    const costValue = cost === undefined ? '-' : estimatedCost(cost);
+    const costDetail = cost === undefined ? '' : `${credits(cost)} AI credits`;
     $('kpis').innerHTML = [
       kpi('Sessions', fmt(s.sessions)),
       kpi(!$('sessionFilter').value ? 'Overall est. cost' : $('sessionFilter').value === window.CopilotOtel.NO_SESSION_ID
@@ -450,6 +449,11 @@
 
   function renderClients(timelineWindow) {
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
+    const hasSession = !!selected && selected.id !== window.CopilotOtel.NO_SESSION_ID;
+    $('sessionInfo').hidden = !hasSession;
+    $('sessionIdValue').textContent = hasSession ? selected.id : '';
+    $('downloadSession').hidden = !hasSession;
+    $('fusionBadge').hidden = !hasSession || !selected.fusion.detected;
     const context = $('clientContext');
     const overview = $('clientOverview');
     $('clientChartDescription').hidden = !!selected;
@@ -481,7 +485,7 @@
         ['First seen', selected.first !== undefined ? dateTime(selected.first) : '–'],
         ['First activity', selected.firstActivity !== undefined ? dateTime(selected.firstActivity) : '–'],
         ['Last activity', selected.last !== undefined ? dateTime(selected.last) : '–'],
-        ['Activity span', dur === undefined ? '–' : chatTurnDuration(dur)],
+        ['Activity span', dur === undefined ? '–' : activityDuration(dur)],
         ['Records', fmt(selected.records)],
       ]);
       return;
@@ -551,13 +555,8 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Copilot Fusion
-  // ---------------------------------------------------------------------------
+  // Cost and session formatting
 
-  const FUSION_PAGE = { invocations: 20, calls: 50, modelRuns: 12 };
-  const fusionView = { data: null, invocations: FUSION_PAGE.invocations, calls: {}, colors: new Map() };
-
-  const dash = (v, f) => (v === undefined || v === null ? '–' : f ? f(v) : fmt(v));
   const asCredits = v => v === undefined ? undefined : v / 1e9;
   const credits = v => fmt(asCredits(v));
   const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -565,409 +564,18 @@
     const amount = asCredits(v) * 0.01;
     return amount > 0 && amount < 0.01 ? '<$0.01' : usd.format(amount);
   };
-  const clock = t => t === undefined ? '–' : new Date(t).toLocaleTimeString();
-  const requestTime = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const callModel = c => c.requestModel || c.responseModel || 'unknown';
-  const colorOf = m => fusionView.colors.get(m) || 'var(--muted)';
-  const swatch = m => `<i class="swatch" style="background:${colorOf(m)}"></i>`;
-
-  const FINISH_LABELS = new Map([
-    ['stop', 'Stopped'], ['tool_calls', 'Requested tools'], ['length', 'Token limit reached'], ['content_filter', 'Content filtered'],
-  ]);
-  const isCancellation = v => /^(?:canceled|cancelled)(?:error)?$/i.test(v || '');
-  function executionResult({ finishReasons, error, statusCode }) {
-    if (isCancellation(error) || finishReasons.some(isCancellation)) return 'Cancelled';
-    if (error || finishReasons.includes('error')) return 'Failed';
-    if (finishReasons.length) return [...new Set(finishReasons.map(r => FINISH_LABELS.get(r) || r))].join(', ');
-    return statusCode === 1 ? 'Completed' : 'Not recorded';
-  }
-
   function tableHtml(cols, rows, cls) {
     const head = '<tr>' + cols.map(c => `<th class="${c.num ? 'num' : ''}">${esc(c.label)}</th>`).join('') + '</tr>';
     const body = rows.map((r, n) => '<tr>' + cols.map(c => `<td class="${c.num ? 'num' : ''}">${c.html ? c.html(r, n) : esc(c.value(r, n))}</td>`).join('') + '</tr>').join('');
     return `<table class="${cls || ''}"><thead>${head}</thead><tbody>${body}</tbody></table>`;
   }
 
-  function clearFusion() {
-    fusionView.data = null;
-    fusionView.open = null;
-    $('fusionBody').hidden = true;
-    $('fusionBadge').hidden = true;
-    for (const id of ['fusionPattern', 'fusionModelUsage', 'fusionRouting', 'fusionRequestOverview', 'fusionInvocations']) $(id).innerHTML = '';
-  }
-
-  function renderFusion(a) {
-    const f = a.fusion;
-    clearFusion();
-    const sessionId = $('sessionFilter').value;
-    const hasSession = !!sessionId && sessionId !== window.CopilotOtel.NO_SESSION_ID;
-    $('fusionPanel').hidden = !hasSession;
-    $('downloadSession').hidden = !hasSession;
-    $('fusionSessionId').hidden = !hasSession;
-    $('fusionSessionIdValue').textContent = hasSession ? sessionId : '';
-    // Keep the download available even if this session has no model calls to chart.
-    if (!f || !(f.detected || f.models.some(m => m.calls))) return;
-    fusionView.data = f;
-    fusionView.invocations = FUSION_PAGE.invocations;
-    fusionView.calls = {};
-    const palette = window.Charts.COLORS || [];
-    const byModel = new Map();
-    for (const m of f.models) {
-      const k = m.requestModel || m.responseModel || 'unknown';
-      const e = byModel.get(k) || { model: k, calls: 0 };
-      e.calls += m.calls;
-      for (const key of ['inputTokens', 'outputTokens', 'nanoAiu']) {
-        if (m[key] !== undefined) e[key] = (e[key] ?? 0) + m[key];
-      }
-      byModel.set(k, e);
-    }
-    const models = [...byModel.values()].sort((x, y) => y.calls - x.calls);
-    fusionView.colors = new Map(models.map((m, i) => [m.model, palette[i % palette.length]]));
-    $('fusionBody').hidden = false;
-    $('fusionBadge').hidden = !f.detected;
-    const hasCredits = models.some(m => m.nanoAiu !== undefined);
-    $('fusionUsageTitle').textContent = hasCredits ? 'Tokens and AI credits per model' : 'Tokens per model';
-
-    // Only shown when the telemetry actually carries it
-    $('fusionPattern').innerHTML = f.pattern ? `<div class="muted">Pattern: ${esc(f.pattern.join(', '))}${f.roles ? ' · Roles: ' + esc(f.roles.join(', ')) : ''}</div>` : '';
-
-    hbar($('fusionModelUsage'), models.map(m => ({ label: m.model, values: [m.inputTokens, m.outputTokens, ...(hasCredits ? [asCredits(m.nanoAiu)] : [])],
-      text: [fmt(m.inputTokens) + ' in', fmt(m.outputTokens) + ' out', ...(hasCredits ? [m.nanoAiu === undefined ? 'Credits not recorded' : credits(m.nanoAiu) + ' credits'] : [])].map(t => `<span class="sub-val">${esc(t)}</span>`).join('') })),
-      [{ label: 'Input tokens', color: 'var(--c1)' }, { label: 'Output tokens', color: 'var(--c2)' }, ...(hasCredits ? [{ label: 'AI credits', color: 'var(--c4)' }] : [])],
-      { independent: true, empty: 'No token usage recorded' });
-    renderFusionRouting(f.routing, palette);
-    renderFusionInvocations();
-  }
-
-  // ---- Model routing (derived from per-call attributes and session span events) ----
-  const modelKey = m => String(m || '').toLowerCase().replace(/(\d)-(?=\d)/g, '$1.');
-  const ROLE_SERIES = [
-    { key: 'user', label: 'User turn', color: 'var(--c1)' },
-    { key: 'agent', label: 'Agent step', color: 'var(--c8)' },
-    { key: 'sub-agent', label: 'Sub-agent', color: 'var(--c2)' },
-    { key: 'compaction', label: 'Compaction', color: 'var(--c5)' },
-    { key: 'unknown', label: 'Role not recorded', color: 'var(--muted)' },
-  ];
-  const meter = (fraction, color, title) =>
-    `<span class="meter" title="${esc(title)}"><i style="width:${Math.max(0, Math.min(1, fraction || 0)) * 100}%;background:${color}"></i></span>`;
-  const turnLink = turn => (turn === undefined ? '–'
-    : `<button type="button" class="link" aria-controls="${requestId(turn)}">${esc(requestLabel(turn))}</button>`);
-  const modelCell = m => swatch(m) + esc(m);
-
-  function renderFusionRouting(r, palette) {
-    const el = $('fusionRouting');
-    if (!r) return;
-    // Served models may be spelled differently (dots vs dashes) or never requested; give them a stable color.
-    const byKey = new Map([...fusionView.colors].map(([m, c]) => [modelKey(m), c]));
-    for (const m of [...r.profile.map(p => p.model), ...r.rerouted.map(x => x.served), ...r.context.servedRuns.map(x => x.model)]) {
-      if (fusionView.colors.has(m)) continue;
-      if (!byKey.has(modelKey(m))) byKey.set(modelKey(m), palette[byKey.size % palette.length]);
-      fusionView.colors.set(m, byKey.get(modelKey(m)));
-    }
-    const { points, compactions } = r.context;
-    if (!r.switches.length && !r.rerouted.length && !points.length && !compactions.length && !r.profile.length) return;
-
-    const chips = [
-      r.switches.length && [r.switches.length, r.switches.length === 1 ? 'model switch' : 'model switches', 'between consecutive main-agent calls'],
-      r.rerouted.length && [r.rerouted.length, r.rerouted.length === 1 ? 'call served by another model' : 'calls served by another model', 'requested model differs from the model that answered'],
-      r.switchCacheWriteTokens !== undefined && [fmt(r.switchCacheWriteTokens), 'tokens re-cached after switches', 'prompt-cache write tokens on the first call after each switch'],
-      compactions.length && [compactions.length, compactions.length === 1 ? 'context compaction' : 'context compactions', 'automatic history summarization'],
-    ].filter(Boolean);
-    let html = chips.length ? (r.switches.length || r.rerouted.length ? '<h3>Model routing</h3>' : '') + '<div class="fusion-chips">' + chips.map(([v, label, tip]) =>
-      `<span class="fusion-chip" title="${esc(tip)}"><b>${esc(String(v))}</b> ${esc(label)}</span>`).join('') + '</div>' : '';
-
-    if (points.length) {
-      html += '<h3>Context window of the main agent</h3><p class="muted">Tokens in the conversation context against the active model\'s limit. ' +
-        'The band below shows which model served the main agent.</p>' + contextChart(r.context);
-    }
-
-    const tables = [];
-    if (r.switches.length) {
-      const maxWrite = Math.max(1, ...r.switches.map(s => s.cacheWriteTokens || 0));
-      tables.push('<div><h3>Model switches</h3><p class="muted">The first call on a new model cannot reuse the previous model\'s prompt cache, so the context is cached again.</p>' +
-        '<div class="table-wrap">' + tableHtml([
-        { label: 'Time', value: s => clock(s.start) },
-        { label: 'Chat turn', html: s => turnLink(s.turn) },
-        { label: 'Switch', html: s => `${modelCell(s.from)} <span class="muted">→</span> ${modelCell(s.to)}` },
-        { label: 'Tokens re-cached', html: s => s.cacheWriteTokens === undefined ? '–'
-          : `<span class="meter-cell">${meter(s.cacheWriteTokens / maxWrite, 'var(--c4)', `${fmt(s.cacheWriteTokens)} cache write tokens`)}${esc(fmt(s.cacheWriteTokens))}</span>` },
-        { label: 'Cache reused', num: true, value: s => (s.inputTokens && s.cacheReadTokens !== undefined ? pct(s.cacheReadTokens / s.inputTokens) : '–') },
-      ], r.switches, 'fusion-routing') + '</div></div>');
-    }
-    if (r.rerouted.length) {
-      tables.push('<div><h3>Calls served by a different model</h3><p class="muted">The requested model and the model that answered differ. The export does not record why.</p>' +
-        '<div class="table-wrap">' + tableHtml([
-        { label: 'Time', value: x => clock(x.start) },
-        { label: 'Chat turn', html: x => turnLink(x.turn) },
-        { label: 'Requested', html: x => modelCell(x.requested) },
-        { label: 'Served by', html: x => modelCell(x.served) },
-        { label: 'Tokens in / out', num: true, value: x => `${dash(x.inputTokens)} / ${dash(x.outputTokens)}` },
-        { label: 'Est. cost', num: true, value: x => dash(x.nanoAiu, estimatedCost) },
-      ], r.rerouted, 'fusion-routing') + '</div></div>');
-    }
-    html += tables.join('');
-
-    if (r.profile.length) {
-      const maxCalls = Math.max(1, ...r.profile.map(p => p.calls));
-      const roles = ROLE_SERIES.filter(s => r.profile.some(p => p.roles[s.key]));
-      const maxDuration = Math.max(1, ...r.profile.map(p => p.medianDurationMs || 0), ...r.profile.map(p => p.medianFirstChunkMs || 0));
-      const timing = (v, color, label) => (v === undefined ? '–'
-        : `<span class="meter-cell">${meter(v / maxDuration, color, `${label}: ${ms(v)}`)}${esc(ms(v))}</span>`);
-      const recorded = key => r.profile.some(p => p[key] !== undefined);
-      const hasRoles = roles.some(s => s.key !== 'unknown');
-      // Columns without any recorded value (e.g. harnesses that do not export cache or timing) are left out.
-      const cols = [
-        hasRoles && { label: 'Calls by role', html: p => `<span class="meter-cell"><span class="meter" style="width:${Math.round(20 + (100 * p.calls) / maxCalls)}px">` +
-          roles.filter(s => p.roles[s.key]).map(s => `<i title="${esc(`${s.label}: ${fmt(p.roles[s.key])}`)}" style="flex:${p.roles[s.key]};background:${s.color}"></i>`).join('') +
-          `</span>${esc(fmt(p.calls))}</span>` },
-        recorded('cacheHitRate') && { label: 'Prompt cache hit', html: p => (p.cacheHitRate === undefined ? '–'
-          : `<span class="meter-cell">${meter(p.cacheHitRate, 'var(--c3)', 'Share of input tokens read from cache')}${esc(pct(p.cacheHitRate))}</span>`) },
-        recorded('cacheWriteTokens') && { label: 'Tokens re-cached', num: true, value: p => dash(p.cacheWriteTokens) },
-        recorded('medianDurationMs') && { label: 'Median call duration', html: p => timing(p.medianDurationMs, 'var(--c1)', 'Median call duration') },
-        recorded('medianFirstChunkMs') && { label: 'Median time to first token', html: p => timing(p.medianFirstChunkMs, 'var(--c7)', 'Median time to first token') },
-        recorded('reasoningTokens') && { label: 'Reasoning tokens', num: true, value: p => (p.reasoningTokens === undefined ? '–'
-          : p.outputTokens ? `${fmt(p.reasoningTokens)} (${pct(p.reasoningTokens / p.outputTokens)} of output)` : fmt(p.reasoningTokens)) },
-      ].filter(Boolean);
-      if (cols.length) {
-        html += '<h3>How each model was used</h3>' + (hasRoles ? '<div class="legend">' + roles.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('') + '</div>' : '') +
-          '<div class="table-wrap">' + tableHtml([{ label: 'Model', html: p => modelCell(p.model) }, ...cols], r.profile, 'fusion-routing') + '</div>';
-      }
-    }
-    el.innerHTML = html;
-  }
-
-  function contextChart({ points, compactions, servedRuns }) {
-    const W = 1000, H = 240, padL = 50, padR = 12, padT = 12, plotH = 170, bandY = padT + plotH + 8, bandH = 12;
-    const times = [...points.map(p => p.t), ...servedRuns.flatMap(x => [x.start, x.end]), ...compactions.flatMap(c => [c.start, c.end])].filter(Number.isFinite);
-    const t0 = Math.min(...times), t1 = Math.max(...times), span = t1 - t0 || 1;
-    const maxY = Math.max(1, ...points.map(p => Math.max(p.tokens, p.limit || 0))) * 1.08;
-    const x = t => padL + ((t - t0) / span) * (W - padL - padR);
-    const y = v => padT + plotH - (plotH * v) / maxY;
-    let svg = '';
-    for (let i = 0; i <= 4; i++) {
-      const v = (maxY * i) / 4;
-      svg += `<line class="grid-line" x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" /><text x="${padL - 6}" y="${y(v) + 3}" text-anchor="end">${fmt(v, 0)}</text>`;
-    }
-    for (let i = 0; i <= 4; i++) {
-      const t = t0 + (span * i) / 4;
-      svg += `<text x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${esc(clock(t))}</text>`;
-    }
-    const limits = points.filter(p => p.limit !== undefined);
-    if (limits.length) {
-      let d = `M${x(limits[0].t)},${y(limits[0].limit)}`;
-      for (const p of limits.slice(1)) d += ` H${x(p.t)} V${y(p.limit)}`;
-      d += ` H${x(t1)}`;
-      svg += `<path d="${d}" class="ctx-limit" />`;
-    }
-    const line = points.map(p => `${x(p.t)},${y(p.tokens)}`).join(' ');
-    svg += `<polygon points="${x(points[0].t)},${y(0)} ${line} ${x(points[points.length - 1].t)},${y(0)}" class="ctx-area" />` +
-      `<polyline points="${line}" class="ctx-line" />`;
-    for (const p of points) {
-      const tip = `${clock(p.t)}\n${fmt(p.tokens)} of ${p.limit === undefined ? '?' : fmt(p.limit)} tokens` +
-        (p.limit ? ` (${pct(p.tokens / p.limit)})` : '') + (p.messages !== undefined ? `\n${fmt(p.messages)} messages` : '');
-      svg += `<circle cx="${x(p.t)}" cy="${y(p.tokens)}" r="4" class="ctx-point"><title>${esc(tip)}</title></circle>`;
-    }
-    for (const c of compactions) {
-      const at = c.end ?? c.start;
-      const result = c.preTokens !== undefined && c.postTokens !== undefined ? `${fmt(c.preTokens)} → ${fmt(c.postTokens)} tokens` : 'no completion recorded';
-      const tip = `Compaction${c.model ? ` (${c.model})` : ''}: ${result}` +
-        (c.messagesRemoved !== undefined ? `, ${fmt(c.messagesRemoved)} messages removed` : '') +
-        (c.start !== undefined && c.end !== undefined ? `\n${clock(c.start)} – ${clock(c.end)}` : c.start !== undefined ? `\nStarted ${clock(c.start)}` : '');
-      if (c.start !== undefined && c.end !== undefined) svg += `<rect x="${x(c.start)}" y="${padT}" width="${Math.max(2, x(c.end) - x(c.start))}" height="${plotH}" class="ctx-compaction-span" />`;
-      const right = x(at) > W * 0.8;
-      svg += `<g><title>${esc(tip)}</title><line x1="${x(at)}" x2="${x(at)}" y1="${padT}" y2="${padT + plotH}" class="ctx-compaction" />` +
-        `<text x="${x(at) + (right ? -4 : 4)}" y="${padT + 10}" text-anchor="${right ? 'end' : 'start'}" class="ctx-compaction-label">${esc(c.preTokens !== undefined && c.postTokens !== undefined ? `Compacted ${fmt(c.preTokens)} → ${fmt(c.postTokens)}` : 'Compaction started')}</text></g>`;
-    }
-    if (servedRuns.length) svg += `<text x="${padL - 6}" y="${bandY + bandH - 2}" text-anchor="end">Model</text>`;
-    for (const run of servedRuns) {
-      const tip = `${run.model} · ${fmt(run.calls)} call${run.calls === 1 ? '' : 's'}\n${clock(run.start)} – ${clock(run.end)}`;
-      svg += `<rect x="${x(run.start)}" y="${bandY}" width="${Math.max(2, x(run.end) - x(run.start))}" height="${bandH}" rx="2" style="fill:${colorOf(run.model)}"><title>${esc(tip)}</title></rect>`;
-    }
-    const served = [...new Map(servedRuns.map(run => [run.model, run])).keys()];
-    const legend = '<span><i class="ctx-key-line"></i>Context tokens</span>' +
-      (limits.length ? '<span><i class="ctx-key-limit"></i>Model context limit</span>' : '') +
-      (compactions.length ? '<span><i class="ctx-key-compaction"></i>Compaction</span>' : '') +
-      served.map(m => `<span>${swatch(m)}${esc(m)}</span>`).join('');
-    return `<div class="legend">${legend}</div><div class="chart fusion-context"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Context window over time">${svg}</svg></div>`;
-  }
-
-  function focusChatTurn(e) {
-    const button = e.target.closest && e.target.closest('button[aria-controls]');
-    if (!button) return;
-    const request = $(button.getAttribute('aria-controls'));
-    if (!request) return;
-    request.open = true;
-    const summary = request.querySelector('summary');
-    summary.focus({ preventScroll: true });
-    summary.scrollIntoView({ block: 'center' });
-  }
-  $('fusionRouting').addEventListener('click', focusChatTurn);
-
-  const requestLabel = i => `Chat turn ${fmt(i + 1)}`;
-  const requestId = i => `fusion-request-${i + 1}`;
-
-  function chatTurnDuration(durationMs) {
+  function activityDuration(durationMs) {
     const seconds = Math.floor(durationMs / 1000);
     if (seconds >= 3600) return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`;
     if (seconds >= 60) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
     return seconds === 0 && durationMs > 0 ? '<1s' : `${seconds}s`;
   }
-
-  function modelSequence(g) {
-    let end = 0;
-    const steps = g.modelRuns.slice(0, FUSION_PAGE.modelRuns).map(r => {
-      const first = end + 1;
-      end += r.count;
-      const range = r.count === 1 ? `Call ${fmt(first)}` : `Calls ${fmt(first)}–${fmt(end)}`;
-      return `<span class="fseq-step"><span class="muted">${range}</span> ${swatch(r.model)}${esc(r.model)}</span>`;
-    }).join('');
-    const more = g.calls.length - end;
-    return steps ? `<span class="fseq">${steps}${more ? `<span class="muted">+${fmt(more)} later calls</span>` : ''}</span>` : '';
-  }
-
-  function requestCost(g) {
-    const value = g.nanoAiu ?? g.callNanoAiu;
-    if (value === undefined) return { estimate: 'Not recorded', detail: 'Not recorded', partial: false };
-    const partial = g.nanoAiu === undefined && g.callsWithCredits < g.calls.length;
-    const coverage = g.nanoAiu !== undefined ? '' : partial
-      ? ` (partial: ${fmt(g.callsWithCredits)} of ${fmt(g.calls.length)} calls)` : ' (from model calls)';
-    const estimate = estimatedCost(value);
-    return { estimate, detail: `${estimate} · ${credits(value)} AI credits${coverage}`, partial };
-  }
-
-  const endOf = r => r.start + (Number.isFinite(r.durationMs) ? Math.max(r.durationMs, 0) : 0);
-
-  function timeBar(r, label, color, position, formatDuration = ms) {
-    const left = position(r.start), width = position(endOf(r)) - left;
-    const duration = Number.isFinite(r.durationMs) ? formatDuration(r.durationMs) : 'Duration not recorded';
-    const tip = `${label} · ${requestTime(r.start)} · ${duration}`;
-    return `<i class="fusion-time-bar${width ? '' : ' point'}" title="${esc(tip)}" style="left:${left}%;width:${width}%;background:${color}"></i>`;
-  }
-
-  function renderFusionRequestOverview(shown) {
-    const el = $('fusionRequestOverview');
-    const requests = shown.map((g, i) => ({ g, i })).filter(({ g }) => g.linked && Number.isFinite(g.start));
-    if (!requests.length) { el.innerHTML = ''; return; }
-
-    let first = Infinity, last = -Infinity;
-    const observe = r => { first = Math.min(first, r.start); last = Math.max(last, endOf(r)); };
-    for (const request of requests) {
-      observe(request.g);
-      request.calls = request.g.calls.slice(0, fusionView.calls[request.i] || FUSION_PAGE.calls)
-        .map((call, n) => ({ call, n })).filter(({ call }) => call.startFromSpan);
-      for (const { call } of request.calls) observe(call);
-    }
-    const range = Math.max(1000, last - first);
-    const position = time => (time - first) / range * 100;
-    const tickTime = new Intl.DateTimeFormat(undefined, {
-      ...(new Date(first).toDateString() !== new Date(first + range).toDateString() ? { month: 'short', day: 'numeric' } : {}),
-      hour: '2-digit', minute: '2-digit',
-      ...(range < 300e3 ? { second: '2-digit' } : {}),
-      ...(range < 5000 ? { fractionalSecondDigits: 3 } : {}),
-    });
-    const ticks = [0, 0.5, 1].map(f => `<span style="left:${f * 100}%">${esc(tickTime.format(first + f * range))}</span>`).join('');
-
-    const models = new Set();
-    const rows = requests.map(({ g, i, calls }) => {
-      const label = requestLabel(i);
-      const { estimate, partial } = requestCost(g);
-      const cost = `${estimate}${partial ? ' (partial)' : ''}`;
-      const duration = Number.isFinite(g.durationMs) ? chatTurnDuration(g.durationMs) : undefined;
-      const durationDescription = duration === undefined ? 'Duration not recorded.' : `Duration: ${duration}.`;
-      const description = `Open ${label}. Start: ${requestTime(g.start)}. ${durationDescription} Model calls: ${fmt(g.calls.length)}. Estimated cost: ${cost}.`;
-      const lanes = [];
-      for (const { call, n } of calls) {
-        const model = callModel(call);
-        models.add(model);
-        // Keep overlapping and coincident calls visible on separate lanes within the request.
-        let lane = lanes.find(l => l.end <= call.start && l.start !== call.start);
-        if (!lane) { lane = { bars: [] }; lanes.push(lane); }
-        lane.start = call.start;
-        lane.end = endOf(call);
-        lane.bars.push(timeBar(call, `Call ${fmt(n + 1)}: ${model}`, colorOf(model), position));
-      }
-      const modelLanes = lanes.map(l => `<span class="fusion-time-lane">${l.bars.join('')}</span>`).join('');
-      const requestLane = `<span class="fusion-time-lane">${timeBar(g, label, 'var(--muted)', position, chatTurnDuration)}</span>`;
-      const coverage = calls.length < g.calls.length ? `<span class="muted">${fmt(calls.length)} of ${fmt(g.calls.length)} model calls charted</span>` : '';
-      return `<button type="button" class="fusion-overview-row" aria-controls="${requestId(i)}" aria-label="${esc(description)}">` +
-        `<strong>${esc(label)}</strong><span class="fusion-time-cell" aria-hidden="true"><span class="fusion-time-plot">${requestLane}${modelLanes}</span>${coverage}</span>` +
-        `<span class="fusion-turn-duration">${esc(duration ?? '–')}</span><span>${esc(cost)}</span></button>`;
-    }).join('');
-    const legend = '<span><i style="background:var(--muted)"></i>Chat turn</span>' +
-      [...models].map(model => `<span>${swatch(model)}${esc(model)}</span>`).join('');
-    el.innerHTML = `<div class="legend">${legend}</div>` +
-      `<div class="fusion-overview-header muted" aria-hidden="true"><span>Chat turn</span><span class="fusion-time-axis"><span class="fusion-time-axis-label">Local time</span><span class="fusion-time-ticks">${ticks}</span></span><span>Duration</span><span>Est. cost</span></div>` + rows;
-  }
-
-  function invocationHtml(g, i) {
-    const limit = fusionView.calls[i] || FUSION_PAGE.calls;
-    const title = g.linked ? requestLabel(i) : 'Unlinked calls';
-    const toolCalls = g.tools.reduce((sum, tool) => sum + tool.calls, 0);
-    const metadata = [
-      g.linked && (g.start === undefined ? 'Time not recorded' : requestTime(g.start)),
-      `${fmt(g.calls.length)} model call${g.calls.length === 1 ? '' : 's'}`,
-      toolCalls && `${fmt(toolCalls)} tool call${toolCalls === 1 ? '' : 's'}`,
-    ].filter(Boolean).join(' · ');
-    const facts = [
-      ['Duration', dash(g.durationMs, chatTurnDuration)],
-      ['Tokens in / out', `${dash(g.inputTokens)} / ${dash(g.outputTokens)}`],
-      ['Tools used', g.tools.map(x => `${x.name} ×${x.calls}`).join(', ') || '–'],
-    ].filter(([, v]) => v !== '–' && v !== '– / –');
-    const calls = g.calls.slice(0, limit);
-    const callTable = g.calls.length ? tableHtml([
-      { label: '#', num: true, value: (c, n) => n + 1 },
-      { label: 'Time', value: c => clock(c.start) },
-      { label: 'Duration', num: true, value: c => dash(c.durationMs, ms) },
-      { label: 'Model', html: c => swatch(callModel(c)) + esc(callModel(c)) },
-      { label: 'Served as', value: c => (c.responseModel && c.responseModel !== c.requestModel ? c.responseModel : '') },
-      { label: 'Type', value: c => c.requestType || '' },
-      { label: 'Result', value: executionResult },
-      { label: 'Input', num: true, value: c => dash(c.inputTokens) },
-      { label: 'Output', num: true, value: c => dash(c.outputTokens) },
-      { label: 'Cached', num: true, value: c => dash(c.cacheReadTokens) },
-      { label: 'AI credits', num: true, value: c => dash(c.nanoAiu, credits) },
-      { label: 'Estimated cost', num: true, value: c => dash(c.nanoAiu, estimatedCost) },
-      { label: 'Error', value: c => c.error || '' },
-    ], calls, 'fusion-calls') : window.Charts.none('No model calls');
-    const more = g.calls.length > limit
-      ? `<button type="button" class="more" data-more="calls:${i}">Show more calls (${fmt(g.calls.length - limit)} remaining)</button>` : '';
-    return `<details class="fusion-invocation" id="${requestId(i)}" data-inv="${i}"${fusionView.open && fusionView.open.has(i) ? ' open' : ''}>` +
-      `<summary><strong>${esc(title)}</strong> <span class="muted">· ${esc(metadata)}</span>` +
-      `<span class="fusion-request-summary">${g.linked ? `<span><b>Result:</b> ${esc(executionResult(g))}</span>` : ''}` +
-      `<span><b>${g.linked ? 'Estimated cost' : 'Estimated call cost'}:</b> ${esc(requestCost(g).detail)}</span></span>` +
-      modelSequence(g) + '</summary>' +
-      (facts.length ? '<div class="fusion-facts">' + facts.map(([k, v]) => `<span><span class="muted">${esc(k)}</span> ${esc(v)}</span>`).join('') + '</div>' : '') +
-      `<div class="table-wrap">${callTable}</div>` + more + '</details>';
-  }
-
-  function renderFusionInvocations() {
-    const f = fusionView.data;
-    if (!f) return;
-    const all = f.invocations;
-    const shown = all.slice(0, fusionView.invocations);
-    const more = all.length > shown.length
-      ? `<button type="button" class="more" data-more="invocations">Show more chat turns (${fmt(all.length - shown.length)} remaining)</button>` : '';
-    $('fusionInvocations').innerHTML = (shown.map(invocationHtml).join('') || window.Charts.none('No chat turns recorded')) + more;
-    renderFusionRequestOverview(shown);
-  }
-
-  $('fusionRequestOverview').addEventListener('click', focusChatTurn);
-
-  // "Show more" buttons re-render the list, keeping expanded requests open.
-  $('fusionInvocations').addEventListener('click', e => {
-    const btn = e.target && (e.target.closest ? e.target.closest('button[data-more]') : e.target);
-    const more = btn && btn.getAttribute && btn.getAttribute('data-more');
-    if (!more || !fusionView.data) return;
-    const container = $('fusionInvocations');
-    fusionView.open = new Set(container.querySelectorAll ? [...container.querySelectorAll('details[open]')].map(d => Number(d.getAttribute('data-inv'))) : []);
-    if (more === 'invocations') fusionView.invocations += FUSION_PAGE.invocations;
-    else {
-      const i = Number(more.split(':')[1]);
-      fusionView.open.add(i);
-      fusionView.calls[i] = (fusionView.calls[i] || FUSION_PAGE.calls) + FUSION_PAGE.calls * 4;
-    }
-    renderFusionInvocations();
-  });
 
   function activityTimelineLabels(bucketMs, timelineWindow) {
     // Automatic daily and weekly buckets use UTC; the preset windows use local calendar boundaries.

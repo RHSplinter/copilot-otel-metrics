@@ -252,7 +252,7 @@ can also exclude separately exported background compaction.
 
 | Evidence | Harness | Result |
 |---|---|---|
-| `chat auto` span: `gen_ai.request.model=auto`, explicitly recorded zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion label on Session details |
+| `chat auto` span: `gen_ai.request.model=auto`, explicitly recorded zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion badge under Sessions by client |
 | `gen_ai.request.model` / `gen_ai.response.model` = `hydrafusion` / `hydrafusion-max` (retired) | any | `[Fusion]` plus `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]`, historical exports only |
 | Other `auto` requests (e.g. non-zero duration) | any | not tagged |
 | Model handoffs within an invocation, several models in a session, `model_resolution` timing, prompt text, metrics | any | not evidence; never tag |
@@ -261,60 +261,9 @@ can also exclude separately exported background compaction.
 The tag is a heuristic, not a complete count of Fusion activity. If a run chooses a single model and emits no
 marker, it can look like plain Auto in OTel. Detection checks `service.name` before applying the placeholder rule.
 
-**Relationships.** Model calls (`chat` spans, or inference events where a service emits them) are grouped under their
-nearest `invoke_agent` ancestor using trace ID + span ID, regardless of file order (parents are usually written after
-their children). An inference event can link to the invocation directly or through its matching span. It only uses
-call timing from an exact, concrete `chat` span match. Re-exported spans with the same trace/span ID are counted once.
-A `chat` span nested under another span (for example a `github.copilot.request.type=compaction` request whose parent is
-a `chat` span) is a separate provider call with its own usage: it is listed in its invocation with its request type
-and direct parent, so an invocation can show more calls than its direct `chat` children. Calls whose parent chain
-cannot be resolved are listed as *Unlinked*. `github.copilot.turn_id` can repeat across calls, so the panel orders
-calls by start time within their request instead of by turn ID. Auto placeholder records are
-not counted as calls and are never matched to concrete calls. Tools are shown as invocation context because no explicit tool-to-call
-correlation is exported. The invocation's own `gen_ai.usage.*` and `github.copilot.nano_aiu` are shown as recorded.
-The panel shows this field as **AI credits** (`github.copilot.nano_aiu` ÷ 10⁹): Copilot's billing units for model use,
-separate from tokens. **Estimated cost** converts at [GitHub's published rate](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing)
-of $0.01 USD per AI credit. The field-to-credit conversion is not an invoice reconciliation. Request estimates use
-invocation-level credits when present, otherwise the sum of available concrete-call credits. Missing call credits make
-the sum partial; absent credit data is not zero. Invocation and call estimates are never added together.
-
-The dashboard's **Overall est. cost** covers the loaded export; selecting a session changes it to **Session est. cost**.
-Totals prefer an invocation's recorded credits over its descendants, and otherwise add recorded child-invocation and
-call credits. Unlinked or incomplete trace data, empty spans, parse errors, and missing credits can mean the estimate
-omits some cost; potentially overlapping unlinked credits are excluded. These estimates reflect exported data, not
-invoices.
-
-**Panel.** **Session details** offers **Download session** in its header for any selected session. Model details
-are shown for sessions with model calls or Fusion telemetry (labelled Copilot Fusion when tagged); parts without
-recorded values are hidden.
-Tokens and credits per model, and a numbered list of agent requests in start order.
-The timeline charts requests and their model calls at recorded start times on a shared local-time axis. Bars show
-duration, overlapping calls use separate lanes, and calls without a recorded start stay in the details. Estimated
-cost and duration appear beside each chat turn; results stay in the details. Duration uses seconds below a minute,
-minutes and seconds below an hour, and hours and minutes otherwise. Selecting a row opens the matching details.
-The UI calls each `invoke_agent` group a **Chat turn**; this does not
-reconstruct user-message boundaries or change recorded turn-ID attribution.
-The list includes invocations that did not make a model call, such as cancellations. Consecutive calls to the same
-model appear as labelled ranges in start order, not stacked by duration. Each request shows its own recorded result
-from the invocation's finish reasons or status, not from its child calls. The expanded table shows per-call results,
-including request types such as compaction. Internal provenance (source lines, span and turn IDs) is not shown.
-
-**Model routing.** Derived from recorded fields only:
-
-| Element | Source |
-|---|---|
-| Model switches | consecutive main-agent `chat` calls (excluding `github.copilot.initiator=sub-agent` and `request.type=compaction`) whose served model changes; re-cached tokens from `gen_ai.usage.cache_write.input_tokens` |
-| Served by another model | `gen_ai.response.model` differs from `gen_ai.request.model` after normalizing case and `5-5`→`5.5`; this is a label comparison, not proof of provider substitution |
-| Per-model use | `github.copilot.initiator`, `gen_ai.usage.cache_read.input_tokens` ÷ input tokens (calls recording both), `gen_ai.usage.reasoning.output_tokens`, span duration, `gen_ai.response.time_to_first_chunk` |
-| Context window | `github.copilot.session.usage_info` span events on main-agent `invoke_agent` spans (`current_tokens`, `token_limit`, `messages_length`) |
-| Compactions | `github.copilot.session.compaction_start` / `compaction_complete` events paired by `compaction.attempt_id` (`pre_tokens`, `post_tokens`, `messages_removed`) |
-
-The context line is not colored by model because `token_limit` does not reliably follow the served model.
-
 **Not exported today:** Fusion pattern name, participant role/stage (judge, critic, repair, …), verdict or winner,
 final source model and routing scores. In particular, a stop or model switch is not an acceptance, rejection, or
-escalation decision. If a future export adds an explicit pattern/role
-attribute (key containing `fusion`), the pattern is shown. For comparison,
+escalation decision. For comparison,
 [rajbos/ai-engineering-fluency](https://github.com/rajbos/ai-engineering-fluency) (`src/hydrafusion.ts`) reads them from
 the CLI's local `session-state/<id>/events.jsonl`: `session.fusion_resolved` (pattern `single` / `cascade` /
 `critique`), `assistant.fusion_phase_completed` (phase kind primary/draft/judge/critic/repair/revision, role, verdict),
@@ -332,6 +281,17 @@ the CLI's local `session-state/<id>/events.jsonl`: `session.fusion_resolved` (pa
 
 These identifiers should not require prompt/response content capture. A trace labelled with the actual UI mode would
 help validate which signals are specific to Fusion.
+
+## Estimated cost
+
+The dashboard converts recorded `github.copilot.nano_aiu` to AI credits by dividing by 10⁹, then estimates USD
+at [GitHub's published rate](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing)
+of $0.01 per credit. The estimate covers the current selection, not an invoice. A dash means no cost was recorded.
+
+Each session is counted separately. An invocation's recorded total takes precedence over its descendants.
+Otherwise, recorded child invocations and calls contribute. Inference events replace chat spans from the same
+service. Re-exported spans are counted once, and Auto placeholders are excluded. Missing credits or incomplete
+traces can understate cost: unlinked records that may overlap an invocation total are excluded.
 
 ## What is (and isn't) available
 

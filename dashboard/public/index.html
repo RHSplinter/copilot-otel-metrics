@@ -64,7 +64,11 @@
       <section class="kpis" id="kpis"></section>
 
       <section class="card" id="clientPanel">
-        <h2>Sessions by client <span class="muted" id="clientContext"></span></h2>
+        <h2>Sessions by client <span class="muted" id="clientContext"></span> <span class="badge" id="fusionBadge" hidden>Copilot Fusion</span></h2>
+        <div id="sessionInfo" hidden>
+          <span class="muted">Session ID: <code id="sessionIdValue"></code></span>
+          <button id="downloadSession" type="button" hidden>Download session</button>
+        </div>
         <div class="grid two inner">
           <div id="clientOverview"></div>
           <div>
@@ -73,22 +77,6 @@
             <div id="clientSide" class="chart"></div>
           </div>
         </div>
-      </section>
-
-      <section class="card fusion" id="fusionPanel" hidden>
-        <header class="session-details-header">
-          <h2>Session details <span class="badge" id="fusionBadge" hidden>Copilot Fusion</span></h2>
-          <button id="downloadSession" type="button" hidden>Download session</button>
-        </header>
-        <div id="fusionBody" hidden>
-          <div id="fusionPattern"></div>
-          <h3 id="fusionUsageTitle">Tokens and AI credits per model</h3><div id="fusionModelUsage"></div>
-          <div id="fusionRouting"></div>
-          <h3>Chat turns in order</h3>
-          <div id="fusionRequestOverview" role="group" aria-label="Chat turn timeline"></div>
-          <div id="fusionInvocations"></div>
-        </div>
-        <p class="muted" id="fusionSessionId" hidden>Session ID: <code id="fusionSessionIdValue"></code></p>
       </section>
 
       <section class="card">
