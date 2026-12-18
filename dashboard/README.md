@@ -68,9 +68,8 @@ fit in memory.
   details. See the [data schema](../docs/otel-data-schema.md) for what is available and how records are interpreted.
 - Startup-only sessions are omitted from the selector, the **Sessions** counter, and **Sessions by client**. Their
   telemetry is still included in the **All sessions** analysis.
-- Selecting a single session may show **Session details** with model usage, routing, chat-turn timelines and the session ID when those
-  records are available. The **Copilot Fusion** label is a telemetry classification, not an assessment of answer quality or
-  a record of whether a model's answer was accepted.
+- **Sessions by client** shows the selected session ID. The **Copilot Fusion** badge and `[Fusion]` tag indicate
+  that the export contains a Fusion marker. They do not identify routing decisions or which model's answer was accepted.
 - Select a specific session and choose **Download session** to save its OTel events, spans and metric points as JSONL.
   The download uses the already-loaded snapshot, so changes to the source file do not affect it, and can be reopened in
   the dashboard. It contains SDK-style records with the fields retained by the dashboard, not original exporter envelopes,
@@ -79,8 +78,7 @@ fit in memory.
 - AI credits are Copilot's usage units. Any USD cost shown is an estimate based on `$0.01` per credit, not the amount
   billed. Don't add parent and subagent usage together: parent totals may already include subagent usage. **Turns** sums model
   round-trips reported on invocation spans (`github.copilot.turn_count`); a dash means there is no nonzero reported
-  total, not necessarily that the agent made no model calls. Routing and edit-survival data are only shown when the
-  export records them; a model switch is not a verdict on the model.
+  total, not necessarily that the agent made no model calls. Edit-survival data is only shown when recorded.
 - **Edit decisions** shows one bar per edit source. It uses OTel counters where available, and OTel edit event counts
   otherwise, without adding the two together.
 - **Edit survival over time** is VS Code-only and shows one compact chart per edit tool (for example `apply_patch`

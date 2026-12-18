@@ -1395,354 +1395,57 @@
     return out;
   }
 
-  // Attribute keys that explicitly mention Fusion (none are known to exist today; shown verbatim if a future export adds them).
-  const FUSION_ATTR_RE = /(^|[._])(fusion|hydrafusion)([._]|$)/i;
-  const parseFinishReasons = fr => {
-    if (typeof fr === 'string') { try { fr = JSON.parse(fr); } catch (_) { fr = [fr]; } }
-    return Array.isArray(fr) ? fr.map(String) : [];
-  };
   const optNum = v => (hasValue(v) && isFinite(Number(v)) ? Number(v) : undefined);
   const addOpt = (a, b) => (b === undefined ? a : (a || 0) + b);
-  const spanError = r => r.attributes['error.type'] || (r.status?.code === 2 ? r.status.message || 'error' : undefined);
 
-  // Model ids are exported with dots or dashes in the version (claude-opus-5.5 / claude-opus-5-5).
-  const sameModelKey = m => String(m || '').toLowerCase().replace(/(\d)-(?=\d)/g, '$1.');
-  const median = xs => {
-    if (!xs.length) return undefined;
-    const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
-    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-  };
-
-  /**
-   * Derived Fusion routing view: model switches on the main agent (with the cache re-write they cost), calls served by a
-   * different model than requested, the main agent's context window over time, compactions and a per-model profile.
-   * Every list is built only from attributes and span events present in the export.
-   */
-  function fusionRouting(invocations, spans, onMainAgent) {
-    // The served model, spelled like the requested model when both name the same one.
-    const served = c => (c.requestModel && (!c.responseModel || sameModelKey(c.requestModel) === sameModelKey(c.responseModel))
-      ? c.requestModel : c.responseModel || 'unknown');
-    const roleOf = c => (c.requestType === 'compaction' ? 'compaction' : c.initiator || 'unknown');
-    const calls = invocations.flatMap((g, turn) => g.calls.map(call => ({ call, turn: g.linked ? turn : undefined })))
-      .filter(x => x.call.start !== undefined).sort((x, y) => x.call.start - y.call.start);
-    const mainCalls = calls.filter(x => x.call.initiator !== 'sub-agent' && x.call.requestType !== 'compaction');
-
-    const switches = [];
-    for (let i = 1; i < mainCalls.length; i++) {
-      const prev = mainCalls[i - 1].call, { call, turn } = mainCalls[i];
-      if (sameModelKey(served(prev)) === sameModelKey(served(call))) continue;
-      switches.push({ start: call.start, turn, from: served(prev), to: served(call), initiator: call.initiator,
-        inputTokens: call.inputTokens, cacheReadTokens: call.cacheReadTokens, cacheWriteTokens: call.cacheWriteTokens });
+  /** Recorded nano-AIU across sessions, or undefined when no cost was exported. */
+  function analyzeCost(records) {
+    const sessionOf = sessionResolver(records);
+    const sessions = new Map();
+    for (const r of records) {
+      if (r.kind !== 'span' && !(r.kind === 'log' && r.name === 'gen_ai.client.inference.operation.details')) continue;
+      const id = sessionOf(r);
+      if (!sessions.has(id)) sessions.set(id, { spans: [], events: [] });
+      const group = sessions.get(id);
+      if (r.kind === 'span') group.spans.push(r);
+      else group.events.push(r);
     }
-
-    const rerouted = calls.filter(({ call: c }) => c.requestModel && c.responseModel && sameModelKey(c.requestModel) !== sameModelKey(c.responseModel))
-      .map(({ call: c, turn }) => ({ start: c.start, turn, requested: c.requestModel, served: c.responseModel, initiator: c.initiator,
-        inputTokens: c.inputTokens, outputTokens: c.outputTokens, nanoAiu: c.nanoAiu }));
-
-    // Which model served the main agent over time, as runs of consecutive calls.
-    const servedRuns = [];
-    for (const { call } of mainCalls) {
-      const model = served(call), end = call.start + (Number.isFinite(call.durationMs) ? Math.max(call.durationMs, 0) : 0);
-      const last = servedRuns[servedRuns.length - 1];
-      if (last && sameModelKey(last.model) === sameModelKey(model)) { last.end = Math.max(last.end, end); last.calls++; }
-      else servedRuns.push({ model, start: call.start, end, calls: 1 });
-    }
-    const points = [];
-    const compactionById = new Map();
-    for (const s of spans) {
-      if (!s.events.length || !onMainAgent(s)) continue;
-      for (const e of s.events) {
-        if (!isObject(e) || !isObject(e.attributes)) continue;
-        const a = e.attributes, t = toMs(e.time);
-        if (t === undefined) continue;
-        if (e.name === 'github.copilot.session.usage_info') {
-          const tokens = optNum(a['github.copilot.current_tokens']);
-          if (tokens !== undefined) points.push({ t, tokens, limit: optNum(a['github.copilot.token_limit']), messages: optNum(a['github.copilot.messages_length']) });
-        } else if (/^github\.copilot\.session\.compaction_(start|complete)$/.test(e.name)) {
-          const id = a['github.copilot.compaction.attempt_id'] || `${e.name}@${t}`;
-          const c = compactionById.get(id) || { trigger: a['github.copilot.compaction.trigger'], execution: a['github.copilot.compaction.execution'] };
-          if (e.name.endsWith('start')) Object.assign(c, { start: t, model: a[MODEL_REQ] });
-          else Object.assign(c, { end: t, success: a['github.copilot.success'], preTokens: optNum(a['github.copilot.pre_tokens']),
-            postTokens: optNum(a['github.copilot.post_tokens']), tokensRemoved: optNum(a['github.copilot.tokens_removed']),
-            messagesRemoved: optNum(a['github.copilot.messages_removed']) });
-          compactionById.set(id, c);
-        }
-      }
-    }
-    points.sort((x, y) => x.t - y.t);
-    const compactions = [...compactionById.values()].sort((x, y) => (x.start ?? x.end) - (y.start ?? y.end));
-
-    const profiles = new Map();
-    for (const { call: c } of calls) {
-      const key = sameModelKey(served(c));
-      let p = profiles.get(key);
-      if (!p) {
-        p = { model: served(c), calls: 0, roles: {}, durations: [], firstChunks: [], cachedInput: 0, cacheableInput: 0,
-          cacheWriteTokens: undefined, reasoningTokens: undefined, outputTokens: undefined };
-        profiles.set(key, p);
-      }
-      p.calls++;
-      inc(p.roles, roleOf(c));
-      if (Number.isFinite(c.durationMs)) p.durations.push(c.durationMs);
-      if (c.firstChunkMs !== undefined) p.firstChunks.push(c.firstChunkMs);
-      if (c.inputTokens && c.cacheReadTokens !== undefined) { p.cacheableInput += c.inputTokens; p.cachedInput += c.cacheReadTokens; }
-      p.cacheWriteTokens = addOpt(p.cacheWriteTokens, c.cacheWriteTokens);
-      p.reasoningTokens = addOpt(p.reasoningTokens, c.reasoningTokens);
-      p.outputTokens = addOpt(p.outputTokens, c.outputTokens);
-    }
-    const profile = [...profiles.values()].map(p => ({
-      model: p.model, calls: p.calls, roles: p.roles,
-      cacheHitRate: p.cacheableInput ? Math.min(1, p.cachedInput / p.cacheableInput) : undefined,
-      cacheWriteTokens: p.cacheWriteTokens, reasoningTokens: p.reasoningTokens, outputTokens: p.outputTokens,
-      medianDurationMs: median(p.durations), medianFirstChunkMs: median(p.firstChunks),
-    })).sort((x, y) => y.calls - x.calls);
-
-    return {
-      switches, rerouted, profile,
-      context: { points, compactions, servedRuns },
-      switchCacheWriteTokens: switches.reduce((sum, s) => addOpt(sum, s.cacheWriteTokens), undefined),
-    };
+    let cost;
+    for (const { spans, events } of sessions.values()) cost = addOpt(cost, sessionCost(spans, events));
+    return cost;
   }
 
-  /**
-   * Fusion evidence and observed model orchestration for one session's records. Only relationships present in the export
-   * are reconstructed: calls are grouped under their nearest `invoke_agent` ancestor (resolved by trace + span id,
-   * independent of file order). Pattern, roles and winner are reported only if explicitly exported.
-   */
-  function analyzeFusion(records, logs, spans, resolveName, options) {
-    const includeDetails = !options || options.includeDetails !== false;
-    const harnesses = {};
-    if (includeDetails) {
-      for (const r of records) if (r.resource && r.resource['service.name']) inc(harnesses, r.resource['service.name']);
-    }
-
-    let signature = 0, autoObserved = 0;
-    const legacy = new Set();
-    const evidence = [];
-    if (includeDetails) {
-      for (const r of logs.concat(spans)) {
-        if (r.attributes && r.attributes[MODEL_REQ] === 'auto') autoObserved++;
-        const ev = fusionEvidence(r);
-        if (!ev) continue;
-        const source = { line: r.line, spanId: r.spanId, name: r.name };
-        if (ev.signature) {
-          signature++;
-          if (evidence.length < 10) evidence.push({ kind: 'signature', ...source });
-        } else {
-          for (const variant of ev.legacy) {
-            legacy.add(variant);
-            if (evidence.length < 10) evidence.push({ kind: 'legacy', variant, ...source });
-          }
-        }
-      }
-    }
-    const status = signature ? 'signature' : legacy.size ? 'legacy' : autoObserved ? 'auto' : 'insufficient';
-
-    // Explicitly exported Fusion metadata (spans, span events, logs)
-    const exportedMap = new Map();
-    const scanAttrs = attrs => {
-      if (!isObject(attrs)) return;
-      for (const k in attrs) {
-        if (!FUSION_ATTR_RE.test(k)) continue;
-        if (!exportedMap.has(k)) exportedMap.set(k, new Set());
-        const vals = exportedMap.get(k);
-        if (vals.size < 5) vals.add(sampleValue(attrs[k]));
-      }
-    };
-    if (includeDetails) {
-      for (const l of logs) scanAttrs(l.attributes);
-      for (const s of spans) {
-        scanAttrs(s.attributes);
-        for (const e of s.events) if (isObject(e)) scanAttrs(e.attributes);
-      }
-    }
-    const exported = [...exportedMap.entries()].map(([key, v]) => ({ key, values: [...v] }));
-    const exportedValues = re => exported.filter(e => re.test(e.key)).flatMap(e => e.values);
-    const pattern = exportedValues(/pattern/i);
-    const roles = exportedValues(/role|stage|phase/i);
-
-    // Span index (trace + span id); the first copy of a re-exported span wins
+  function sessionCost(spans, events) {
     const keyOf = (traceId, spanId) => (traceId || '') + '/' + spanId;
-    const spanByKey = new Map();
-    for (const s of spans) if (s.spanId && !spanByKey.has(keyOf(s.traceId, s.spanId))) spanByKey.set(keyOf(s.traceId, s.spanId), s);
-    const isFirstSpan = s => !s.spanId || spanByKey.get(keyOf(s.traceId, s.spanId)) === s;
-    let missingParents = 0;
-    const missingSeen = new Set();
-    const invocationOf = s => {
-      let cur = s;
-      for (let i = 0; i < 100 && cur.parentSpanId; i++) {
-        const parent = spanByKey.get(keyOf(cur.traceId, cur.parentSpanId));
-        if (!parent) {
-          const k = keyOf(cur.traceId, cur.parentSpanId);
-          if (!missingSeen.has(k)) { missingSeen.add(k); missingParents++; }
-          return undefined;
+    const byKey = new Map();
+    const unique = spans.filter(s => {
+      if (!s.spanId) return true;
+      const key = keyOf(s.traceId, s.spanId);
+      if (byKey.has(key)) return false;
+      byKey.set(key, s);
+      return true;
+    });
+    const credits = r => optNum(r.attributes['github.copilot.nano_aiu']);
+    const ancestry = (span, ownTotal = false) => {
+      const path = new Set();
+      let linked = false;
+      while (span) {
+        const key = keyOf(span.traceId, span.spanId);
+        if (path.has(key)) break;
+        if (isInvoke(span)) {
+          linked = true;
+          if ((!ownTotal || path.size) && credits(span) !== undefined) return { covered: true };
         }
-        if (isInvoke(parent)) return parent;
-        cur = parent;
-      }
-      return undefined;
-    };
-
-    // Concrete calls: same events-over-spans rule per service as the global LLM usage
-    const serviceOf = r => serviceKey(r.resource);
-    const inferenceEvents = logs.filter(l => l.name === 'gen_ai.client.inference.operation.details');
-    const eventServices = new Set(inferenceEvents.map(serviceOf));
-
-    const groups = new Map();
-    const groupFor = inv => {
-      let g = groups.get(inv);
-      if (!g) {
-        const a = inv ? inv.attributes : {};
-        g = {
-          linked: !!inv, spanId: inv && inv.spanId, line: inv && inv.line, agentName: inv && (a['gen_ai.agent.name'] || 'invoke_agent'),
-          start: inv && inv.start, durationMs: inv && inv.durationMs,
-          inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]), nanoAiu: optNum(a['github.copilot.nano_aiu']),
-          turnCount: optNum(a['github.copilot.turn_count']), finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
-          error: inv && spanError(inv), statusCode: inv?.status?.code,
-          interactionIds: includeDetails ? new Set() : undefined, calls: [], auto: includeDetails ? [] : undefined,
-          tools: includeDetails ? {} : undefined,
-        };
-        groups.set(inv, g);
-      }
-      return g;
-    };
-    for (const s of spans) if (isFirstSpan(s) && isInvoke(s)) groupFor(s);
-
-    const callRow = (r, source, span) => {
-      const a = r.attributes;
-      if (!includeDetails) {
-        return {
-          source, traceId: r.traceId, spanId: r.spanId, parentSpanId: span?.parentSpanId,
-          nanoAiu: optNum(a['github.copilot.nano_aiu']),
-        };
-      }
-      return {
-        source, line: r.line, traceId: r.traceId, spanId: r.spanId, parentSpanId: span?.parentSpanId, start: span?.start ?? r.time, durationMs: span?.durationMs,
-        startFromSpan: Number.isFinite(span?.start),
-        operation: a[OP] || r.name, requestType: hasValue(a['github.copilot.request.type']) ? String(a['github.copilot.request.type']) : undefined,
-        requestModel: a[MODEL_REQ], responseModel: a[MODEL_RES],
-        finishReasons: parseFinishReasons(a['gen_ai.response.finish_reasons']),
-        inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]), cacheReadTokens: optNum(a['gen_ai.usage.cache_read.input_tokens']),
-        cacheWriteTokens: optNum(a['gen_ai.usage.cache_write.input_tokens']), reasoningTokens: optNum(a['gen_ai.usage.reasoning.output_tokens']),
-        firstChunkMs: hasValue(optNum(a['gen_ai.response.time_to_first_chunk'])) ? optNum(a['gen_ai.response.time_to_first_chunk']) * 1000 : undefined,
-        initiator: hasValue(a['github.copilot.initiator']) ? String(a['github.copilot.initiator']) : undefined,
-        nanoAiu: optNum(a['github.copilot.nano_aiu']), error: spanError(r), statusCode: r.status?.code,
-        turnId: hasValue(a['github.copilot.turn_id']) ? String(a['github.copilot.turn_id']) : undefined,
-        interactionId: a['github.copilot.interaction_id'],
-      };
-    };
-
-    let autoRecords = 0;
-    for (const s of spans) {
-      if (s.attributes[OP] !== 'chat' || !isFirstSpan(s)) continue;
-      const placeholder = isAutoPlaceholder(s);
-      if (!placeholder && eventServices.has(serviceOf(s))) continue;
-      const inv = invocationOf(s);
-      const g = groupFor(inv);
-      const row = callRow(s, 'span', s);
-      // Calls nested under another span (e.g. a compaction request under a chat span) keep their direct parent
-      if (inv && s.parentSpanId !== inv.spanId) row.nestedUnder = s.parentSpanId;
-      if (placeholder) {
-        if (includeDetails) { autoRecords++; g.auto.push(row); }
-      } else g.calls.push(row);
-    }
-    for (const e of inferenceEvents) {
-      const span = e.traceId && e.spanId ? spanByKey.get(keyOf(e.traceId, e.spanId)) : undefined;
-      const inv = span && (isInvoke(span) ? span : invocationOf(span));
-      const chatSpan = span?.attributes[OP] === 'chat' && !isAutoPlaceholder(span) ? span : undefined;
-      groupFor(inv).calls.push(callRow(e, 'event', chatSpan));
-    }
-    if (includeDetails) {
-      for (const s of spans) {
-        const iid = s.attributes['github.copilot.interaction_id'];
-        const isTool = s.attributes[OP] === 'execute_tool';
-        if ((!iid && !isTool) || !isFirstSpan(s)) continue;
-        const inv = isInvoke(s) ? s : invocationOf(s);
-        if (!inv) continue;
-        const g = groups.get(inv);
-        if (iid) g.interactionIds.add(iid);
-        if (isTool) inc(g.tools, toolDisplayName(s.attributes[TOOL] || s.name, resolveName));
-      }
-    }
-
-    const modelOf = c => c.requestModel || c.responseModel || 'unknown';
-    const models = new Map();
-    const totals = { concreteCalls: 0, autoRecords, inputTokens: undefined, outputTokens: undefined, nanoAiu: undefined, durationMs: undefined, errors: 0, callsMissingUsage: 0 };
-    const finishReasons = {};
-    let unassignableTurns = 0;
-    const invocations = [...groups.values()].map(g => {
-      if (!includeDetails) {
-        let callNanoAiu, callsWithCredits = 0;
-        for (const c of g.calls) {
-          callNanoAiu = addOpt(callNanoAiu, c.nanoAiu);
-          if (c.nanoAiu !== undefined) callsWithCredits++;
-        }
-        return Object.assign(g, { callNanoAiu, callsWithCredits });
-      }
-      const byStart = (x, y) => (x.start ?? Infinity) - (y.start ?? Infinity);
-      g.calls.sort(byStart);
-      g.auto.sort(byStart);
-      const runs = [];
-      let callNanoAiu, callsWithCredits = 0;
-      for (const c of g.calls) {
-        const m = modelOf(c);
-        if (runs.length && runs[runs.length - 1].model === m) runs[runs.length - 1].count++;
-        else runs.push({ model: m, count: 1 });
-        const key = (c.requestModel || '') + '\u0000' + (c.responseModel || '');
-        let me = models.get(key);
-        if (!me) { me = { requestModel: c.requestModel, responseModel: c.responseModel, calls: 0, inputTokens: undefined, outputTokens: undefined, nanoAiu: undefined, durationMs: undefined, errors: 0, missingUsage: 0 }; models.set(key, me); }
-        me.calls++; totals.concreteCalls++;
-        me.inputTokens = addOpt(me.inputTokens, c.inputTokens); totals.inputTokens = addOpt(totals.inputTokens, c.inputTokens);
-        me.outputTokens = addOpt(me.outputTokens, c.outputTokens); totals.outputTokens = addOpt(totals.outputTokens, c.outputTokens);
-        me.nanoAiu = addOpt(me.nanoAiu, c.nanoAiu); totals.nanoAiu = addOpt(totals.nanoAiu, c.nanoAiu);
-        callNanoAiu = addOpt(callNanoAiu, c.nanoAiu);
-        if (c.nanoAiu !== undefined) callsWithCredits++;
-        me.durationMs = addOpt(me.durationMs, c.durationMs); totals.durationMs = addOpt(totals.durationMs, c.durationMs);
-        if (c.error) { me.errors++; totals.errors++; }
-        if (c.inputTokens === undefined && c.outputTokens === undefined) { me.missingUsage++; totals.callsMissingUsage++; }
-        for (const fr of c.finishReasons) inc(finishReasons, fr);
-      }
-      // Recorded turn ids are only trustworthy as an attribution when every call in the invocation has a distinct one.
-      const ids = g.calls.map(c => c.turnId);
-      const turnAttribution = g.calls.length && ids.every(hasValue) && new Set(ids).size === ids.length ? 'recorded' : 'unavailable';
-      if (turnAttribution === 'unavailable' && g.calls.length) unassignableTurns++;
-      return Object.assign(g, {
-        interactionIds: [...g.interactionIds],
-        modelRuns: runs,
-        handoff: runs.length > 1,
-        models: [...new Set(g.calls.map(modelOf))],
-        callNanoAiu, callsWithCredits,
-        turnAttribution,
-        tools: Object.entries(g.tools).map(([name, calls]) => ({ name, calls })).sort((x, y) => y.calls - x.calls),
-      });
-    }).sort((x, y) => (x.linked === y.linked ? 0 : x.linked ? -1 : 1) || (x.start ?? Infinity) - (y.start ?? Infinity));
-
-    // Prefer recorded ancestor totals over all descendants; otherwise use the available calls and child invocations.
-    const cost = { nanoAiu: undefined, partial: false };
-    const children = new Set();
-    const ancestry = span => {
-      if (!span) return { unresolved: true, path: new Set() };
-      let cur = span;
-      const path = new Set([keyOf(cur.traceId, cur.spanId)]);
-      while (cur.parentSpanId) {
-        const key = keyOf(cur.traceId, cur.parentSpanId);
-        const parent = spanByKey.get(key);
-        if (path.has(key)) return { unresolved: true, path };
         path.add(key);
-        if (!parent) return { unresolved: true, path };
-        if (isInvoke(parent) && groups.get(parent)?.nanoAiu !== undefined) return { covered: true };
-        cur = parent;
+        if (!span.parentSpanId) return { path, linked, unresolved: false };
+        const parentKey = keyOf(span.traceId, span.parentSpanId);
+        span = byKey.get(parentKey);
+        if (!span) path.add(parentKey);
       }
-      return { unresolved: false, path };
+      return { path, linked, unresolved: true };
     };
-    const costInvocations = [];
-    for (const [inv, g] of groups) if (inv) {
-      const parent = invocationOf(inv);
-      if (parent) children.add(parent);
-      const chain = ancestry(inv);
-      if (!chain.covered) costInvocations.push({ inv, g, ...chain });
-    }
-    // Keep complete invocation totals first. A shared ancestor proves two uncovered paths are separate branches.
+
+    // Prefer recorded invocation totals. For broken chains, a shared ancestor distinguishes sibling branches.
     const retained = new Map();
     const overlaps = (traceId, path) => {
       if (!traceId) return retained.size > 0;
@@ -1750,96 +1453,38 @@
       const keys = [...path];
       return retained.get(traceId)?.some(other => !keys.some(key => other.has(key)));
     };
-    const retain = ({ inv, path }) => {
-      const traceId = inv.traceId || undefined;
+    let cost;
+    const totals = [];
+    for (const s of unique) {
+      if (!isInvoke(s)) continue;
+      const amount = credits(s);
+      if (amount === undefined) continue;
+      const chain = ancestry(s, true);
+      if (!chain.covered) totals.push({ traceId: s.traceId || undefined, amount, ...chain });
+    }
+    for (const { traceId, amount, unresolved, path } of totals.sort((a, b) => Number(a.unresolved) - Number(b.unresolved))) {
+      if (unresolved && overlaps(traceId, path)) continue;
+      cost = addOpt(cost, amount);
       if (!retained.has(traceId)) retained.set(traceId, []);
       retained.get(traceId).push(path);
+    }
+
+    const addCall = (r, span) => {
+      const amount = credits(r);
+      if (amount === undefined) return;
+      const { covered, unresolved, path, linked } = ancestry(span);
+      if (covered || ((unresolved || (!linked && !r.traceId)) && overlaps(r.traceId, path))) return;
+      cost = addOpt(cost, amount);
     };
-    for (const entry of costInvocations.filter(({ g }) => g.nanoAiu !== undefined)
-      .sort((a, b) => Number(a.unresolved) - Number(b.unresolved))) {
-      const { inv, g, unresolved, path } = entry;
-      if (unresolved) {
-        cost.partial = true;
-        if (overlaps(inv.traceId, path)) continue;
-      }
-      cost.nanoAiu = addOpt(cost.nanoAiu, g.nanoAiu);
-      retain(entry);
+    const eventServices = new Set();
+    for (const e of events) {
+      eventServices.add(serviceKey(e.resource));
+      addCall(e, e.spanId && byKey.get(keyOf(e.traceId, e.spanId)));
     }
-    for (const { inv, g, unresolved, path } of costInvocations) {
-      if (g.nanoAiu !== undefined) continue;
-      if (unresolved) {
-        cost.partial = true;
-        if (overlaps(inv.traceId, path)) continue;
-      }
-      cost.nanoAiu = addOpt(cost.nanoAiu, g.callNanoAiu);
-      if (g.callsWithCredits < g.calls.length || (!g.calls.length && !children.has(inv))) cost.partial = true;
+    for (const s of unique) {
+      if (s.attributes[OP] === 'chat' && !eventServices.has(serviceKey(s.resource)) && !isAutoPlaceholder(s)) addCall(s, s);
     }
-    const unlinkedCost = groups.get(undefined);
-    if (unlinkedCost) for (const call of unlinkedCost.calls) {
-      const span = (call.spanId && spanByKey.get(keyOf(call.traceId, call.spanId))) || (call.source === 'span' ? call : undefined);
-      const { covered, unresolved, path } = ancestry(span);
-      if (covered) continue;
-      if (unresolved || !call.traceId) {
-        cost.partial = true;
-        if (overlaps(call.traceId, path)) continue;
-      }
-      cost.nanoAiu = addOpt(cost.nanoAiu, call.nanoAiu);
-      if (call.nanoAiu === undefined) cost.partial = true;
-    }
-
-    if (!includeDetails) return { cost };
-
-    const linked = invocations.filter(g => g.linked && g.calls.length);
-    let switchesBetweenInvocations = 0;
-    for (let i = 1; i < linked.length; i++) {
-      const prev = linked[i - 1].modelRuns, next = linked[i].modelRuns;
-      if (prev[prev.length - 1].model !== next[0].model) switchesBetweenInvocations++;
-    }
-    const unlinked = invocations.find(g => !g.linked);
-    // Context-window events belong to the main agent only (sub-agents keep their own context).
-    const onMainAgent = s => {
-      if (!isFirstSpan(s)) return false;
-      const inv = isInvoke(s) ? s : invocationOf(s);
-      return !inv || !invocationOf(inv);
-    };
-    const routing = fusionRouting(invocations, spans, onMainAgent);
-
-    const scopedHarnesses = Object.keys(harnesses).filter(h => FUSION_SIGNATURE_HARNESSES.has(h));
-    const otherHarnesses = Object.keys(harnesses).filter(h => !FUSION_SIGNATURE_HARNESSES.has(h));
-    const warnings = [];
-    if (autoRecords) warnings.push(`${autoRecords} zero-duration Auto selection/placeholder record(s) are listed separately and excluded from concrete-call totals (the global LLM-call KPI still counts every chat span).`);
-    if (unassignableTurns) warnings.push(`Turn attribution is unavailable in ${unassignableTurns} invocation(s): recorded turn IDs are missing or repeated, so calls are shown in chronological order only.`);
-    if (unlinked && unlinked.calls.length) warnings.push(`${unlinked.calls.length} call(s) are not linked to an invoke_agent span in this export.`);
-    if (missingParents) warnings.push(`${missingParents} parent span(s) referenced by this session are not present in the export.`);
-    if (totals.callsMissingUsage) warnings.push(`${totals.callsMissingUsage} concrete call(s) have no recorded token usage; totals cover recorded values only.`);
-    if (otherHarnesses.length) warnings.push(`Auto selection mode is unknown for ${otherHarnesses.join(', ')}: this harness does not export an Auto or Fusion marker.`);
-
-    return {
-      status,
-      detected: status === 'signature' || status === 'legacy',
-      signatureRecords: signature,
-      legacyVariants: [...legacy].sort(),
-      evidence,
-      autoObserved,
-      harnesses: { scoped: scopedHarnesses, other: otherHarnesses },
-      selectionMode: signature ? 'auto' : 'unknown',
-      exported,
-      pattern: pattern.length ? pattern : undefined,
-      roles: roles.length ? roles : undefined,
-      models: [...models.values()].sort((x, y) => y.calls - x.calls),
-      totals,
-      cost,
-      finishReasons,
-      shape: {
-        invocations: linked.length,
-        handoffInvocations: linked.filter(g => g.handoff).length,
-        switchesBetweenInvocations,
-        interactions: new Set(invocations.flatMap(g => g.interactionIds)).size,
-      },
-      invocations,
-      routing,
-      warnings,
-    };
+    return cost;
   }
 
   const turnTraceKey = r => serviceKey(r.resource) + '\0' + r.traceId;
@@ -2040,7 +1685,6 @@
    */
   function analyze(allRecords, options) {
     const opts = options || {};
-    const { sessionId, sessionIds } = opts;
     const records = analysisRecords(allRecords, opts);
 
     const logs = records.filter(r => r.kind === 'log');
@@ -2366,25 +2010,6 @@
     const versions = {};
     for (const s of sessions) if (s.serviceVersion) inc(versions, s.serviceVersion);
 
-    // Analyze each session separately so per-service event selection and span ancestry do not cross sessions.
-    const recordSession = sessionResolver(records);
-    const costGroups = new Map();
-    for (const r of logs.concat(spans)) {
-      const id = recordSession(r);
-      if (!costGroups.has(id)) costGroups.set(id, { logs: [], spans: [] });
-      costGroups.get(id)[r.kind === 'log' ? 'logs' : 'spans'].push(r);
-    }
-    let fusion = null;
-    const cost = { nanoAiu: undefined, partial: lostSpans > 0 };
-    for (const [id, group] of costGroups) {
-      const detail = analyzeFusion(group.logs.concat(group.spans), group.logs, group.spans, resolveName, {
-        includeDetails: !!sessionId && sessionId !== NO_SESSION_ID && id === sessionId,
-      });
-      if (opts.sessionId && opts.sessionId !== NO_SESSION_ID && id === opts.sessionId) fusion = detail;
-      cost.nanoAiu = addOpt(cost.nanoAiu, detail.cost.nanoAiu);
-      cost.partial ||= detail.cost.partial;
-    }
-
     const result = {
       summary: {
         records: records.length - metricPoints.length + metricPointCount,
@@ -2404,7 +2029,7 @@
         toolFailures,
         linesAdded: edits.linesAdded,
         linesRemoved: edits.linesRemoved,
-        cost,
+        cost: analyzeCost(records),
         versions,
       },
       sources: { llm: llmSource, tools: toolSource },
@@ -2415,8 +2040,6 @@
       agent,
       capabilities: analyzeCapabilities(spans, logs, toolItems, aggregated, resolveName, agentName),
       interactions: analyzeInteractions(spans, logs),
-      // Fusion details describe one identified session, not a bucket of unrelated records.
-      fusion,
       chatSessions: { byModel: chatSessionsByModel, byAgent: chatSessionsByAgent },
       edits,
       errors,
@@ -2447,5 +2070,5 @@
     return Number.isFinite(start) ? { start, end } : undefined;
   }
 
-  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeInventory, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeFusion, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel, countDistribution, recordTimeRange, timelineBucketIndex };
+  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeInventory, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeCost, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel, countDistribution, recordTimeRange, timelineBucketIndex };
 });
