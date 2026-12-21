@@ -1464,6 +1464,7 @@ test('restores OTel session details and clears charts on session changes', async
   assert.equal(ui.get('sessionUsageTitle').textContent, 'Tokens and AI credits per model');
   assert.match(ui.get('sessionModelUsage').innerHTML, /180 in.*11 out.*0 credits/);
   assert.match(ui.get('sessionContext').innerHTML, /Context window of the main agent.*ctx-limit/);
+  assert.equal([...ui.get('sessionContext').innerHTML.matchAll(/class="ctx-time"/g)].length, 1);
   assert.match(ui.get('sessionModelActivity').innerHTML, /Model switches.*model &lt;two&gt;.*How each model was used.*Median time to first token.*470 ms/);
   assert.match(ui.get('sessionTurnTimeline').innerHTML, /aria-controls="session-turn-1".*\$0\.03.*aria-controls="session-turn-2"/);
   assert.match(ui.get('sessionTurnDetails').innerHTML, /id="session-turn-1".*model-one.*id="session-turn-2".*model &lt;two&gt;/);
@@ -1483,6 +1484,192 @@ test('restores OTel session details and clears charts on session changes', async
   assert.equal(ui.get('sessionDetailsEmpty').hidden, false);
   for (const id of ['sessionModelUsage', 'sessionContext', 'sessionModelActivity', 'sessionTurnTimeline', 'sessionTurnDetails']) {
     assert.equal(ui.get(id).innerHTML, '');
+  }
+});
+
+function timelineSpans(session, start, specs) {
+  const timestamp = sec => [start / 1000 + sec, 0];
+  const span = (spanId, parentSpanId, name, from, to, attributes, events) => ({
+    type: 'span', spanId, parentSpanId, traceId: session, name, attributes, events,
+    resource: { attributes: { 'service.name': 'github-copilot' } },
+    startTime: timestamp(from), endTime: timestamp(to),
+  });
+  return specs.flatMap(({ at, duration, model = 'model-one', more = [] }, i) => {
+    const turn = `turn-${i}`;
+    return [
+      span(turn, undefined, 'invoke_agent', at, at + duration, {
+        'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': session,
+      }, [{
+        name: 'github.copilot.session.usage_info', time: timestamp(at + 1),
+        attributes: { 'github.copilot.current_tokens': 100 + i, 'github.copilot.token_limit': 1000 },
+      }]),
+      ...[at + 1, ...more].map((from, j) => span(`${turn}-call-${j}`, turn, 'chat', from, from + 1, {
+        'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'auto', 'gen_ai.response.model': model,
+      })),
+    ];
+  });
+}
+
+async function showTimelineSession(ui, id) {
+  ui.get('sessionFilter').value = id;
+  await ui.get('sessionFilter').change();
+  return {
+    turns: ui.get('sessionTurnTimeline').innerHTML,
+    context: ui.get('sessionContext').innerHTML,
+    models: ui.get('sessionModelActivity').innerHTML,
+  };
+}
+
+test('compresses a multi-day OTel gap without bridging it or losing local dates', async () => {
+  const start = new Date(2026, 11, 15, 8).getTime(), resume = 6 * 86400;
+  const lines = timelineSpans('multi-day', start, [
+    { at: 0, duration: 120 }, { at: resume, duration: 60 },
+    { at: resume + 70, duration: 30, model: 'model-two' },
+    { at: resume + 110, duration: 30 },
+  ]);
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('multi-day.jsonl', lines.map(r => JSON.stringify(r)).join('\n')));
+  const { turns, context, models } = await showTimelineSession(ui, 'multi-day');
+  const date = t => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(t);
+  for (const html of [turns, context, models]) {
+    assert.ok(html.includes(date(start)));
+    assert.ok(html.includes(date(start + resume * 1000)));
+  }
+  const gapTime = new Intl.DateTimeFormat(undefined, {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const clockTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const boundaries = [clockTime.format(start + 120e3), gapTime.format(start + resume * 1000)];
+  const contextLabels = [...context.matchAll(/class="ctx-time" x="[\d.]+" y="([\d.]+)"[^>]*>([^<]+)/g)];
+  assert.deepEqual(contextLabels.map(m => m[2]).slice(1, 3), boundaries);
+  assert.equal(contextLabels.length, 4);
+  assert.equal(new Set(contextLabels.map(m => m[1])).size, 1, 'all time labels share one baseline');
+  const turnLabels = [...turns.matchAll(/class="session-time-tick"[^>]*>([^<]+)/g)].map(m => m[1]);
+  assert.equal(turnLabels.length, 4);
+  assert.deepEqual(turnLabels.slice(1, 3), boundaries);
+  for (const html of [turns, context]) {
+    assert.match(html, /Axis break: 5d 23h 58m with no recorded activity/);
+    assert.doesNotMatch(html, /\d:\d{2}:\d{2}/);
+  }
+  const bars = [...turns.matchAll(/session-time-bar" [^>]+style="left:([\d.]+)%;width:([\d.]+)%;background:var\(--muted\)/g)];
+  assert.equal(bars.length, 4);
+  const [, firstLeft, firstWidth] = bars[0];
+  const [, resumedLeft, resumedWidth] = bars[1];
+  assert.ok(+firstWidth > 35 && +resumedWidth > 15);
+  assert.ok(Math.abs(firstWidth / resumedWidth - 2) < 0.001);
+  assert.ok(Math.abs(+resumedLeft - (+firstLeft + +firstWidth) - 4) < 0.001);
+  assert.equal((context.match(/class="ctx-line"/g) || []).length, 2);
+  assert.equal((context.match(/class="ctx-limit"/g) || []).length, 2);
+  assert.equal((context.match(/model-one · 1 model call\(s\)/g) || []).length, 3);
+  assert.doesNotMatch(context, /model-one · 2 model call/);
+  assert.equal((models.split('Calls served by a different model')[0].match(/<tr>/g) || []).length, 3);
+});
+
+test('compresses idle gaps of an hour or more but labels only breaks into a later local date', async () => {
+  const morning = new Date(2026, 11, 15, 8).getTime(), evening = new Date(2026, 11, 15, 23).getTime();
+  const lines = [
+    ...timelineSpans('same-day', morning, [{ at: 0, duration: 60 }, { at: 7200, duration: 60 }, { at: 9000, duration: 10 }]),
+    ...timelineSpans('overnight', evening, [{ at: 0, duration: 60 }, { at: 5460, duration: 10 }]),
+    ...timelineSpans('overnight-short', new Date(2026, 11, 15, 23, 50).getTime(), [{ at: 0, duration: 60 }, { at: 1800, duration: 10 }]),
+    ...timelineSpans('overlap', evening, [{ at: 0, duration: 7000 }, { at: 6900, duration: 200 }, { at: 9000, duration: 10 }]),
+    ...timelineSpans('long-turns', morning, [{ at: 0, duration: 55800 }, { at: 59400, duration: 72000 }]),
+    ...timelineSpans('hidden-call', evening, [
+      { at: 0, duration: 100, more: [...Array.from({ length: 49 }, (_, i) => i + 2), 3500] },
+      { at: 6500, duration: 10 },
+    ]),
+  ];
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('gap-edges.jsonl', lines.map(r => JSON.stringify(r)).join('\n')));
+  const overnight = await showTimelineSession(ui, 'overnight');
+  assert.match(overnight.turns, /Axis break: 1h 30m with no recorded activity/);
+  assert.match(overnight.context, /Axis break: 1h 30m with no recorded activity/);
+  const { turns: longTurns } = await showTimelineSession(ui, 'long-turns');
+  const smallGap = longTurns.match(/class="session-time-break" style="left:[\d.]+%;width:([\d.]+)%"/);
+  assert.ok(+smallGap?.[1] > 0 && +smallGap[1] < 100 / 36, 'a one-hour gap must not grow on a 36-hour timeline');
+
+  // A same-day pause is compressed behind a // marker, but only the session start and end are labeled.
+  const sameDay = await showTimelineSession(ui, 'same-day');
+  for (const html of [sameDay.turns, sameDay.context]) {
+    assert.match(html, /Axis break: 1h 59m with no recorded activity/);
+    const labels = [...html.matchAll(/class="(?:ctx-time|session-time-tick)"[^>]*>([^<]+)/g)].map(m => m[1]);
+    assert.equal(labels.length, 2, labels.join(' | '));
+  }
+  const sameDayDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(morning);
+  for (const [, label] of sameDay.context.matchAll(/class="ctx-time"[^>]*>([^<]+)/g)) assert.ok(!label.includes(sameDayDate), label);
+  for (const id of ['overnight-short', 'overlap', 'hidden-call']) {
+    const { turns, context } = await showTimelineSession(ui, id);
+    assert.doesNotMatch(turns + context, /session-gap-note/, id);
+    if (id === 'hidden-call') assert.match(turns, /50 of 51 model calls charted/);
+  }
+});
+
+test('keeps crowded time labels on one row without overlapping', async () => {
+  const start = new Date(2026, 11, 14, 9).getTime(), day = 86400;
+  const lines = timelineSpans('crowded', start, [
+    { at: 0, duration: 30 }, { at: day, duration: 30 }, { at: 2 * day, duration: 30 },
+    { at: 3 * day, duration: 30 }, { at: 4 * day, duration: 3 * 3600 },
+  ]);
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('crowded.jsonl', lines.map(r => JSON.stringify(r)).join('\n')));
+  const { turns, context } = await showTimelineSession(ui, 'crowded');
+  assert.match(context, /4 axis breaks/);
+  const labels = [...context.matchAll(/class="ctx-time" x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]+)/g)]
+    .map(([, x, y, text]) => ({ x: +x, y, text }));
+  assert.ok(labels.length >= 2 && labels.length < 10);
+  assert.equal(new Set(labels.map(l => l.y)).size, 1);
+  for (let i = 1; i < labels.length; i++) {
+    assert.ok(labels[i - 1].x + labels[i - 1].text.length * 6.2 < labels[i].x, `${labels[i - 1].text} overlaps ${labels[i].text}`);
+  }
+  assert.ok(labels.at(-1).x + labels.at(-1).text.length * 6.2 <= 988.01, 'the last label stays inside the plot');
+  const ticks = [...turns.matchAll(/class="session-time-tick" style="left:([\d.]+)%">([^<]+)/g)].map(([, left, text]) => ({ left: +left, text }));
+  for (let i = 1; i < ticks.length; i++) assert.ok(ticks[i - 1].left + ticks[i - 1].text.length * 7 / 6 < ticks[i].left);
+});
+
+test('keeps one time scale across a break and leaves idle time out of the model band', async () => {
+  const start = new Date(2026, 11, 15, 7, 55).getTime(), resume = (new Date(2026, 11, 21, 11, 6).getTime() - start) / 1000;
+  const lines = timelineSpans('short-first', start, [
+    { at: 0, duration: 400 }, { at: 420, duration: 420 },
+    { at: resume, duration: 900 }, { at: resume + 11400, duration: 2 },
+  ]);
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('short-first.jsonl', lines.map(r => JSON.stringify(r)).join('\n')));
+  const { turns, context } = await showTimelineSession(ui, 'short-first');
+  assert.match(context, /2 axis breaks/);
+  assert.match(context, /6d 2h 57m with no recorded activity/);
+  assert.match(context, /2h 55m with no recorded activity/, 'the same-day pause on Dec 21 is compressed too');
+  const dayBreakLabels = [...context.matchAll(/class="ctx-time"[^>]*>([^<]+)/g)].map(m => m[1]);
+  assert.ok(dayBreakLabels.length <= 4, 'the same-day break adds no edge labels');
+
+  // Context samples are recorded 1s into each turn: 420s apart before the day break and 1s into each Dec 21 turn,
+  // with the second Dec 21 sample behind the same-day break. Compare rates within each uncompressed stretch.
+  const xs = [...context.matchAll(/<circle cx="([\d.]+)"/g)].map(m => +m[1]);
+  assert.equal(xs.length, 4);
+  const bars = [...turns.matchAll(/session-time-bar" [^>]+style="left:[\d.]+%;width:([\d.]+)%;background:var\(--muted\)/g)].map(m => +m[1]);
+  assert.ok(Math.abs((bars[0] / 400) / (bars[2] / 900) - 1) < 1e-9, 'chat-turn bars share one scale across breaks');
+  assert.ok(Math.abs((bars[1] / 420) / (bars[2] / 900) - 1) < 1e-9);
+
+  // Each side has two model-one calls with idle time between them; the band must not paint that idle time.
+  assert.equal((context.match(/model-one · 1 model call\(s\)/g) || []).length, 4);
+  assert.doesNotMatch(context, /model-one · 2 model call/);
+
+  // Labels that do not fit are dropped instead of moved. Wide cards fit the dated label at each break edge; narrow
+  // cards still show a dated label on each side of the break, and a time-only label never appears without the dated
+  // label of its period.
+  const fullTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const dayOf = t => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(t);
+  for (const width of [1400, 276]) {
+    ui.get('sessionContext').clientWidth = width;
+    ui.get('sessionTurnTimeline').clientWidth = width;
+    const shown = await showTimelineSession(ui, 'short-first');
+    for (const html of [shown.context, shown.turns]) {
+      const labels = [...html.matchAll(/class="(?:ctx-time|session-time-tick)"[^>]*>([^<]+)/g)].map(m => m[1]);
+      assert.equal(labels[0], fullTime.format(start), labels.join(' | '));
+      if (width > 640) assert.ok(labels.includes(fullTime.format(start + resume * 1000)), labels.join(' | '));
+      else assert.ok(labels.some(label => label.startsWith(dayOf(start + resume * 1000))), labels.join(' | '));
+      labels.forEach((label, i) => {
+        if (/^\d\d:\d\d$/.test(label)) assert.ok(i > 0 && !/^\d\d:\d\d$/.test(labels[i - 1]), labels.join(' | '));
+      });
+    }
   }
 });
 

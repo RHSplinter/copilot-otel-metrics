@@ -1805,7 +1805,8 @@
         if (run && sessionModelKey(previous?.served) === sessionModelKey(call.served)) {
           run.end = Math.max(run.end, end);
           run.calls++;
-        } else modelRuns.push({ model: call.served, start: call.start, end, calls: 1 });
+          run.intervals.push({ start: call.start, end });
+        } else modelRuns.push({ model: call.served, start: call.start, end, calls: 1, intervals: [{ start: call.start, end }] });
       }
       previous = call;
     }
