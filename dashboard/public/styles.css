@@ -183,11 +183,12 @@ details.rec pre { font-family: var(--mono); font-size: 11px; background: var(--b
 .session-details-header h2 { margin: 0; }
 #sessionInfo { margin: 12px 0 0; overflow-wrap: anywhere; }
 #sessionDetails h3 { font-size: 13px; margin: 16px 0 8px; }
-.session-context svg { max-height: 280px; }
 .ctx-line { fill: none; stroke: var(--accent); stroke-width: 2; }
 .ctx-area { fill: color-mix(in srgb, var(--accent) 14%, transparent); }
 .ctx-point { fill: var(--accent); }
 .ctx-limit { fill: none; stroke: var(--c6); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.ctx-break rect { fill: color-mix(in srgb, var(--muted) 14%, transparent); }
+.ctx-break text { font-weight: 600; }
 .ctx-compaction { stroke: var(--c5); stroke-width: 2; }
 .ctx-compaction-span { fill: color-mix(in srgb, var(--c5) 18%, transparent); }
 svg text.ctx-compaction-label { fill: var(--c5); font-weight: 600; }
@@ -210,13 +211,17 @@ button.session-turn-row { width: 100%; margin-bottom: 4px; font-size: 12px; font
 .session-time-axis, .session-time-ticks, .session-time-plot, .session-time-lane { display: block; }
 .session-time-axis { text-align: center; }
 .session-time-ticks { position: relative; height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.session-time-ticks > span { position: absolute; transform: translateX(-50%); }
-.session-time-ticks > span:first-child { transform: none; }
-.session-time-ticks > span:last-child { transform: translateX(-100%); }
+.session-time-ticks > span { position: absolute; }
 .session-time-plot { padding: 2px 0; background: linear-gradient(to right, var(--border) 1px, transparent 1px) 0 0 / 50% 100%; }
+.session-time-plot.has-breaks { position: relative; background: none; }
+.session-time-break { position: absolute; inset-block: 0; background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.session-time-break-labels { display: block; position: relative; height: 14px; }
+.session-time-break-label { position: absolute; top: 0; overflow: hidden; font-style: normal; font-weight: 600; }
 .session-time-lane { position: relative; height: 12px; }
 .session-time-bar { position: absolute; top: 2px; bottom: 2px; min-width: 1px; border-radius: 2px; }
 .session-time-bar.point { min-width: 3px; transform: translateX(-1px); }
+.session-gap-note { margin: 8px 0; }
+.session-gap-note summary { cursor: pointer; }
 .session-invocation { border-bottom: 1px solid var(--border); padding: 10px 0; }
 .session-invocation summary { cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }
 .session-facts { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 8px 0; font-size: 12px; }
@@ -224,7 +229,7 @@ button.session-turn-row { width: 100%; margin-bottom: 4px; font-size: 12px; font
 @media (max-width: 640px) {
   .grid.agent-overview { grid-template-columns: 1fr; }
   .session-turn-header { grid-template-columns: minmax(0, 1fr); }
-  .session-turn-header > :not(.session-time-axis), .session-time-ticks > span:nth-child(2) { display: none; }
+  .session-turn-header > :not(.session-time-axis) { display: none; }
   button.session-turn-row { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); }
   .session-time-cell { grid-row: 2; grid-column: 1 / -1; }
 }

@@ -599,6 +599,144 @@
   const clock = t => recorded(t, v => new Date(v).toLocaleTimeString());
   const endOf = r => r.start + Math.max(0, r.durationMs ?? 0);
 
+  function sessionTime(data) {
+    const { points, compactions } = data.context;
+    const intervals = [];
+    const add = (start, end = start) => {
+      if (Number.isFinite(start)) intervals.push({ start, end: Number.isFinite(end) ? Math.max(start, end) : start });
+      else if (Number.isFinite(end)) intervals.push({ start: end, end });
+    };
+    for (const turn of data.turns) {
+      add(turn.start, endOf(turn));
+      for (const call of turn.calls) add(call.start, endOf(call));
+    }
+    for (const call of data.unlinked) add(call.start, endOf(call));
+    for (const point of points) add(point.t);
+    for (const compaction of compactions) add(compaction.start, compaction.end);
+    for (const call of data.changes) add(call.start ?? call.time);
+    intervals.sort((a, b) => a.start - b.start);
+    const gaps = [];
+    let end = intervals[0]?.end;
+    for (const interval of intervals.slice(1)) {
+      // Idle stretches of an hour or more are compressed; only those continuing into a later local date get edge labels.
+      if (interval.start - end >= 3600e3) {
+        gaps.push({ start: end, end: interval.start, dayBreak: new Date(end).toDateString() !== new Date(interval.start).toDateString() });
+      }
+      end = Math.max(end, interval.end);
+    }
+    const firstDate = new Date(intervals[0]?.start), lastDate = new Date(end);
+    const multiDay = intervals.length > 0 && firstDate.toDateString() !== lastDate.toDateString();
+    const dateOptions = multiDay ? {
+      month: 'short', day: 'numeric', ...(firstDate.getFullYear() !== lastDate.getFullYear() ? { year: 'numeric' } : {}),
+    } : {};
+    const format = new Intl.DateTimeFormat(undefined, { ...dateOptions, hour: 'numeric', minute: '2-digit', second: '2-digit' });
+    const minutes = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+    const chartTime = new Intl.DateTimeFormat(undefined, { ...dateOptions, ...minutes });
+    const clockTime = new Intl.DateTimeFormat(undefined, minutes);
+    const gapTime = multiDay ? chartTime : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...minutes });
+    return {
+      gaps, stamp: multiDay ? t => recorded(t, v => format.format(v)) : clock,
+      chartStamp: t => recorded(t, v => chartTime.format(v)), clockStamp: t => clockTime.format(t),
+      gapStamp: t => gapTime.format(t),
+    };
+  }
+
+  function sessionTimeScale(first, last) {
+    const gaps = sessionView.time.gaps.filter(g => g.start >= first && g.end <= last);
+    const elapsed = last - first;
+    // Budgets are fractions of the axis, so additional gaps cannot squeeze out recorded activity.
+    const gapWidths = gaps.map(g => Math.min(4, 16 / gaps.length, 50 * (g.end - g.start) / elapsed));
+    const bounds = [first, ...gaps.flatMap(g => [g.start, g.end]), last];
+    const segments = [];
+    for (let i = 0; i < bounds.length; i += 2) segments.push({ start: bounds[i], end: bounds[i + 1], duration: bounds[i + 1] - bounds[i] });
+    // Every segment uses the same time scale, so bar lengths stay comparable across breaks.
+    const available = 100 - gapWidths.reduce((total, w) => total + w, 0);
+    const shown = segments.reduce((total, s) => total + s.duration, 0);
+    for (const s of segments) s.width = shown > 0 ? available * s.duration / shown : available / segments.length;
+    let offset = 0;
+    const breaks = [];
+    for (const [i, s] of segments.entries()) {
+      s.left = offset;
+      offset += s.width;
+      if (gaps[i]) {
+        breaks.push({ ...gaps[i], left: offset, width: gapWidths[i] });
+        offset += gapWidths[i];
+      }
+    }
+    const segment = t => {
+      let low = 0, high = breaks.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (breaks[mid].end <= t) low = mid + 1;
+        else high = mid;
+      }
+      return low;
+    };
+    const position = t => {
+      const index = segment(t), gap = breaks[index], s = segments[index];
+      if (gap && t > gap.start) return gap.left + gap.width * (t - gap.start) / (gap.end - gap.start);
+      return s.left + (s.duration ? s.width * (t - s.start) / s.duration : 0);
+    };
+    const split = (rows, time) => {
+      const groups = new Map();
+      for (const row of rows) {
+        const index = segment(time(row));
+        if (!groups.has(index)) groups.set(index, []);
+        groups.get(index).push(row);
+      }
+      return groups;
+    };
+    return { breaks, position, split };
+  }
+
+  function gapLabel(gap) {
+    const minutes = Math.floor((gap.end - gap.start) / 60e3);
+    const days = Math.floor(minutes / 1440);
+    return `${days ? `${days}d ` : ''}${Math.floor(minutes / 60) % 24}h ${minutes % 60}m with no recorded activity`;
+  }
+
+  // Places time labels on one row, in axis percentages. Labels that start a period (the session start and the right
+  // edge of each break) carry the date and are placed first, then labels that end a period (the left edge of each
+  // break and the session end), then evenly spaced ticks on unbroken axes. An end label shows only hh:mm when its
+  // period's dated start label is shown on the same date. Labels that would still overlap are dropped; break edges
+  // remain available in the gap note and tooltips.
+  function sessionAxisLabels(first, last, breaks, interior, charWidth) {
+    const { chartStamp, clockStamp } = sessionView.time;
+    const day = t => new Date(t).toDateString();
+    // Same-day breaks only carry the // marker, so their edges get no labels.
+    const dayBreaks = breaks.filter(g => g.dayBreak);
+    const segmentStart = [first, ...dayBreaks.map(g => g.end)];
+    const candidates = [
+      { time: first, at: 0, align: 'start' },
+      ...dayBreaks.map(g => ({ time: g.end, at: g.left + g.width, align: 'start' })),
+      ...dayBreaks.map((g, i) => ({ time: g.start, at: g.left, align: 'end', from: segmentStart[i] })),
+      { time: last, at: 100, align: 'end', from: segmentStart.at(-1) },
+      ...(breaks.length ? [] : interior.map(f => ({ time: first + f * (last - first), at: f * 100, align: 'middle' }))),
+    ];
+    const spacing = 2 * charWidth, placed = [];
+    for (const c of candidates) {
+      const key = chartStamp(c.time);
+      const short = c.from !== undefined && day(c.from) === day(c.time) && placed.some(p => p.key === chartStamp(c.from));
+      const label = short ? clockStamp(c.time) : key;
+      const width = label.length * charWidth;
+      const left = c.align === 'start' ? c.at : c.align === 'end' ? c.at - width : c.at - width / 2;
+      const right = left + width;
+      if (left < -0.01 || right > 100.01 || placed.some(p => p.key === key ||
+        (left < p.right + spacing && right > p.left - spacing))) continue;
+      placed.push({ ...c, key, label, left, right });
+    }
+    return placed.sort((a, b) => a.left - b.left);
+  }
+
+  function sessionGapNote(breaks) {
+    if (!breaks.length) return '';
+    const { gapStamp: stamp } = sessionView.time;
+    const labels = breaks.map(g => `${gapLabel(g)} (${stamp(g.start)} – ${stamp(g.end)})`);
+    if (labels.length === 1) return `<p class="muted session-gap-note">Axis break: ${esc(labels[0])}.</p>`;
+    return `<details class="muted session-gap-note"><summary>${fmt(labels.length)} axis breaks compress time with no recorded activity</summary>` +
+      `<ol>${labels.map(label => `<li>${esc(label)}</li>`).join('')}</ol></details>`;
+  }
+
   function clearSessionDetails() {
     sessionView = undefined;
     $('sessionDetails').hidden = true;
@@ -624,7 +762,7 @@
     for (const m of data.models) addColor(m.model);
     for (const c of data.changes) addColor(c.requested);
     for (const r of data.context.modelRuns) addColor(r.model);
-    sessionView = { data, colors, turns: SESSION_PAGE.turns, calls: new Map(), changes: SESSION_PAGE.changes };
+    sessionView = { data, colors, time: sessionTime(data), turns: SESSION_PAGE.turns, calls: new Map(), changes: SESSION_PAGE.changes };
     $('sessionDetails').hidden = false;
     $('fusionBadge').hidden = !selected?.fusion.detected;
     $('downloadSession').hidden = false;
@@ -652,16 +790,27 @@
           ...series.map(s => ({ label: s.label, num: true, value: m => recorded(value(m, s)) }))], rows) + '</div>';
       }
     }
-    const { points, compactions, modelRuns } = data.context;
-    if (points.length || compactions.length) $('sessionContext').innerHTML = contextWindowHtml(points, compactions, modelRuns);
+    const { points, compactions } = data.context;
+    renderSessionContext();
     renderSessionModelActivity();
     $('sessionChatTurns').hidden = !data.turns.length && !data.unlinked.length;
     $('sessionDetailsEmpty').hidden = !!(data.models.length || data.turns.length || points.length || compactions.length);
     renderSessionTurns();
   }
 
-  function contextWindowHtml(points, compactions, modelRuns) {
-    const W = 1000, H = 240, left = 54, right = W - 12, top = 12, bottom = 182, band = 191;
+  function renderSessionContext() {
+    const el = $('sessionContext');
+    const { points, compactions, modelRuns } = sessionView.data.context;
+    sessionView.contextWidth = el.clientWidth;
+    if (points.length || compactions.length) el.innerHTML = contextWindowHtml(points, compactions, modelRuns, el.clientWidth);
+  }
+
+  function contextWindowHtml(points, compactions, modelRuns, width) {
+    // Match the coordinate width to the card so the chart fills it at a constant height; narrower cards scale down.
+    const W = Math.max(1000, Math.round(width || 0)), left = 54, right = W - 12, top = 12, bottom = 182, band = 191;
+    // Narrow cards scale the drawing down, so enlarge the time labels to keep them about 10px on screen.
+    const fontSize = width > 0 ? 10 * W / width : 10;
+    const baseline = band + 18 + fontSize * 0.85, H = Math.ceil(baseline + fontSize * 0.3 + 2);
     let first = Infinity, last = -Infinity, maxTokens = 1;
     const observe = t => {
       if (Number.isFinite(t)) { first = Math.min(first, t); last = Math.max(last, t); }
@@ -671,21 +820,33 @@
       maxTokens = Math.max(maxTokens, p.tokens ?? 0, p.limit ?? 0);
     }
     for (const c of [...compactions, ...modelRuns]) { observe(c.start); observe(c.end); }
-    const range = last - first || 1;
-    const x = t => left + (t - first) / range * (right - left);
+    const { chartStamp: stamp } = sessionView.time;
+    const range = last - first;
+    const charWidth = 100 * fontSize * 0.62 / (right - left);
+    const { breaks, position, split } = sessionTimeScale(first, last);
+    const plotX = percent => left + percent / 100 * (right - left);
+    const x = t => plotX(position(t));
     const y = v => bottom - v / (maxTokens * 1.08) * (bottom - top);
     let svg = '';
     for (let i = 0; i <= 4; i++) {
-      const t = first + range * i / 4, v = maxTokens * 1.08 * i / 4;
-      svg += `<line class="grid-line" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 3}" text-anchor="end">${esc(fmt(v, 0))}</text>` +
-        `<text x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${esc(clock(t))}</text>`;
+      const v = maxTokens * 1.08 * i / 4;
+      svg += `<line class="grid-line" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 3}" text-anchor="end">${esc(fmt(v, 0))}</text>`;
+    }
+    for (const tick of sessionAxisLabels(first, last, breaks, range ? [0.25, 0.5, 0.75] : [], charWidth)) {
+      svg += `<text class="ctx-time" x="${plotX(tick.left)}" y="${baseline}" style="font-size:${fontSize}px">${esc(tick.label)}</text>`;
+    }
+    for (const gap of breaks) {
+      const start = x(gap.start), end = x(gap.end), middle = (start + end) / 2;
+      svg += `<g class="ctx-break"><title>${esc(gapLabel(gap))}</title>` +
+        `<rect x="${start}" y="${top}" width="${end - start}" height="${band + 12 - top}"/>` +
+        `<text x="${middle}" y="${band + 11}" text-anchor="middle">//</text></g>`;
     }
     for (const c of compactions) {
       const at = c.end ?? c.start;
       const label = c.preTokens !== undefined && c.postTokens !== undefined
         ? `Compacted ${fmt(c.preTokens)} → ${fmt(c.postTokens)} tokens`
         : c.end === undefined ? 'Compaction started' : c.success === false ? 'Compaction failed' : 'Compaction completed';
-      const tip = `${label}${c.model ? ` (${c.model})` : ''} · ${clock(at)}` +
+      const tip = `${label}${c.model ? ` (${c.model})` : ''} · ${stamp(at)}` +
         (c.messagesRemoved === undefined ? '' : ` · ${fmt(c.messagesRemoved)} messages removed`);
       if (c.start !== undefined && c.end > c.start) {
         svg += `<rect x="${x(c.start)}" y="${top}" width="${x(c.end) - x(c.start)}" height="${bottom - top}" class="ctx-compaction-span"/>`;
@@ -695,26 +856,44 @@
         `<text x="${x(at) + (alignRight ? -4 : 4)}" y="${top + 10}" text-anchor="${alignRight ? 'end' : 'start'}" class="ctx-compaction-label">${esc(label)}</text></g>`;
     }
     const samples = points.filter(p => p.tokens !== undefined);
-    if (samples.length) {
-      const line = samples.map(p => `${x(p.t)},${y(p.tokens)}`).join(' ');
-      svg += `<polygon points="${x(samples[0].t)},${bottom} ${line} ${x(samples.at(-1).t)},${bottom}" class="ctx-area"/>` +
+    for (const group of split(samples, p => p.t).values()) {
+      const line = group.map(p => `${x(p.t)},${y(p.tokens)}`).join(' ');
+      svg += `<polygon points="${x(group[0].t)},${bottom} ${line} ${x(group.at(-1).t)},${bottom}" class="ctx-area"/>` +
         `<polyline points="${line}" class="ctx-line"/>`;
-      for (const p of samples) {
-        const tip = `${clock(p.t)} · ${fmt(p.tokens)} tokens${p.limit === undefined ? '' : ` of ${fmt(p.limit)}`}` +
-          (p.messages === undefined ? '' : ` · ${fmt(p.messages)} messages`);
-        svg += `<circle cx="${x(p.t)}" cy="${y(p.tokens)}" r="3" class="ctx-point"><title>${esc(tip)}</title></circle>`;
-      }
+    }
+    for (const p of samples) {
+      const tip = `${stamp(p.t)} · ${fmt(p.tokens)} tokens${p.limit === undefined ? '' : ` of ${fmt(p.limit)}`}` +
+        (p.messages === undefined ? '' : ` · ${fmt(p.messages)} messages`);
+      svg += `<circle cx="${x(p.t)}" cy="${y(p.tokens)}" r="3" class="ctx-point"><title>${esc(tip)}</title></circle>`;
     }
     const limits = points.filter(p => p.limit !== undefined);
-    if (limits.length) {
-      let step = `M${x(limits[0].t)},${y(limits[0].limit)}`;
-      for (const p of limits.slice(1)) step += ` H${x(p.t)} V${y(p.limit)}`;
-      svg += `<path d="${step} H${right}" class="ctx-limit"/>`;
+    for (const [index, group] of split(limits, p => p.t)) {
+      let step = `M${x(group[0].t)},${y(group[0].limit)}`;
+      for (const p of group.slice(1)) step += ` H${x(p.t)} V${y(p.limit)}`;
+      svg += `<path d="${step} H${breaks[index] ? x(breaks[index].start) : right}" class="ctx-limit"/>`;
     }
     if (modelRuns.length) svg += `<text x="${left - 6}" y="${band + 11}" text-anchor="end">Model</text>`;
     for (const r of modelRuns) {
-      const tip = `${r.model} · ${fmt(r.calls)} model call(s) · ${clock(r.start)} – ${clock(r.end)}`;
-      svg += `<rect x="${x(r.start)}" y="${band}" width="${Math.max(2, x(r.end) - x(r.start))}" height="12" rx="2" fill="${modelColor(r.model)}"><title>${esc(tip)}</title></rect>`;
+      for (const [index, group] of split(r.intervals, call => call.start)) {
+        const edge = breaks[index] ? x(breaks[index].start) : right;
+        const segmentStart = index ? x(breaks[index - 1].end) : left;
+        // Draw the recorded call intervals; calls merge only where their bars would touch, so idle time stays empty.
+        const pieces = [];
+        for (const call of group) {
+          const from = Math.min(x(call.start), Math.max(segmentStart, edge - 2));
+          const to = Math.min(edge, Math.max(from + 2, x(call.end)));
+          const piece = pieces.at(-1);
+          if (piece && from <= piece.to + 1) {
+            piece.to = Math.max(piece.to, to);
+            piece.end = Math.max(piece.end, call.end);
+            piece.calls++;
+          } else pieces.push({ from, to, start: call.start, end: call.end, calls: 1 });
+        }
+        for (const p of pieces) {
+          const tip = `${r.model} · ${fmt(p.calls)} model call(s) · ${stamp(p.start)} – ${stamp(p.end)}`;
+          svg += `<rect x="${p.from}" y="${band}" width="${Math.max(1, p.to - p.from)}" height="12" rx="2" fill="${modelColor(r.model)}"><title>${esc(tip)}</title></rect>`;
+        }
+      }
     }
     const legend = (samples.length ? '<span><i class="ctx-key-line"></i>Context tokens</span>' : '') +
       (limits.length ? '<span><i class="ctx-key-limit"></i>Model context limit</span>' : '') +
@@ -722,7 +901,8 @@
       [...new Set(modelRuns.map(r => r.model))].map(m => `<span>${modelCell(m)}</span>`).join('');
     return '<h3>Context window of the main agent</h3><p class="muted">Recorded conversation context and token limit.' +
       (modelRuns.length ? ' The band shows the recorded response models.' : '') + '</p>' +
-      `<div class="legend">${legend}</div><div class="chart session-context"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Context window over time">${svg}</svg></div>`;
+      `<div class="legend">${legend}</div><div class="chart session-context"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Context window over local time">${svg}</svg></div>` +
+      sessionGapNote(breaks);
   }
 
   const ROLE_SERIES = [
@@ -763,7 +943,7 @@
     const compare = (title, description, rows, left, key) => {
       if (!rows.length) return '';
       return `<h3>${title}</h3><p class="muted">${description}</p><div class="table-wrap">` + tableHtml([
-        { label: 'Time', value: c => clock(c.start ?? c.time) },
+        { label: 'Time', value: c => sessionView.time.stamp(c.start ?? c.time) },
         { label: left, html: c => modelCell(c[key]) },
         { label: 'Served by', html: c => modelCell(c.served) },
         { label: 'Cache write tokens', num: true, value: c => recorded(c.cacheWriteTokens) },
@@ -784,21 +964,27 @@
       .filter(c => Number.isFinite(c.start)) })).filter(({ turn }) => Number.isFinite(turn.start));
     if (!timed.length) { $('sessionTurnTimeline').innerHTML = ''; return; }
     let first = Infinity, last = -Infinity;
-    for (const { turn, calls } of timed) for (const r of [turn, ...calls]) {
+    for (const { turn } of timed) for (const r of [turn, ...turn.calls]) {
+      if (!Number.isFinite(r.start)) continue;
       first = Math.min(first, r.start);
       last = Math.max(last, endOf(r));
     }
     const range = Math.max(1000, last - first);
-    const position = t => 100 * (t - first) / range;
-    const tickTime = new Intl.DateTimeFormat(undefined, {
-      ...(new Date(first).toDateString() === new Date(first + range).toDateString() ? {} : { month: 'short', day: 'numeric' }),
-      hour: '2-digit', minute: '2-digit', ...(range < 300e3 ? { second: '2-digit' } : {}),
-      ...(range < 5000 ? { fractionalSecondDigits: 3 } : {}),
-    });
-    const ticks = [0, 0.5, 1].map(f => `<span style="left:${f * 100}%">${esc(tickTime.format(first + f * range))}</span>`).join('');
+    const { chartStamp: stamp } = sessionView.time;
+    const el = $('sessionTurnTimeline'), cardWidth = el.clientWidth;
+    sessionView.timelineTurns = turns;
+    sessionView.timelineWidth = cardWidth;
+    // Mirrors the row grid: label, duration and cost columns sit beside the plot unless the narrow layout stacks them.
+    const plotWidth = cardWidth > 0 ? Math.max(120, cardWidth <= 640 ? cardWidth - 18 : cardWidth - 344) : 600;
+    const charWidth = 100 * 7 / plotWidth;
+    const { breaks, position } = sessionTimeScale(first, first + range);
+    const ticks = sessionAxisLabels(first, first + range, breaks, [0.5], charWidth).map(({ left, label }) =>
+      `<span class="session-time-tick" style="left:${left}%">${esc(label)}</span>`).join('');
+    const marks = breaks.map(g => `<i class="session-time-break-label" style="left:${g.left}%;width:${g.width}%" title="${esc(gapLabel(g))}">//</i>`).join('');
+    const gutters = breaks.map(g => `<i class="session-time-break" style="left:${g.left}%;width:${g.width}%"></i>`).join('');
     const bar = (r, label, color, duration) => {
       const left = position(r.start), width = position(endOf(r)) - left;
-      const tip = `${label} · ${clock(r.start)} · ${recorded(r.durationMs, duration)}`;
+      const tip = `${label} · ${stamp(r.start)} · ${recorded(r.durationMs, duration)}`;
       return `<i class="session-time-bar${width ? '' : ' point'}" title="${esc(tip)}" style="left:${left}%;width:${width}%;background:${color}"></i>`;
     };
     const models = new Set();
@@ -817,14 +1003,16 @@
       const plot = [bar(turn, label, 'var(--muted)', activityDuration), ...lanes.map(l => l.bars.join(''))]
         .map(lane => `<span class="session-time-lane">${lane}</span>`).join('');
       const coverage = calls.length < turn.calls.length ? `<span class="muted">${fmt(calls.length)} of ${fmt(turn.calls.length)} model calls charted</span>` : '';
-      return `<button type="button" class="session-turn-row" aria-controls="${turnId(index)}" aria-label="${esc(`Open ${label}. Start: ${clock(turn.start)}. Duration: ${duration}. Estimated cost: ${cost}.`)}">` +
-        `<strong>${esc(label)}</strong><span class="session-time-cell" aria-hidden="true"><span class="session-time-plot">${plot}</span>${coverage}</span>` +
+      return `<button type="button" class="session-turn-row" aria-controls="${turnId(index)}" aria-label="${esc(`Open ${label}. Start: ${stamp(turn.start)}. Duration: ${duration}. Estimated cost: ${cost}.`)}">` +
+        `<strong>${esc(label)}</strong><span class="session-time-cell" aria-hidden="true"><span class="session-time-plot${gutters ? ' has-breaks' : ''}">${gutters}${plot}</span>${coverage}</span>` +
         `<span>${esc(duration)}</span><span>${esc(cost)}</span></button>`;
     });
-    $('sessionTurnTimeline').innerHTML = '<div class="legend"><span><i style="background:var(--muted)"></i>Chat turn</span>' +
+    el.innerHTML = '<div class="legend"><span><i style="background:var(--muted)"></i>Chat turn</span>' +
       [...models].map(model => `<span>${modelCell(model)}</span>`).join('') + '</div>' +
       '<div class="session-turn-header muted" aria-hidden="true"><span>Chat turn</span><span class="session-time-axis">' +
-      `<span>Local time</span><span class="session-time-ticks">${ticks}</span></span><span>Duration</span><span>Est. cost</span></div>` + rows.join('');
+      `<span>Local time</span>${marks ? `<span class="session-time-break-labels">${marks}</span>` : ''}` +
+      `<span class="session-time-ticks">${ticks}</span></span><span>Duration</span><span>Est. cost</span></div>` +
+      rows.join('') + sessionGapNote(breaks);
   }
 
   function operationResult(r) {
@@ -873,6 +1061,16 @@
     $('sessionTurnDetails').innerHTML = shown.map((turn, i) => details(turn.calls, turn, i)).join('') + more +
       (unlinked.length ? details(unlinked, undefined, turns.length) : '');
     renderSessionTurnTimeline(shown);
+  }
+
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      if (sessionView && $('sessionContext').clientWidth !== sessionView.contextWidth) renderSessionContext();
+    }).observe($('sessionContext'));
+    new ResizeObserver(() => {
+      const turns = sessionView?.timelineTurns;
+      if (turns && $('sessionTurnTimeline').clientWidth !== sessionView.timelineWidth) renderSessionTurnTimeline(turns);
+    }).observe($('sessionTurnTimeline'));
   }
 
   $('sessionTurnTimeline').addEventListener('click', e => {
