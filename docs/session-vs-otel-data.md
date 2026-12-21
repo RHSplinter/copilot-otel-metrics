@@ -55,8 +55,8 @@ unknown, not zero.
 - **Provisioning vs. first activity.** An agent-host session can emit provisioning spans before its first turn,
   then provision again before that turn. This proves earlier initialization, not that the VS Code window stayed open
   continuously. The dashboard retains that timestamp as **First seen**, but uses non-lifecycle records (including
-  `session.first_turn`) for **First activity** and the selector date. A session's first-ever user turn is only known
-  if it is in the imported export.
+  `session.first_turn`) for **First activity**. For a date preset, the selector shows the first qualifying activity in that range.
+  A session's first-ever user turn is only known if it is in the imported export.
 - **Metrics are not per session.** Cumulative and delta metrics (tokens, durations, lines, turns) are aggregated per
   service. Except for VS Code's window `session.id`, they can't be attributed to one session. Sessionless records are
   shown as **Unassigned telemetry (across sessions)** rather than counted as a session. An old cumulative metric

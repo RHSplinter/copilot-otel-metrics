@@ -37,19 +37,22 @@ fit in memory.
 - Open **Record explorer** to filter raw telemetry by name or attribute value. Its records are rendered on demand;
   open the panel before using Browser Find to search their JSON. Folded cumulative metrics show the latest value
   for each run of matching points.
-- **Current month** is the default. It and the **Today**, **Last 7 days**, **Last 30 days**, and **Last 90 days** options
-  show sessions whose first recorded activity falls in the selected period, using local calendar days and including today.
-  Choose **All time** to remove the date filter.
-  The dashboard keeps each matching session's full telemetry; the dates next to the file name still describe the whole export.
+- Every date preset matches sessions with recorded Copilot log or span activity in the selected period, even if they started
+  earlier. Ranges use local calendar days and include today; **Current month** is the default.
+  Startup/lifecycle spans and metric snapshots alone do not qualify. Choose **All time** to remove the date filter.
+  The dashboard keeps each matching session's full exported telemetry, including earlier chat turn records when present;
+  the dates next to the file name still describe the whole export.
 - **All sessions** combines the sessions in the selected period. Use the session dropdown to narrow the dashboard to one VS Code
   window or Copilot conversation.
 - **Unassigned telemetry (across sessions)** is a separate selector option for records without a session identifier, not
   an additional session. Its coverage can span the whole export; these records are included only with **All time**.
-- Session dates use the first recorded activity, excluding provisioning/startup spans. **First seen** retains the earliest
+- The session dropdown shows the first qualifying activity in the selected date range. **All time** shows first activity
+  without a date range. Session dates exclude provisioning/startup spans. **First seen** retains the earliest
   telemetry timestamp, which can precede the first turn. **Activity span** is elapsed time, not continuous working time.
-- **Sessions by client** counts each non-empty session once per client at its first recorded use there. The **Sessions**
-  counter counts it only once, even if it spans multiple clients. With **All sessions** selected, **Today** gives both
-  charts the same local hourly buckets, and **Last 7 days** gives both the same seven local calendar days. Activity
+- **Sessions by client** counts each non-empty session once per client, at its first recorded activity there within the
+  selected period (**All time** uses its first recorded use). The **Sessions** counter counts it only once, even if it
+  spans multiple clients. With **All sessions** selected, **Today** gives both charts the same local hourly buckets and
+  **Last 7 days** gives both charts the same seven local calendar days. Activity
   outside those chart windows still counts in the matching sessions' totals. For other periods, **Sessions by client**
   uses local calendar days, switching to weekly bars for ranges longer than 60 days, while **Activity over time** uses
   UTC boundaries. Both headings show the time covered by each bar, and both charts group weeks Monday through Sunday.

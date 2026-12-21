@@ -54,15 +54,19 @@ the first of the following. It never uses captured prompt/response content.
 Older CLI sessions (before 1.0.115) often have only the ID.
 Metrics are aggregated across sessions and stay under the internal key `(no session.id)`. The selector shows these
 records separately as **Unassigned telemetry (across sessions)**, without a session date, and excludes this bucket from
-session counts. It remains selectable for inspecting aggregate metrics and is included in **All sessions**. Its coverage
+session counts. With **All time**, it remains selectable for inspecting aggregate metrics and is included in **All sessions**. Its coverage
 can span months because cumulative metric start times are collection epochs, not session creation dates.
 
 Sessions are ordered by their latest recorded activity, newest first; sessions without timestamps appear last.
-Span completion times count towards latest activity, not just span starts. The dropdown date uses the session's first
-non-lifecycle activity (`firstActivity`); **Sessions by client** uses the first activity on each client. Both fall back
-to the earliest telemetry timestamp when no activity timestamp is available.
+Span completion times count towards latest activity. The dropdown shows `firstActivityInWindow` for a date preset;
+**All time** shows first activity, falling back to the earliest telemetry timestamp.
+The **All time** client chart still uses the first activity on each client, falling back to the earliest telemetry
+timestamp when no activity timestamp is available.
 `session.first_turn` counts as activity; other `session.*` and `vscode.agent_host.session` spans
 do not. Metrics with a window ID use their observation/end time for first activity, not their cumulative start epoch.
+Date presets match sessions with Copilot logs or non-lifecycle spans in the selected local date range and keep all
+records for the matching sessions. With a date preset, **Sessions by client** uses the first qualifying activity in that
+range on each client; metric snapshots do not qualify on their own.
 The selected session shows **First seen** and **First activity** separately; **Activity span** runs from first activity
 to last recorded activity and does not imply continuous work.
 CLI sessions whose records are all lifecycle spans (start-up only, such as idle background processes) are marked

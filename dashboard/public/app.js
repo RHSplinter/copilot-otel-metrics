@@ -5,7 +5,7 @@
   const { hbar, countBars, donut, columns, lines, histogram, table, statList, fmt, esc } = window.Charts;
   const $ = id => document.getElementById(id);
 
-  const state = { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, loadId: 0, loadController: null, renderId: 0, sessions: [], periodSessionIds: undefined, timelineWindow: undefined };
+  const state = { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, loadId: 0, loadController: null, renderId: 0, sessions: [], sessionPeriod: undefined, periodSessionIds: undefined, timelineWindow: undefined };
   const JSONL_HINT = 'Choose a Copilot OTel JSON Lines (.jsonl) export with one JSON object per line.';
   // Rejected files return the page to its start state instead of showing an empty analysis.
   const invalidFile = message => Object.assign(new Error(`${message} ${JSONL_HINT}`), { invalidFile: true });
@@ -189,7 +189,8 @@
   }
 
   function clearData() {
-    Object.assign(state, { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, sessions: [], periodSessionIds: undefined, timelineWindow: undefined });
+    clearTimeout(dayRollover);
+    Object.assign(state, { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, sessions: [], sessionPeriod: undefined, periodSessionIds: undefined, timelineWindow: undefined });
     state.renderId++;
     setUpdating(false);
     window.__analysis = undefined;
@@ -220,8 +221,7 @@
     state.sourceLabel = label;
     const range = window.CopilotOtel.recordTimeRange(state.records);
     state.sourceRange = range ? ` · ${dateOnly(range.start)} → ${dateOnly(range.end)}` : '';
-    state.sessions = window.CopilotOtel.listSessions(state.records);
-    populateSessions();
+    state.sessionPeriod = undefined;
     render();
   }
 
@@ -305,31 +305,40 @@
     return { bucketMs, boundaries: [...boundaries, until] };
   }
 
+  // Date presets use local calendar days, so refresh once the day rolls over while the page stays open.
+  let dayRollover;
+  function scheduleDayRollover() {
+    clearTimeout(dayRollover);
+    if (!state.parsed || !$('periodFilter').value) return;
+    const now = new Date();
+    const delay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();
+    dayRollover = setTimeout(() => { if (state.parsed && !isWrapped()) updateSelection(); }, delay);
+    dayRollover?.unref?.();
+  }
+
   function populateSessions() {
+    const period = $('periodFilter').value;
+    const bounds = period ? periodBounds(period) : undefined;
+    const cached = state.sessionPeriod;
+    if (cached?.period === period && cached.from === bounds?.from && cached.until === bounds?.until) return;
+
+    state.sessions = window.CopilotOtel.listSessions(state.records, undefined, bounds);
+    state.sessionPeriod = { period, ...bounds };
     const sel = $('sessionFilter');
     const current = sel.value;
-    const period = $('periodFilter').value;
-    let shown = state.sessions.filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && !s.empty);
-    state.periodSessionIds = undefined;
-    state.timelineWindow = undefined;
-    if (period) {
-      const bounds = periodBounds(period);
-      shown = shown.filter(s => {
-        const time = s.firstActivity ?? s.first;
-        return time >= bounds.from && time < bounds.until;
-      });
-      state.periodSessionIds = new Set(shown.map(s => s.id));
-      if (period === 'today' || period === '7') state.timelineWindow = calendarTimelineWindow(period, bounds);
-    }
-    const unassigned = period ? undefined : state.sessions.find(s => s.id === window.CopilotOtel.NO_SESSION_ID);
+    const shown = state.sessions.filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && !s.empty &&
+      (!bounds || s.firstActivityInWindow !== undefined));
+    state.periodSessionIds = bounds ? new Set(shown.map(s => s.id)) : undefined;
+    state.timelineWindow = bounds && (period === 'today' || period === '7') ? calendarTimelineWindow(period, bounds) : undefined;
+    const unassigned = bounds ? undefined : state.sessions.find(s => s.id === window.CopilotOtel.NO_SESSION_ID);
     sel.innerHTML = '<option value="">All sessions (' + shown.length + ')</option>' + shown.map(s => {
       const where = s.repo && s.label !== s.repo ? s.repo + (s.branch ? ' @ ' + s.branch : '') : '';
       const clients = (s.clientDetails || []).map(c => c.client + (c.serviceName ? ` (${c.serviceName}${c.serviceVersion ? ' ' + c.serviceVersion : ''})` : ''));
       const tip = [s.label.length > 80 ? s.label : '', s.id, where, ...clients, s.repos.length > 1 ? 'Repos: ' + s.repos.join(', ') : '', s.tags.length ? 'Copilot Fusion session' : ''].filter(Boolean).join('\n');
       const tags = s.tags.map(tag => `[${tag}] `).join('');
       const label = s.label.length > 80 ? s.label.slice(0, 79) + '…' : s.label;
-      const started = s.firstActivity ?? s.first;
-      return `<option value="${esc(s.id)}" title="${esc(tip)}">${esc(tags)}${esc(label)}${started !== undefined ? ' · ' + esc(dateTime(started)) : ''}</option>`;
+      const time = bounds ? s.firstActivityInWindow : s.firstActivity ?? s.first;
+      return `<option value="${esc(s.id)}" title="${esc(tip)}">${esc(tags)}${esc(label)}${time !== undefined ? ' · ' + esc(dateTime(time)) : ''}</option>`;
     }).join('') + (unassigned ? `<optgroup label="Other telemetry"><option value="${esc(unassigned.id)}" title="Records without a session identifier; included in All sessions">${esc(unassigned.label)}</option></optgroup>` : '');
     sel.value = shown.some(s => s.id === current) || unassigned?.id === current ? current : '';
   }
@@ -371,6 +380,8 @@
       return;
     }
     window.WrappedView.hide();
+    populateSessions();
+    scheduleDayRollover();
     const sessionId = $('sessionFilter').value || undefined;
     const timelineWindow = sessionId ? undefined : state.timelineWindow;
     const a = window.CopilotOtel.analyze(state.records, {
@@ -404,7 +415,7 @@
   function renderNotices(a) {
     const s = a.summary;
     const notes = [];
-    if (state.periodSessionIds?.size === 0) notes.push('<div class="notice info" role="status">No sessions started in this date range.</div>');
+    if (state.periodSessionIds?.size === 0) notes.push('<div class="notice info" role="status">No sessions with Copilot activity in this date range.</div>');
     if (s.lostSpans && !s.spans) {
       notes.push(`<div class="notice"><b>${fmt(s.lostSpans)} span records are empty <code>{}</code>.</b> The Copilot Chat file exporter cannot serialize SDK spans (circular reference — <a href="https://github.com/microsoft/vscode/issues/319993" target="_blank" rel="noopener">microsoft/vscode#319993</a>), so per-span trace trees and durations are unavailable. Enable <code>github.copilot.chat.otel.dbSpanExporter.enabled</code> or an OTLP exporter for full traces.</div>`);
     }
@@ -452,7 +463,10 @@
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
     const context = $('clientContext');
     const overview = $('clientOverview');
-    $('clientChartDescription').hidden = !!selected;
+    const filtered = state.periodSessionIds !== undefined;
+    const chartDescription = $('clientChartDescription');
+    chartDescription.hidden = !!selected;
+    chartDescription.textContent = `Each non-empty session counts once per client, at its first recorded ${filtered ? 'activity there in the selected range' : 'use there'}. The Sessions counter counts it only once, even if it appears on several clients.`;
     overview.hidden = !selected;
     if (selected) {
       if (selected.id === window.CopilotOtel.NO_SESSION_ID) {
@@ -475,8 +489,8 @@
         { label: 'First seen', value: r => r.first !== undefined ? dateTime(r.first) : '–' },
         { label: 'Last seen', value: r => r.last !== undefined ? dateTime(r.last) : '–' },
       ], rows, 'client-table');
-      $('clientSideTitle').textContent = 'Session activity';
       const dur = selected.firstActivity !== undefined && selected.last !== undefined ? selected.last - selected.firstActivity : undefined;
+      $('clientSideTitle').textContent = 'Session activity';
       statList($('clientSide'), [
         ['First seen', selected.first !== undefined ? dateTime(selected.first) : '–'],
         ['First activity', selected.firstActivity !== undefined ? dateTime(selected.firstActivity) : '–'],
@@ -489,12 +503,13 @@
 
     const sessions = (state.sessions || []).filter(s => s.id !== window.CopilotOtel.NO_SESSION_ID && !s.empty)
       .filter(s => !state.periodSessionIds || state.periodSessionIds.has(s.id))
-      .flatMap(s => s.clientDetails.map(c => ({ client: c.client, start: c.firstActivity ?? c.first })));
-    renderClientTimeline(sessions, timelineWindow);
+      .flatMap(s => s.clientDetails.map(c => ({ client: c.client, start: filtered ? c.firstActivityInWindow : c.firstActivity ?? c.first })))
+      .filter(c => !filtered || c.start !== undefined);
+    renderClientTimeline(sessions, timelineWindow, filtered);
   }
 
   // Stacked columns of first use, one series per client.
-  function renderClientTimeline(sessions, timelineWindow) {
+  function renderClientTimeline(sessions, timelineWindow, filtered) {
     const boundaries = timelineWindow?.boundaries;
     const scoped = boundaries ? sessions.flatMap(s => {
       const index = window.CopilotOtel.timelineBucketIndex(boundaries, s.start);
@@ -510,7 +525,7 @@
     const hourly = timelineWindow?.bucketMs === HOUR_MS;
     const bucketDays = weekly ? 7 : 1;
     $('clientContext').textContent = started.length ? (hourly ? perBucket(1, 'hour') : perBucket(bucketDays, 'day')) : '';
-    $('clientSideTitle').textContent = `First use by ${hourly ? 'hour' : weekly ? 'week' : 'day'}`;
+    $('clientSideTitle').textContent = `${filtered ? 'First activity in range' : 'First use'} by ${hourly ? 'hour' : weekly ? 'week' : 'day'}`;
     const bucketOf = t => {
       const d = new Date(t);
       d.setHours(0, 0, 0, 0);
@@ -1228,10 +1243,7 @@
     if ($('explorerPanel').open) renderExplorer();
     else clearExplorer();
   });
-  $('periodFilter').addEventListener('change', () => {
-    populateSessions();
-    return updateSelection();
-  });
+  $('periodFilter').addEventListener('change', () => updateSelection());
   $('kindFilter').addEventListener('change', renderExplorer);
   let debounce;
   $('textFilter').addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(renderExplorer, 200); });
