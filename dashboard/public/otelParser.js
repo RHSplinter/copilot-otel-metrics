@@ -947,7 +947,7 @@
       // Repeated metric snapshots do not establish that work occurred in the window.
       const inWindow = activityWindow && hasActivityTime && (r.kind === 'log' || r.kind === 'span') &&
         activity < activityWindow.until && (activity >= activityWindow.from || (r.kind === 'span' && end > activityWindow.from)) &&
-        (s.cli || isCopilotRecord(r));
+        (s.cli || r.name === 'session.first_turn' || isCopilotRecord(r));
       const windowActivity = inWindow ? Math.max(activity, activityWindow.from) : undefined;
       if (inWindow) s.firstActivityInWindow = Math.min(s.firstActivityInWindow ?? Infinity, windowActivity);
       if (client) {

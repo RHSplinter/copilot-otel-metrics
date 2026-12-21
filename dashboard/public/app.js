@@ -189,6 +189,7 @@
   }
 
   function clearData() {
+    clearTimeout(dayRollover);
     Object.assign(state, { records: [], parsed: null, sourceLabel: '', sourceRange: '', fileHandle: null, sessions: [], sessionPeriod: undefined, periodSessionIds: undefined, timelineWindow: undefined });
     state.renderId++;
     setUpdating(false);
@@ -304,6 +305,17 @@
     return { bucketMs, boundaries: [...boundaries, until] };
   }
 
+  // Date presets use local calendar days, so refresh once the day rolls over while the page stays open.
+  let dayRollover;
+  function scheduleDayRollover() {
+    clearTimeout(dayRollover);
+    if (!state.parsed || !$('periodFilter').value) return;
+    const now = new Date();
+    const delay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime();
+    dayRollover = setTimeout(() => { if (state.parsed && !isWrapped()) updateSelection(); }, delay);
+    dayRollover?.unref?.();
+  }
+
   function populateSessions() {
     const period = $('periodFilter').value;
     const bounds = period ? periodBounds(period) : undefined;
@@ -369,6 +381,7 @@
     }
     window.WrappedView.hide();
     populateSessions();
+    scheduleDayRollover();
     const sessionId = $('sessionFilter').value || undefined;
     const timelineWindow = sessionId ? undefined : state.timelineWindow;
     const a = window.CopilotOtel.analyze(state.records, {

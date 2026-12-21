@@ -19,7 +19,7 @@ const fileHandle = (name, getFile) => ({
   requestPermission: async () => 'granted',
 });
 
-function dashboard({ storage, picker, charts, hash = '', clock = Date, initialPeriod = '' } = {}) {
+function dashboard({ storage, picker, charts, hash = '', clock = Date, initialPeriod = '', onLongTimer } = {}) {
   const elements = new Map();
   const downloads = [];
   const wrappedCalls = [];
@@ -55,8 +55,9 @@ function dashboard({ storage, picker, charts, hash = '', clock = Date, initialPe
     ...(storage && { indexedDB: {}, FileAccess: storage }),
     ...(picker && { showOpenFilePicker: picker }),
   };
+  const timer = (fn, ms) => (onLongTimer && ms > 60e3 ? onLongTimer(fn, ms) : setTimeout(fn, ms));
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8'), {
-    window, document, location, setTimeout, clearTimeout, AbortController, Blob, URL, Date: clock,
+    window, document, location, setTimeout: timer, clearTimeout, AbortController, Blob, URL, Date: clock,
     fetch() { assert.fail('A static dashboard must not fetch telemetry or local metadata'); },
   });
   return { window, document, location, get, downloads, wrappedCalls };
@@ -912,6 +913,32 @@ test('all date presets include sessions that resumed in the local date range and
   await period.change();
   assert.equal(session.value, 'resumed');
   assert.match(session.innerHTML, /All sessions \(12\)/);
+});
+
+test('date presets refresh at local midnight while the page stays open', async () => {
+  let now = new Date(2026, 11, 17, 23).getTime();
+  const clock = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+  };
+  const timers = [];
+  const ui = dashboard({ clock, initialPeriod: 'today', onLongTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; } });
+  const event = (id, day, hour) => JSON.stringify({
+    hrTime: [new Date(2026, 11, day, hour).getTime() / 1000, 0],
+    resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': id } },
+    attributes: { 'event.name': 'copilot_chat.agent.turn' },
+  });
+  await select(ui, localFile('rollover.jsonl', [event('yesterday', 17, 22), event('tomorrow', 18, 0)].join('\n')));
+  const session = ui.get('sessionFilter');
+  assert.ok(session.innerHTML.includes('value="yesterday"'));
+  assert.ok(!session.innerHTML.includes('value="tomorrow"'));
+  const rollover = timers.at(-1);
+  assert.equal(rollover.ms, 3600e3);
+
+  now = new Date(2026, 11, 18, 0, 0, 1).getTime();
+  rollover.fn();
+  await settle();
+  assert.ok(session.innerHTML.includes('value="tomorrow"'));
+  assert.ok(!session.innerHTML.includes('value="yesterday"'));
 });
 
 test('the #wrapped route renders the full export without rereading the file or resetting filters', async () => {
