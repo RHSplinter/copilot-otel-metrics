@@ -64,11 +64,7 @@
       <section class="kpis" id="kpis"></section>
 
       <section class="card" id="clientPanel">
-        <h2>Sessions by client <span class="muted" id="clientContext"></span> <span class="badge" id="fusionBadge" hidden>Copilot Fusion</span></h2>
-        <div id="sessionInfo" hidden>
-          <span class="muted">Session ID: <code id="sessionIdValue"></code></span>
-          <button id="downloadSession" type="button" hidden>Download session</button>
-        </div>
+        <h2>Sessions by client <span class="muted" id="clientContext"></span></h2>
         <div class="grid two inner">
           <div id="clientOverview"></div>
           <div>
@@ -77,6 +73,26 @@
             <div id="clientSide" class="chart"></div>
           </div>
         </div>
+      </section>
+
+      <section class="card" id="sessionDetails" hidden>
+        <header class="session-details-header">
+          <h2>Session details <span class="badge" id="fusionBadge" hidden>Copilot Fusion</span></h2>
+          <button id="downloadSession" type="button" hidden>Download session</button>
+        </header>
+        <div id="sessionUsage">
+          <h3 id="sessionUsageTitle">Tokens per model</h3>
+          <div id="sessionModelUsage"></div>
+        </div>
+        <div id="sessionContext"></div>
+        <div id="sessionModelActivity"></div>
+        <div id="sessionChatTurns">
+          <h3>Chat turns in order</h3>
+          <div id="sessionTurnTimeline" role="group" aria-label="Chat turn timeline"></div>
+          <div id="sessionTurnDetails"></div>
+        </div>
+        <p class="none" id="sessionDetailsEmpty" hidden>No model calls, context samples, or chat turns were recorded.</p>
+        <p class="muted" id="sessionInfo">Session ID: <code id="sessionIdValue"></code></p>
       </section>
 
       <section class="card">
