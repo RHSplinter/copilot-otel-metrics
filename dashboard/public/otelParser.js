@@ -905,6 +905,7 @@
    * `tags` is `['Fusion', ...legacy variants]` when the session matches the OTel Fusion signature (see fusionEvidence) or
    * uses a retired HydraFusion model name; `fusion` holds the underlying evidence counts.
    * `first` is the earliest telemetry timestamp; `firstActivity` excludes startup/lifecycle spans except `session.first_turn`.
+   * When supplied, `activityWindow` tracks the first Copilot span or log activity in `[from, until)`, including per client.
    * `empty` is true for CLI sessions with only lifecycle spans and no events, e.g. idle background processes, and for
    * VS Code windows with no Copilot telemetry, e.g. only C# Dev Kit spans/metrics sharing the exporter.
    * `client` is the Copilot client that produced the session (see baseClient), joined with ` + ` when the session spans
@@ -914,7 +915,7 @@
    * emitted SDK-host spans (SDK_HOST_SPANS or `external_tool` spans, see isSdkHostSpan), or when its
    * `service.instance.id` matches an app process in another conversation; otherwise it is the terminal Copilot CLI.
    */
-  function listSessions(records, appInstances = appServiceInstances(records)) {
+  function listSessions(records, appInstances = appServiceInstances(records), activityWindow) {
     const sessionOf = sessionResolver(records);
     const sessions = new Map();
     for (const r of records) {
@@ -943,6 +944,12 @@
       // A cumulative metric's start is its collection epoch, not the time of this observation.
       const activity = r.kind === 'metric' ? r.firstEnd ?? end : t;
       const hasActivityTime = !lifecycle && id !== NO_SESSION_ID && Number.isFinite(activity);
+      // Repeated metric snapshots do not establish that work occurred in the window.
+      const inWindow = activityWindow && hasActivityTime && (r.kind === 'log' || r.kind === 'span') &&
+        activity < activityWindow.until && (activity >= activityWindow.from || (r.kind === 'span' && end > activityWindow.from)) &&
+        (s.cli || isCopilotRecord(r));
+      const windowActivity = inWindow ? Math.max(activity, activityWindow.from) : undefined;
+      if (inWindow) s.firstActivityInWindow = Math.min(s.firstActivityInWindow ?? Infinity, windowActivity);
       if (client) {
         let c = s.clients.get(client);
         if (!c) s.clients.set(client, c = { serviceNames: new Set(), versions: new Set(), first: undefined, firstActivity: undefined, last: undefined, records: 0 });
@@ -951,6 +958,7 @@
         if (r.resource['service.version']) c.versions.add(r.resource['service.version']);
         if (Number.isFinite(t)) c.first = c.first === undefined ? t : Math.min(c.first, t);
         if (hasActivityTime) c.firstActivity = Math.min(c.firstActivity ?? Infinity, activity);
+        if (inWindow) c.firstActivityInWindow = Math.min(c.firstActivityInWindow ?? Infinity, windowActivity);
         if (Number.isFinite(end)) c.last = c.last === undefined ? end : Math.max(c.last, end);
       }
       if (Number.isFinite(t)) s.first = s.first === undefined ? t : Math.min(s.first, t);
@@ -1003,11 +1011,13 @@
         for (const v of c.versions) prev.versions.add(v);
         if (c.first !== undefined) prev.first = prev.first === undefined ? c.first : Math.min(prev.first, c.first);
         if (c.firstActivity !== undefined) prev.firstActivity = Math.min(prev.firstActivity ?? Infinity, c.firstActivity);
+        if (c.firstActivityInWindow !== undefined) prev.firstActivityInWindow = Math.min(prev.firstActivityInWindow ?? Infinity, c.firstActivityInWindow);
         if (c.last !== undefined) prev.last = prev.last === undefined ? c.last : Math.max(prev.last, c.last);
       }
       s.clientDetails = [...byClient].map(([client, c]) => ({
         client, serviceName: [...c.serviceNames].join(', ') || undefined, serviceVersion: [...c.versions].join(', ') || undefined,
-        first: c.first, firstActivity: c.firstActivity, last: c.last, records: c.records,
+        first: c.first, firstActivity: c.firstActivity, firstActivityInWindow: c.firstActivityInWindow,
+        last: c.last, records: c.records,
       })).sort((x, y) => (x.first ?? Infinity) - (y.first ?? Infinity));
       s.client = s.clientDetails.map(c => c.client).join(' + ') || undefined;
       delete s.clients;

@@ -563,6 +563,9 @@ test('session KPI counts windows and sessions across clients, and token totals s
 
 test('Sessions by client charts a resumed session at its first activity on each client but counts it once in the KPI', async () => {
   const date = day => new Date(2026, 11, day, 12);
+  const clock = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [new Date(2027, 0, 2, 12).getTime()])); }
+  };
   const span = (id, resource, day, name = 'invoke_agent') => ({
     type: 'span', traceId: id, spanId: id, name, resource: { attributes: resource },
     attributes: { 'gen_ai.conversation.id': 'resumed' },
@@ -576,7 +579,7 @@ test('Sessions by client charts a resumed session at its first activity on each 
     span('s', cli, 3, 'session.mcp_startup_wait'),
     span('c', cli, 4),
   ].map(JSON.stringify).join('\n');
-  const ui = dashboard({ charts: realCharts() });
+  const ui = dashboard({ charts: realCharts(), clock });
   await select(ui, localFile('resumed.jsonl', data));
   const chart = ui.get('clientSide').innerHTML;
   assert.match(chart, /VS Code \(Agent Host\) \(1\)/);
@@ -589,6 +592,15 @@ test('Sessions by client charts a resumed session at its first activity on each 
   assert.ok(labels[2].startsWith(day(4) + ', ') && labels[2].includes('GitHub Copilot CLI: 1'));
   assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
   assert.equal(ui.get('clientChartDescription').hidden, false);
+
+  const period = ui.get('periodFilter');
+  period.value = '30';
+  await period.change();
+  const filteredChart = ui.get('clientSide').innerHTML;
+  assert.match(filteredChart, /GitHub Copilot CLI \(1\)/);
+  assert.doesNotMatch(filteredChart, /VS Code \(Agent Host\)/);
+  assert.equal(ui.window.__analysis.summary.sessions, 1);
+  assert.equal(ui.window.__analysis.summary.records, 4);
 
   ui.get('sessionFilter').value = 'resumed';
   await ui.get('sessionFilter').change();
@@ -744,7 +756,8 @@ test('Today and Last 7 days use the same local bucket boundaries in both charts'
     attributes: { 'event.name': name, 'gen_ai.request.model': 'test', 'gen_ai.usage.input_tokens': 3, success: true },
   });
   await select(ui, localFile('windows.jsonl', [
-    log('earlier', at(2)),
+    log('earlier', at(1)),
+    log('earlier', at(8, 8), 'copilot_chat.user_message'),
     log('today', at(8)),
     log('today', at(8, 9, 15)),
     log('today', at(8, 9, 45), 'copilot_chat.tool.call'),
@@ -756,9 +769,9 @@ test('Today and Last 7 days use the same local bucket boundaries in both charts'
   const todayStarts = Array.from({ length: Math.ceil((at(9) - at(8)) / hourMs) }, (_, i) => at(8) + i * hourMs);
   const weekStarts = Array.from({ length: 7 }, (_, i) => at(2 + i));
   const period = ui.get('periodFilter');
-  for (const [value, expected, label, calls, sessions] of [
-    ['today', todayStarts, 'Per hour', 2, 1],
-    ['7', weekStarts, 'Per day', 3, 2],
+  for (const [value, expected, label, resumedBucket, resumedBucketCount] of [
+    ['today', todayStarts, 'Per hour', at(8, 8), 1],
+    ['7', weekStarts, 'Per day', at(8), 2],
   ]) {
     period.value = value;
     await period.change();
@@ -769,10 +782,11 @@ test('Today and Last 7 days use the same local bucket boundaries in both charts'
     assert.deepEqual(Array.from(clients.buckets, b => b.t), expected);
     assert.deepEqual(Array.from(activity.buckets, b => b.t), expected);
     assert.deepEqual(expected.map(clients.labels.formatX), expected.map(activity.labels.formatX));
-    assert.equal(clients.buckets.reduce((sum, b) => sum + (b.c0 || 0), 0), sessions);
-    assert.equal(activity.buckets.reduce((sum, b) => sum + b.llmCalls, 0), calls);
+    assert.equal(clients.buckets.reduce((sum, b) => sum + (b.c0 || 0), 0), 2);
+    assert.equal(clients.buckets.find(b => b.t === resumedBucket).c0, resumedBucketCount, 'plot the resumed session at its first activity in the range');
+    assert.equal(activity.buckets.reduce((sum, b) => sum + b.llmCalls, 0), 2);
     assert.equal(activity.buckets.reduce((sum, b) => sum + b.toolCalls, 0), 1);
-    assert.equal(ui.window.__analysis.summary.llmCalls, calls + 1, 'keep later calls in the session totals');
+    assert.equal(ui.window.__analysis.summary.llmCalls, 4, 'keep earlier and later calls in the session totals');
     assert.equal(ui.window.__analysis.summary.toolCalls, 2);
     const toolBucket = value === 'today' ? at(8, 9) : at(8);
     assert.equal(activity.buckets.find(b => b.toolCalls).t, toolBucket);
@@ -804,7 +818,7 @@ test('session dates use first activity while retaining provisioning time separat
   assert.equal(rows.get('Activity span'), '14m 3s');
 });
 
-test('date presets filter whole sessions by local first activity without changing the export dates', async () => {
+test('all date presets include sessions that resumed in the local date range and keep their earlier records', async () => {
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   const picker = html.match(/<select id="periodFilter"[^>]*>([\s\S]*?)<\/select>/)[1];
   const initialPeriod = picker.match(/<option value="([^"]*)" selected>/)[1];
@@ -822,7 +836,17 @@ test('date presets filter whole sessions by local first activity without changin
     event('today', 0), event('yesterday', 1), event('week', 6), event('week-out', 7),
     event('month-start', 16), event('month-out', 17), event('thirty', 29), event('thirty-out', 30),
     event('ninety', 89), event('ninety-out', 90), event('future', -1),
-    event('week-out', 0, 3, 'resumed'), event(undefined, 0, 2, 'unassigned'),
+    event('resumed', 91, 0, 'agent.turn'), event('resumed', 0, 3, 'resumed'), event(undefined, 0, 2, 'unassigned'),
+    event('yesterday', -1, 0, 'after_today'),
+    { ...event('yesterday', 0, 2), attributes: { 'event.name': 'csdevkit.background' } },
+    { type: 'metric', name: 'copilot_chat.agent.turn.count',
+      resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': 'ninety-out' } },
+      dataPoints: [{ attributes: {}, startTime: new Date(2026, 11, 16, 23).toISOString(),
+        endTime: new Date(2026, 11, 17, 1).toISOString(), value: 1 }] },
+    { type: 'span', name: 'session.provisioning', traceId: 'yesterday', spanId: 'provisioning',
+      startTime: new Date(2026, 11, 17, 1).toISOString(),
+      endTime: new Date(2026, 11, 17, 1).toISOString(),
+      resource: { attributes: { 'service.name': 'copilot-chat', 'session.id': 'yesterday' } } },
     { type: 'span', name: 'session.provisioning', traceId: 'today', spanId: 'provisioning',
       startTime: new Date(2026, 11, 16, 23).toISOString(),
       endTime: new Date(2026, 11, 16, 23).toISOString(),
@@ -834,22 +858,23 @@ test('date presets filter whole sessions by local first activity without changin
   const source = ui.get('source').textContent;
   const date = value => value.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   assert.equal(period.value, 'month');
-  assert.equal(ui.window.__analysis.summary.sessions, 5);
+  assert.equal(ui.window.__analysis.summary.sessions, 6);
   assert.doesNotMatch(session.innerHTML, /Other telemetry/);
   period.value = '';
   await period.change();
-  assert.equal(ui.window.__analysis.summary.sessions, 11);
-  assert.ok(source.endsWith(`${date(new Date(2026, 11, 17 - 90))} → ${date(new Date(2026, 11, 18))}`));
+  assert.equal(ui.window.__analysis.summary.sessions, 12);
+  assert.equal(ui.window.__analysis.summary.metricPoints, 1, 'keep metric snapshots in All time');
+  assert.ok(source.endsWith(`${date(new Date(2026, 11, 17 - 91))} → ${date(new Date(2026, 11, 18))}`));
   assert.match(session.innerHTML, /Other telemetry/);
 
   session.value = 'week-out';
   await session.change();
   for (const [value, count, included, excluded] of [
-    ['7', 3, 'week', 'week-out'],
-    ['30', 7, 'thirty', 'thirty-out'],
-    ['90', 9, 'ninety', 'ninety-out'],
-    ['month', 5, 'month-start', 'month-out'],
-    ['today', 1, 'today', 'yesterday'],
+    ['7', 4, 'week', 'week-out'],
+    ['30', 8, 'thirty', 'thirty-out'],
+    ['90', 10, 'ninety', 'ninety-out'],
+    ['month', 6, 'month-start', 'month-out'],
+    ['today', 2, 'today', 'yesterday'],
   ]) {
     period.value = value;
     await period.change();
@@ -857,21 +882,33 @@ test('date presets filter whole sessions by local first activity without changin
     assert.match(session.innerHTML, new RegExp(`All sessions \\(${count}\\)`));
     assert.ok(session.innerHTML.includes(`value="${included}"`));
     assert.ok(!session.innerHTML.includes(`value="${excluded}"`));
+    assert.match(session.innerHTML, /value="resumed"/);
+    const time = new Date(2026, 11, 17, 3).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    assert.ok(session.innerHTML.includes(`resumed · ${time}</option>`));
     assert.doesNotMatch(session.innerHTML, /Other telemetry|future/);
     assert.equal(ui.window.__analysis.summary.sessions, count);
+    assert.equal(ui.window.__analysis.agent.turnEvents, 1, 'keep the turn from before the date range');
     assert.equal(ui.get('source').textContent, source);
   }
   ui.get('explorerPanel').open = true;
   ui.get('explorerPanel').toggle();
-  assert.equal(ui.window.__analysis.summary.records, 2, 'keep provisioning for the matching session');
-  assert.equal(ui.get('explorerCount').textContent, '2 match(es)');
-  assert.doesNotMatch(ui.get('explorer').innerHTML, /resumed|unassigned/);
-  session.value = 'today';
+  assert.equal(ui.window.__analysis.summary.records, 4, 'keep earlier telemetry for both matching sessions');
+  assert.equal(ui.get('explorerCount').textContent, '4 match(es)');
+  assert.doesNotMatch(ui.get('explorer').innerHTML, /unassigned|after_today|csdevkit/);
+  session.value = 'resumed';
   await session.change();
+  assert.equal(ui.window.__analysis.summary.records, 2);
+  assert.equal(ui.window.__analysis.agent.turnEvents, 1);
+  assert.match(ui.get('explorer').innerHTML, /copilot_chat\.agent\.turn/);
+  assert.match(ui.get('explorer').innerHTML, /resumed/);
+  period.value = '90';
+  await period.change();
+  assert.equal(session.value, 'resumed');
+  assert.match(ui.get('explorer').innerHTML, /copilot_chat\.agent\.turn/);
   period.value = '';
   await period.change();
-  assert.equal(session.value, 'today');
-  assert.match(session.innerHTML, /All sessions \(11\)/);
+  assert.equal(session.value, 'resumed');
+  assert.match(session.innerHTML, /All sessions \(12\)/);
 });
 
 test('the #wrapped route renders the full export without rereading the file or resetting filters', async () => {
@@ -896,7 +933,7 @@ test('the #wrapped route renders the full export without rereading the file or r
 
   ui.get('periodFilter').value = 'today';
   await ui.get('periodFilter').change();
-  assert.match(ui.get('notices').innerHTML, /No sessions started/);
+  assert.match(ui.get('notices').innerHTML, /No sessions with Copilot activity in this date range/);
   ui.location.hash = '#wrapped';
   ui.window.hashchange();
   assert.equal(ui.get('content').hidden, true);
