@@ -529,10 +529,10 @@ test('distinguishes provisioning from first activity and orders spans by complet
   assert.equal(P.listSessions([span('first-turn-only', 'session.first_turn', 0)])[0].firstActivity, 0);
 });
 
-test('session.first_turn counts as in-range activity for VS Code windows', () => {
+test('session.first_turn counts as in-range Copilot activity for VS Code windows', () => {
   const resource = { 'service.name': 'copilot-chat', 'session.id': 'window' };
   const [session] = P.listSessions([
-    { kind: 'log', name: 'copilot_chat.session.start', time: 100, resource, attributes: {} },
+    { kind: 'log', name: 'csdevkit.activity', time: 100, resource, attributes: {} },
     { kind: 'span', name: 'session.first_turn', start: 500, end: 600, resource, attributes: {} },
   ], undefined, { from: 400, until: 1000 });
   assert.equal(session.empty, false);

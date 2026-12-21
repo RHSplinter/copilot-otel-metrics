@@ -938,7 +938,8 @@
       const lifecycle = r.kind === 'span' && typeof r.name === 'string' &&
         ((r.name.startsWith('session.') && r.name !== 'session.first_turn') || r.name === 'vscode.agent_host.session');
       if (!lifecycle) s.active = true;
-      if (!s.copilot && isCopilotRecord(r)) s.copilot = true;
+      const copilotRecord = r.name === 'session.first_turn' || isCopilotRecord(r);
+      if (copilotRecord) s.copilot = true;
       const t = r.time ?? r.start ?? r.end;
       const end = r.time ?? r.end ?? r.start;
       // A cumulative metric's start is its collection epoch, not the time of this observation.
@@ -947,7 +948,7 @@
       // Repeated metric snapshots do not establish that work occurred in the window.
       const inWindow = activityWindow && hasActivityTime && (r.kind === 'log' || r.kind === 'span') &&
         activity < activityWindow.until && (activity >= activityWindow.from || (r.kind === 'span' && end > activityWindow.from)) &&
-        (s.cli || r.name === 'session.first_turn' || isCopilotRecord(r));
+        (s.cli || copilotRecord);
       const windowActivity = inWindow ? Math.max(activity, activityWindow.from) : undefined;
       if (inWindow) s.firstActivityInWindow = Math.min(s.firstActivityInWindow ?? Infinity, windowActivity);
       if (client) {
