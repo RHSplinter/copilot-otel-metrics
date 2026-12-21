@@ -198,7 +198,7 @@
     $('periodFilter').value = 'month';
     $('sessionFilter').value = '';
     $('sessionFilter').innerHTML = '<option value="">All sessions</option>';
-    $('downloadSession').hidden = true;
+    clearSessionDetails();
     $('notices').innerHTML = '';
     $('loadError').hidden = true;
     $('loadError').textContent = '';
@@ -362,7 +362,7 @@
       // Wrapped always summarizes the whole export, so the session controls don't apply.
       $('content').hidden = true;
       $('sessionControls').hidden = true;
-      $('downloadSession').hidden = true;
+      clearSessionDetails();
       $('notices').innerHTML = '';
       window.WrappedView.render(state.records, state.sourceLabel);
       return;
@@ -388,6 +388,7 @@
     renderNotices(a);
     renderKpis(a);
     renderClients(timelineWindow);
+    renderSessionDetails(sessionId);
     renderTimeline(a, timelineWindow);
     renderLlm(a);
     renderTools(a);
@@ -447,11 +448,6 @@
 
   function renderClients(timelineWindow) {
     const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
-    const hasSession = !!selected && selected.id !== window.CopilotOtel.NO_SESSION_ID;
-    $('sessionInfo').hidden = !hasSession;
-    $('sessionIdValue').textContent = hasSession ? selected.id : '';
-    $('downloadSession').hidden = !hasSession;
-    $('fusionBadge').hidden = !hasSession || !selected.fusion.detected;
     const context = $('clientContext');
     const overview = $('clientOverview');
     const filtered = state.periodSessionIds !== undefined;
@@ -578,6 +574,319 @@
     if (seconds >= 60) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
     return seconds === 0 && durationMs > 0 ? '<1s' : `${seconds}s`;
   }
+
+  const SESSION_PAGE = { turns: 20, calls: 50, changes: 50 };
+  let sessionView;
+  const recorded = (v, format = fmt) => v === undefined ? '–' : format(v);
+  const modelColorKey = m => String(m || '').toLowerCase().replace(/(\d)-(?=\d)/g, '$1.');
+  const modelColor = m => sessionView.colors.get(modelColorKey(m)) || 'var(--muted)';
+  const modelCell = m => `<i class="session-swatch" style="background:${modelColor(m)}"></i>${esc(m)}`;
+  const turnLabel = i => `Chat turn ${fmt(i + 1)}`;
+  const turnId = i => `session-turn-${i + 1}`;
+  const clock = t => recorded(t, v => new Date(v).toLocaleTimeString());
+  const endOf = r => r.start + Math.max(0, r.durationMs ?? 0);
+
+  function clearSessionDetails() {
+    sessionView = undefined;
+    $('sessionDetails').hidden = true;
+    $('fusionBadge').hidden = true;
+    $('downloadSession').hidden = true;
+    $('sessionIdValue').textContent = '';
+    for (const id of ['sessionModelUsage', 'sessionContext', 'sessionModelActivity', 'sessionTurnTimeline', 'sessionTurnDetails']) {
+      $(id).innerHTML = '';
+    }
+  }
+
+  function renderSessionDetails(sessionId) {
+    clearSessionDetails();
+    if (!sessionId || sessionId === window.CopilotOtel.NO_SESSION_ID) return;
+    const selected = state.sessions.find(s => s.id === sessionId);
+    const data = window.CopilotOtel.analyzeSessionDetails(state.records, sessionId);
+    const palette = Array.isArray(window.Charts.COLORS) ? window.Charts.COLORS : ['var(--c1)'];
+    const colors = new Map();
+    const addColor = model => {
+      const key = modelColorKey(model);
+      if (key && !colors.has(key)) colors.set(key, palette[colors.size % palette.length]);
+    };
+    for (const m of data.models) addColor(m.model);
+    for (const c of data.changes) addColor(c.requested);
+    for (const r of data.context.modelRuns) addColor(r.model);
+    sessionView = { data, colors, turns: SESSION_PAGE.turns, calls: new Map(), changes: SESSION_PAGE.changes };
+    $('sessionDetails').hidden = false;
+    $('fusionBadge').hidden = !selected?.fusion.detected;
+    $('downloadSession').hidden = false;
+    $('sessionIdValue').textContent = sessionId;
+
+    const series = [
+      { key: 'inputTokens', label: 'Input tokens', suffix: ' in', color: 'var(--c1)' },
+      { key: 'outputTokens', label: 'Output tokens', suffix: ' out', color: 'var(--c2)' },
+      { key: 'nanoAiu', label: 'AI credits', suffix: ' credits', color: 'var(--c4)', format: asCredits },
+    ].filter(s => data.models.some(m => m[s.key] !== undefined));
+    $('sessionUsage').hidden = !series.length;
+    $('sessionUsageTitle').textContent = series.some(s => s.key === 'nanoAiu')
+      ? series.length === 1 ? 'AI credits per model' : 'Tokens and AI credits per model'
+      : 'Tokens per model';
+    if (series.length) {
+      const rows = data.models.filter(m => series.some(s => m[s.key] !== undefined));
+      const value = (m, s) => s.format ? s.format(m[s.key]) : m[s.key];
+      if (rows.some(m => series.some(s => value(m, s) > 0))) {
+        hbar($('sessionModelUsage'), rows.map(m => ({
+          label: m.model, values: series.map(s => value(m, s)),
+          text: series.map(s => `<span class="sub-val">${esc(recorded(value(m, s), v => fmt(v) + s.suffix))}</span>`).join(''),
+        })), series, { independent: true });
+      } else {
+        $('sessionModelUsage').innerHTML = '<div class="table-wrap">' + tableHtml([{ label: 'Model', value: m => m.model },
+          ...series.map(s => ({ label: s.label, num: true, value: m => recorded(value(m, s)) }))], rows) + '</div>';
+      }
+    }
+    const { points, compactions, modelRuns } = data.context;
+    if (points.length || compactions.length) $('sessionContext').innerHTML = contextWindowHtml(points, compactions, modelRuns);
+    renderSessionModelActivity();
+    $('sessionChatTurns').hidden = !data.turns.length && !data.unlinked.length;
+    $('sessionDetailsEmpty').hidden = !!(data.models.length || data.turns.length || points.length || compactions.length);
+    renderSessionTurns();
+  }
+
+  function contextWindowHtml(points, compactions, modelRuns) {
+    const W = 1000, H = 240, left = 54, right = W - 12, top = 12, bottom = 182, band = 191;
+    let first = Infinity, last = -Infinity, maxTokens = 1;
+    const observe = t => {
+      if (Number.isFinite(t)) { first = Math.min(first, t); last = Math.max(last, t); }
+    };
+    for (const p of points) {
+      observe(p.t);
+      maxTokens = Math.max(maxTokens, p.tokens ?? 0, p.limit ?? 0);
+    }
+    for (const c of [...compactions, ...modelRuns]) { observe(c.start); observe(c.end); }
+    const range = last - first || 1;
+    const x = t => left + (t - first) / range * (right - left);
+    const y = v => bottom - v / (maxTokens * 1.08) * (bottom - top);
+    let svg = '';
+    for (let i = 0; i <= 4; i++) {
+      const t = first + range * i / 4, v = maxTokens * 1.08 * i / 4;
+      svg += `<line class="grid-line" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 3}" text-anchor="end">${esc(fmt(v, 0))}</text>` +
+        `<text x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${esc(clock(t))}</text>`;
+    }
+    for (const c of compactions) {
+      const at = c.end ?? c.start;
+      const label = c.preTokens !== undefined && c.postTokens !== undefined
+        ? `Compacted ${fmt(c.preTokens)} → ${fmt(c.postTokens)} tokens`
+        : c.end === undefined ? 'Compaction started' : c.success === false ? 'Compaction failed' : 'Compaction completed';
+      const tip = `${label}${c.model ? ` (${c.model})` : ''} · ${clock(at)}` +
+        (c.messagesRemoved === undefined ? '' : ` · ${fmt(c.messagesRemoved)} messages removed`);
+      if (c.start !== undefined && c.end > c.start) {
+        svg += `<rect x="${x(c.start)}" y="${top}" width="${x(c.end) - x(c.start)}" height="${bottom - top}" class="ctx-compaction-span"/>`;
+      }
+      const alignRight = x(at) > W * 0.8;
+      svg += `<g><title>${esc(tip)}</title><line x1="${x(at)}" x2="${x(at)}" y1="${top}" y2="${bottom}" class="ctx-compaction"/>` +
+        `<text x="${x(at) + (alignRight ? -4 : 4)}" y="${top + 10}" text-anchor="${alignRight ? 'end' : 'start'}" class="ctx-compaction-label">${esc(label)}</text></g>`;
+    }
+    const samples = points.filter(p => p.tokens !== undefined);
+    if (samples.length) {
+      const line = samples.map(p => `${x(p.t)},${y(p.tokens)}`).join(' ');
+      svg += `<polygon points="${x(samples[0].t)},${bottom} ${line} ${x(samples.at(-1).t)},${bottom}" class="ctx-area"/>` +
+        `<polyline points="${line}" class="ctx-line"/>`;
+      for (const p of samples) {
+        const tip = `${clock(p.t)} · ${fmt(p.tokens)} tokens${p.limit === undefined ? '' : ` of ${fmt(p.limit)}`}` +
+          (p.messages === undefined ? '' : ` · ${fmt(p.messages)} messages`);
+        svg += `<circle cx="${x(p.t)}" cy="${y(p.tokens)}" r="3" class="ctx-point"><title>${esc(tip)}</title></circle>`;
+      }
+    }
+    const limits = points.filter(p => p.limit !== undefined);
+    if (limits.length) {
+      let step = `M${x(limits[0].t)},${y(limits[0].limit)}`;
+      for (const p of limits.slice(1)) step += ` H${x(p.t)} V${y(p.limit)}`;
+      svg += `<path d="${step} H${right}" class="ctx-limit"/>`;
+    }
+    if (modelRuns.length) svg += `<text x="${left - 6}" y="${band + 11}" text-anchor="end">Model</text>`;
+    for (const r of modelRuns) {
+      const tip = `${r.model} · ${fmt(r.calls)} model call(s) · ${clock(r.start)} – ${clock(r.end)}`;
+      svg += `<rect x="${x(r.start)}" y="${band}" width="${Math.max(2, x(r.end) - x(r.start))}" height="12" rx="2" fill="${modelColor(r.model)}"><title>${esc(tip)}</title></rect>`;
+    }
+    const legend = (samples.length ? '<span><i class="ctx-key-line"></i>Context tokens</span>' : '') +
+      (limits.length ? '<span><i class="ctx-key-limit"></i>Model context limit</span>' : '') +
+      (compactions.length ? '<span><i class="ctx-key-compaction"></i>Compaction</span>' : '') +
+      [...new Set(modelRuns.map(r => r.model))].map(m => `<span>${modelCell(m)}</span>`).join('');
+    return '<h3>Context window of the main agent</h3><p class="muted">Recorded conversation context and token limit.' +
+      (modelRuns.length ? ' The band shows the recorded response models.' : '') + '</p>' +
+      `<div class="legend">${legend}</div><div class="chart session-context"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Context window over time">${svg}</svg></div>`;
+  }
+
+  const ROLE_SERIES = [
+    { key: 'user', label: 'User turn', color: 'var(--c1)' },
+    { key: 'agent', label: 'Agent step', color: 'var(--c8)' },
+    { key: 'sub-agent', label: 'Sub-agent', color: 'var(--c2)' },
+    { key: 'compaction', label: 'Compaction', color: 'var(--c5)' },
+    { key: 'other', label: 'Other / not recorded', color: 'var(--muted)' },
+  ];
+
+  function renderSessionModelActivity() {
+    const { models, switches, changes } = sessionView.data;
+    if (!models.length) return;
+    const countRole = (m, key) => key === 'other'
+      ? m.calls - ROLE_SERIES.slice(0, -1).reduce((n, role) => n + (m.roles[role.key] || 0), 0)
+      : m.roles[key] || 0;
+    const roles = ROLE_SERIES.filter(r => models.some(m => countRole(m, r.key)));
+    const hasRoles = roles.some(r => r.key !== 'other');
+    const maxCalls = models.reduce((max, m) => Math.max(max, m.calls), 1);
+    const maxMs = models.reduce((max, m) => Math.max(max, m.medianDurationMs ?? 0, m.medianFirstChunkMs ?? 0), 1);
+    const meter = (value, fraction, color) => `<span class="session-meter-cell"><span class="session-meter">` +
+      `<i style="width:${Math.max(0, Math.min(1, fraction)) * 100}%;background:${color}"></i></span>${esc(value)}</span>`;
+    const columns = [
+      { label: 'Model', html: m => modelCell(m.model) },
+      hasRoles ? { label: 'Calls by role', html: m => `<span class="session-meter-cell"><span class="session-meter" style="width:${20 + 100 * m.calls / maxCalls}px">` +
+        roles.filter(r => countRole(m, r.key)).map(r => `<i title="${esc(`${r.label}: ${fmt(countRole(m, r.key))}`)}" style="flex:${countRole(m, r.key)};background:${r.color}"></i>`).join('') +
+        `</span>${esc(fmt(m.calls))}</span>` } : { label: 'Calls', num: true, value: m => fmt(m.calls) },
+      ...[
+        ['cacheHitRate', 'Prompt cache hit', v => meter(pct(v), v, 'var(--c3)')],
+        ['cacheWriteTokens', 'Cache write tokens', v => esc(fmt(v))],
+        ['medianDurationMs', 'Median call duration', v => meter(ms(v), v / maxMs, 'var(--c1)')],
+        ['medianFirstChunkMs', 'Median time to first token', v => meter(ms(v), v / maxMs, 'var(--c7)')],
+        ['reasoningTokens', 'Reasoning tokens', v => esc(fmt(v))],
+      ].filter(([key]) => models.some(m => m[key] !== undefined)).map(([key, label, html]) => ({
+        label, html: m => m[key] === undefined ? '–' : html(m[key]),
+      })),
+    ];
+    const compare = (title, description, rows, left, key) => {
+      if (!rows.length) return '';
+      return `<h3>${title}</h3><p class="muted">${description}</p><div class="table-wrap">` + tableHtml([
+        { label: 'Time', value: c => clock(c.start ?? c.time) },
+        { label: left, html: c => modelCell(c[key]) },
+        { label: 'Served by', html: c => modelCell(c.served) },
+        { label: 'Cache write tokens', num: true, value: c => recorded(c.cacheWriteTokens) },
+      ], rows.slice(0, sessionView.changes)) + '</div>';
+    };
+    const remaining = Math.max(switches.length, changes.length) - sessionView.changes;
+    $('sessionModelActivity').innerHTML =
+      compare('Model switches', 'Consecutive main-agent calls used different recorded response models.', switches, 'Previous model', 'from') +
+      compare('Calls served by a different model', 'The recorded requested and response models differed. The export does not say why.', changes, 'Requested model', 'requested') +
+      (remaining > 0 ? '<button type="button" class="session-more" data-session-more="changes">Show more model changes</button>' : '') +
+      '<h3>How each model was used</h3>' +
+      (hasRoles ? '<div class="legend">' + roles.map(r => `<span><i style="background:${r.color}"></i>${esc(r.label)}</span>`).join('') + '</div>' : '') +
+      '<div class="table-wrap">' + tableHtml(columns, models, 'session-model-table') + '</div>';
+  }
+
+  function renderSessionTurnTimeline(turns) {
+    const timed = turns.map((turn, index) => ({ turn, index, calls: turn.calls.slice(0, sessionView.calls.get(index) || SESSION_PAGE.calls)
+      .filter(c => Number.isFinite(c.start)) })).filter(({ turn }) => Number.isFinite(turn.start));
+    if (!timed.length) { $('sessionTurnTimeline').innerHTML = ''; return; }
+    let first = Infinity, last = -Infinity;
+    for (const { turn, calls } of timed) for (const r of [turn, ...calls]) {
+      first = Math.min(first, r.start);
+      last = Math.max(last, endOf(r));
+    }
+    const range = Math.max(1000, last - first);
+    const position = t => 100 * (t - first) / range;
+    const tickTime = new Intl.DateTimeFormat(undefined, {
+      ...(new Date(first).toDateString() === new Date(first + range).toDateString() ? {} : { month: 'short', day: 'numeric' }),
+      hour: '2-digit', minute: '2-digit', ...(range < 300e3 ? { second: '2-digit' } : {}),
+      ...(range < 5000 ? { fractionalSecondDigits: 3 } : {}),
+    });
+    const ticks = [0, 0.5, 1].map(f => `<span style="left:${f * 100}%">${esc(tickTime.format(first + f * range))}</span>`).join('');
+    const bar = (r, label, color, duration) => {
+      const left = position(r.start), width = position(endOf(r)) - left;
+      const tip = `${label} · ${clock(r.start)} · ${recorded(r.durationMs, duration)}`;
+      return `<i class="session-time-bar${width ? '' : ' point'}" title="${esc(tip)}" style="left:${left}%;width:${width}%;background:${color}"></i>`;
+    };
+    const models = new Set();
+    const rows = timed.map(({ turn, index, calls }) => {
+      const label = turnLabel(index);
+      const duration = recorded(turn.durationMs, activityDuration), cost = recorded(turn.cost, estimatedCost);
+      const lanes = [];
+      for (const c of calls) {
+        models.add(c.model);
+        const lane = lanes.find(l => l.end <= c.start && l.start !== c.start) || { bars: [] };
+        if (!lane.bars.length) lanes.push(lane);
+        lane.start = c.start;
+        lane.end = endOf(c);
+        lane.bars.push(bar(c, c.model, modelColor(c.model), ms));
+      }
+      const plot = [bar(turn, label, 'var(--muted)', activityDuration), ...lanes.map(l => l.bars.join(''))]
+        .map(lane => `<span class="session-time-lane">${lane}</span>`).join('');
+      const coverage = calls.length < turn.calls.length ? `<span class="muted">${fmt(calls.length)} of ${fmt(turn.calls.length)} model calls charted</span>` : '';
+      return `<button type="button" class="session-turn-row" aria-controls="${turnId(index)}" aria-label="${esc(`Open ${label}. Start: ${clock(turn.start)}. Duration: ${duration}. Estimated cost: ${cost}.`)}">` +
+        `<strong>${esc(label)}</strong><span class="session-time-cell" aria-hidden="true"><span class="session-time-plot">${plot}</span>${coverage}</span>` +
+        `<span>${esc(duration)}</span><span>${esc(cost)}</span></button>`;
+    });
+    $('sessionTurnTimeline').innerHTML = '<div class="legend"><span><i style="background:var(--muted)"></i>Chat turn</span>' +
+      [...models].map(model => `<span>${modelCell(model)}</span>`).join('') + '</div>' +
+      '<div class="session-turn-header muted" aria-hidden="true"><span>Chat turn</span><span class="session-time-axis">' +
+      `<span>Local time</span><span class="session-time-ticks">${ticks}</span></span><span>Duration</span><span>Est. cost</span></div>` + rows.join('');
+  }
+
+  function operationResult(r) {
+    const labels = { stop: 'Stopped', tool_calls: 'Requested tools', length: 'Token limit reached', content_filter: 'Content filtered' };
+    if ([r.error, ...r.finishReasons].some(v => /^(?:canceled|cancelled)(?:error)?$/i.test(v || ''))) return 'Cancelled';
+    if (r.error || r.finishReasons.includes('error')) return 'Failed';
+    if (r.finishReasons.length) return [...new Set(r.finishReasons.map(s => Object.hasOwn(labels, s) ? labels[s] : s))].join(', ');
+    return r.statusCode === 1 ? 'Completed' : 'Not recorded';
+  }
+
+  function renderSessionTurns(open = new Set()) {
+    const { turns, unlinked } = sessionView.data;
+    const shown = turns.slice(0, sessionView.turns);
+    const details = (calls, turn, i) => {
+      const limit = sessionView.calls.get(i) || SESSION_PAGE.calls;
+      const facts = turn ? [
+        ['Result', operationResult(turn)],
+        ['Duration', recorded(turn.durationMs, activityDuration)],
+        ['Tokens in / out', `${recorded(turn.inputTokens)} / ${recorded(turn.outputTokens)}`],
+        ['Estimated cost', recorded(turn.cost, v => `${estimatedCost(v)} · ${credits(v)} AI credits`)],
+        ['Tools used', turn.tools.map(([name, count]) => `${name} ×${fmt(count)}`).join(', ') || '–'],
+      ] : [];
+      const callTable = calls.length ? tableHtml([
+        { label: '#', num: true, value: (_, n) => n + 1 },
+        { label: 'Time', value: c => clock(c.start ?? c.time) },
+        { label: 'Duration', num: true, value: c => ms(c.durationMs) },
+        { label: 'Model', html: c => modelCell(c.model) },
+        { label: 'Requested', value: c => c.requested !== c.model ? c.requested || '–' : '–' },
+        { label: 'Type', value: c => c.requestType || '–' },
+        { label: 'Result', value: operationResult },
+        { label: 'Input', num: true, value: c => recorded(c.inputTokens) },
+        { label: 'Output', num: true, value: c => recorded(c.outputTokens) },
+        { label: 'Cached', num: true, value: c => recorded(c.cacheReadTokens) },
+        { label: 'AI credits', num: true, value: c => recorded(c.nanoAiu, credits) },
+        { label: 'Est. cost', num: true, value: c => recorded(c.nanoAiu, estimatedCost) },
+        { label: 'Error', value: c => c.error || '–' },
+      ], calls.slice(0, limit), 'session-call-table') : window.Charts.none('No model calls recorded');
+      const summary = `${turn && turn.start !== undefined ? `${dateTime(turn.start)} · ` : ''}${fmt(calls.length)} model call(s)`;
+      const more = calls.length > limit ? `<button type="button" class="session-more" data-session-more="${i}">Show more calls (${fmt(calls.length - limit)} remaining)</button>` : '';
+      return `<details class="session-invocation" id="${turnId(i)}"${open.has(turnId(i)) ? ' open' : ''}>` +
+        `<summary><strong>${esc(turn ? turnLabel(i) : 'Unlinked calls')}</strong> <span class="muted">· ${esc(summary)}</span></summary>` +
+        (facts.length ? '<div class="session-facts">' + facts.map(([key, value]) => `<span><span class="muted">${esc(key)}:</span> ${esc(value)}</span>`).join('') + '</div>' : '') +
+        `<div class="table-wrap">${callTable}</div>${more}</details>`;
+    };
+    const more = turns.length > shown.length ? `<button type="button" class="session-more" data-session-more="turns">Show more chat turns (${fmt(turns.length - shown.length)} remaining)</button>` : '';
+    $('sessionTurnDetails').innerHTML = shown.map((turn, i) => details(turn.calls, turn, i)).join('') + more +
+      (unlinked.length ? details(unlinked, undefined, turns.length) : '');
+    renderSessionTurnTimeline(shown);
+  }
+
+  $('sessionTurnTimeline').addEventListener('click', e => {
+    const request = e.target.closest('button[aria-controls]');
+    const details = request && $(request.getAttribute('aria-controls'));
+    if (!details) return;
+    details.open = true;
+    const summary = details.querySelector('summary');
+    summary.focus({ preventScroll: true });
+    summary.scrollIntoView({ block: 'center' });
+  });
+  $('sessionTurnDetails').addEventListener('click', e => {
+    const more = e.target.closest('button[data-session-more]')?.getAttribute('data-session-more');
+    if (!more || !sessionView) return;
+    const index = more === 'turns' ? sessionView.turns : Number(more);
+    const open = new Set([...$('sessionTurnDetails').querySelectorAll('details[open]')].map(d => d.id));
+    if (more === 'turns') sessionView.turns += SESSION_PAGE.turns;
+    else sessionView.calls.set(index, (sessionView.calls.get(index) || SESSION_PAGE.calls) + SESSION_PAGE.calls);
+    renderSessionTurns(open);
+    $(turnId(index))?.querySelector('summary')?.focus();
+  });
+  $('sessionModelActivity').addEventListener('click', e => {
+    if (!sessionView || !e.target.closest('button[data-session-more]')) return;
+    sessionView.changes += SESSION_PAGE.changes;
+    renderSessionModelActivity();
+    $('sessionModelActivity').querySelector('button[data-session-more]')?.focus();
+  });
 
   function activityTimelineLabels(bucketMs, timelineWindow) {
     // Automatic daily and weekly buckets use UTC; the preset windows use local calendar boundaries.

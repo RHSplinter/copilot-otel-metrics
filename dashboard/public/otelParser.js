@@ -1634,6 +1634,190 @@
       : allRecords;
   }
 
+  const sessionModelKey = model => String(model || '').toLowerCase().replace(/(\d)-(?=\d)/g, '$1.');
+  const bySessionTime = (a, b) => (a.start ?? a.time ?? Infinity) - (b.start ?? b.time ?? Infinity);
+  const medianOf = values => {
+    if (!values.length) return undefined;
+    values.sort((a, b) => a - b);
+    const middle = Math.floor(values.length / 2);
+    return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+  };
+
+  function sessionOperation(record, span, a = record.attributes) {
+    let finishReasons = a['gen_ai.response.finish_reasons'];
+    if (typeof finishReasons === 'string') {
+      try { finishReasons = JSON.parse(finishReasons); } catch (_) { finishReasons = [finishReasons]; }
+    }
+    return {
+      start: span?.start, time: record.time, durationMs: span?.durationMs,
+      inputTokens: optNum(a[IN_TOK]), outputTokens: optNum(a[OUT_TOK]),
+      nanoAiu: optNum(record.attributes['github.copilot.nano_aiu']),
+      finishReasons: Array.isArray(finishReasons) ? finishReasons.map(String) : [],
+      error: a['error.type'] || (span?.status?.code === 2 ? span.status.message || 'error' : undefined),
+      statusCode: span?.status?.code,
+    };
+  }
+
+  /** OTel-backed detail for a single selected session, independent of aggregate analysis and Fusion detection. */
+  function analyzeSessionDetails(allRecords, sessionId) {
+    if (!sessionId || sessionId === NO_SESSION_ID) return undefined;
+    const records = analysisRecords(allRecords, { sessionId });
+    const spanKey = (trace, span) => trace && span ? `${trace}/${span}` : undefined;
+    const byKey = new Map(), spans = [], events = [];
+    for (const r of records) {
+      if (r.kind === 'log' && r.name === 'gen_ai.client.inference.operation.details') events.push(r);
+      if (r.kind !== 'span') continue;
+      const key = spanKey(r.traceId, r.spanId);
+      if (key && byKey.has(key)) continue;
+      if (key) byKey.set(key, r);
+      spans.push(r);
+    }
+    const parentOf = span => byKey.get(spanKey(span.traceId, span.parentSpanId));
+    const owner = new Map();
+    const invocationOf = span => {
+      const path = new Set();
+      while (span) {
+        if (isInvoke(span)) break;
+        if (owner.has(span)) { span = owner.get(span); break; }
+        if (path.has(span)) { span = undefined; break; }
+        path.add(span);
+        span = parentOf(span);
+      }
+      for (const child of path) owner.set(child, span);
+      return span;
+    };
+    const isRoot = invocation => {
+      const seen = new Set();
+      for (let span = invocation; span && !seen.has(span); span = parentOf(span)) {
+        if (span !== invocation && isInvoke(span)) return false;
+        if (!span.parentSpanId) return true;
+        seen.add(span);
+      }
+      return false;
+    };
+
+    const groups = new Map();
+    const groupFor = invocation => {
+      if (!groups.has(invocation)) groups.set(invocation, {
+        invocation, main: !!invocation && isRoot(invocation), spans: [], events: [], calls: [], tools: new Map(),
+      });
+      return groups.get(invocation);
+    };
+    const eventServices = new Set(events.map(e => serviceKey(e.resource)));
+    const concrete = s => s?.attributes[OP] === 'chat' && !isAutoPlaceholder(s);
+    const addCall = (group, r, span) => {
+      const a = span && span !== r ? { ...span.attributes, ...r.attributes } : r.attributes;
+      const requestType = a['github.copilot.request.type'];
+      const firstChunk = optNum(a['gen_ai.response.time_to_first_chunk']);
+      group.calls.push({
+        ...sessionOperation(r, span, a),
+        model: llmModel(a) || 'unknown', requested: a[MODEL_REQ], served: a[MODEL_RES],
+        requestType, role: requestType === 'compaction' ? 'compaction' : a['github.copilot.initiator'],
+        cacheReadTokens: optNum(a['gen_ai.usage.cache_read.input_tokens']),
+        cacheWriteTokens: optNum(a['gen_ai.usage.cache_write.input_tokens']),
+        reasoningTokens: optNum(a['gen_ai.usage.reasoning.output_tokens']),
+        firstChunkMs: firstChunk === undefined ? undefined : firstChunk * 1000,
+      });
+    };
+
+    const points = [], attempts = new Map();
+    let resolveName;
+    for (const s of spans) {
+      const group = groupFor(invocationOf(s));
+      const preferEvents = eventServices.has(serviceKey(s.resource));
+      // Keep trace links for costs, but don't fall back to span credits if this service reports inference events.
+      group.spans.push(preferEvents && concrete(s) && hasValue(s.attributes['github.copilot.nano_aiu'])
+        ? { ...s, attributes: { ...s.attributes, 'github.copilot.nano_aiu': undefined } }
+        : s);
+      if (concrete(s) && !preferEvents) addCall(group, s, s);
+      if (group.invocation && s.attributes[OP] === 'execute_tool') {
+        resolveName ||= createNameResolver(allRecords);
+        const name = toolDisplayName(s.attributes[TOOL] || s.name, resolveName);
+        group.tools.set(name, (group.tools.get(name) || 0) + 1);
+      }
+      if (!group.main || s.attributes['github.copilot.initiator'] === 'sub-agent') continue;
+      for (const e of s.events) {
+        if (!isObject(e) || !isObject(e.attributes)) continue;
+        const t = toMs(e.time);
+        if (t === undefined) continue;
+        const a = e.attributes;
+        if (e.name === 'github.copilot.session.usage_info') {
+          const tokens = optNum(a['github.copilot.current_tokens']);
+          const limit = optNum(a['github.copilot.token_limit']);
+          if (tokens !== undefined || limit !== undefined) points.push({ t, tokens, limit, messages: optNum(a['github.copilot.messages_length']) });
+        } else if (e.name === 'github.copilot.session.compaction_start' || e.name === 'github.copilot.session.compaction_complete') {
+          const attempt = a['github.copilot.compaction.attempt_id'];
+          const key = hasValue(attempt) ? `${serviceKey(s.resource)}\0${attempt}` : e;
+          const c = attempts.get(key) || {};
+          if (e.name.endsWith('_start')) Object.assign(c, { start: t, model: a[MODEL_REQ] });
+          else Object.assign(c, { end: t, preTokens: optNum(a['github.copilot.pre_tokens']),
+            postTokens: optNum(a['github.copilot.post_tokens']), messagesRemoved: optNum(a['github.copilot.messages_removed']),
+            success: a['github.copilot.success'] });
+          attempts.set(key, c);
+        }
+      }
+    }
+    for (const e of events) {
+      const span = byKey.get(spanKey(e.traceId, e.spanId));
+      const group = groupFor(invocationOf(span));
+      group.events.push(e);
+      addCall(group, e, concrete(span) ? span : undefined);
+    }
+
+    const selected = [...groups.values()].filter(g => g.invocation || g.calls.length);
+    const turns = selected.filter(g => g.invocation).map(g => ({
+      ...sessionOperation(g.invocation, g.invocation),
+      calls: g.calls.sort(bySessionTime),
+      cost: sessionCost(g.spans, g.events),
+      tools: [...g.tools].sort((a, b) => b[1] - a[1]),
+    })).sort(bySessionTime);
+    const unlinked = groups.get(undefined)?.calls.sort(bySessionTime) || [];
+    const models = new Map(), changes = [], modelRuns = [], mainCalls = [];
+    for (const g of selected) for (const call of g.calls) {
+      const key = sessionModelKey(call.model);
+      const m = models.get(key) || { model: call.model, calls: 0, roles: Object.create(null),
+        durations: [], firstChunks: [], cachedInput: 0, cacheableInput: 0 };
+      m.calls++;
+      inc(m.roles, call.role || 'unknown');
+      if (Number.isFinite(call.durationMs) && call.durationMs >= 0) m.durations.push(call.durationMs);
+      if (call.firstChunkMs !== undefined) m.firstChunks.push(call.firstChunkMs);
+      if (call.inputTokens > 0 && call.cacheReadTokens !== undefined) {
+        m.cachedInput += call.cacheReadTokens;
+        m.cacheableInput += call.inputTokens;
+      }
+      for (const field of ['inputTokens', 'outputTokens', 'nanoAiu', 'cacheWriteTokens', 'reasoningTokens']) {
+        m[field] = addOpt(m[field], call[field]);
+      }
+      models.set(key, m);
+      if (call.requested && call.served && sessionModelKey(call.requested) !== sessionModelKey(call.served)) changes.push(call);
+      if (g.main && call.start !== undefined && call.role !== 'sub-agent' && call.role !== 'compaction') mainCalls.push(call);
+    }
+    const switches = [];
+    let previous;
+    for (const call of mainCalls.sort(bySessionTime)) {
+      if (previous?.served && call.served && sessionModelKey(previous.served) !== sessionModelKey(call.served)) {
+        switches.push({ ...call, from: previous.served });
+      }
+      if (call.served) {
+        const end = call.start + Math.max(0, call.durationMs ?? 0);
+        const run = modelRuns.at(-1);
+        if (run && sessionModelKey(previous?.served) === sessionModelKey(call.served)) {
+          run.end = Math.max(run.end, end);
+          run.calls++;
+        } else modelRuns.push({ model: call.served, start: call.start, end, calls: 1 });
+      }
+      previous = call;
+    }
+    return {
+      models: [...models.values()].map(({ durations, firstChunks, cachedInput, cacheableInput, ...model }) => ({
+        ...model, medianDurationMs: medianOf(durations), medianFirstChunkMs: medianOf(firstChunks),
+        cacheHitRate: cacheableInput ? Math.min(1, cachedInput / cacheableInput) : undefined,
+      })).sort((a, b) => b.calls - a.calls),
+      turns, unlinked, switches, changes: changes.sort(bySessionTime),
+      context: { points: points.sort((a, b) => a.t - b.t), compactions: [...attempts.values()], modelRuns },
+    };
+  }
+
   function analyzeInventoryRecords(records, aggregated) {
     const logs = records.filter(r => r.kind === 'log');
     const spans = records.filter(r => r.kind === 'span');
@@ -2080,5 +2264,5 @@
     return Number.isFinite(start) ? { start, end } : undefined;
   }
 
-  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeInventory, analyzeJsonl, listSessions, NO_SESSION_ID, sessionResolver, analyzeCost, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel, countDistribution, recordTimeRange, timelineBucketIndex };
+  return { parseJsonl, parseJsonlStream, exportSessionJsonl, normalizeObject, aggregateMetrics, analyze, analyzeInventory, analyzeJsonl, analyzeSessionDetails, listSessions, NO_SESSION_ID, sessionResolver, analyzeCost, isAutoPlaceholder, fusionEvidence, toMs, resourceAttributes, serviceKey, sha256Hex, isNesModel, countDistribution, recordTimeRange, timelineBucketIndex };
 });

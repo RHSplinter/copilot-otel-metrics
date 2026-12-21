@@ -210,6 +210,21 @@ extensions. Unresolved names are shown as a short hash.
 When a file contains both VS Code events and spans for the same service, only events are counted for LLM calls and
 tools (to avoid double counting); services that emit only spans (the CLI) are counted from spans.
 
+**Session details.** This card appears for an individual session, even if its export has no model calls. The
+session ID and download are always available. Per-model tokens and AI credits use recorded calls only; missing
+values are not zero, and invocation-level credits are not assigned to a model.
+
+The timeline calls each `invoke_agent` group a **Chat turn**. This does not reconstruct user-message boundaries.
+Calls and tools link to their nearest invocation by trace ID and span ancestry. Re-exported spans with the same
+trace and span ID are counted once. Inference events use a matching concrete `chat` span for timeline timing;
+untimed or unlinked calls stay in the details without a timeline bar. A turn's estimate prefers its recorded
+invocation credits over linked call credits. Turn estimates are not additive with session totals or nested estimates.
+
+The main-agent chart uses `github.copilot.session.usage_info` span events (`current_tokens`, `token_limit`) and
+recorded compaction events. The model band uses recorded response models. Model usage shows role, cache usage,
+and timing when those fields are present. A change in the recorded response model, or a difference between the
+requested and response models, does not identify a routing decision or explain why it happened.
+
 **Tool calls per agent turn.** The histogram uses VS Code turn events where available, preferring tool span starts
 over tool-call logs in the same trace and falling back to the event's `tool_call_count` without attributable tools.
 For CLI, Copilot app, and agent-host traces without turn events, it groups spans by their shared `invoke_agent`
@@ -256,7 +271,7 @@ can also exclude separately exported background compaction.
 
 | Evidence | Harness | Result |
 |---|---|---|
-| `chat auto` span: `gen_ai.request.model=auto`, explicitly recorded zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion badge under Sessions by client |
+| `chat auto` span: `gen_ai.request.model=auto`, explicitly recorded zero duration, no `gen_ai.usage.*`, no `gen_ai.response.model` | `service.name=github-copilot` (CLI/app) | `[Fusion]` and the Copilot Fusion badge in Session details |
 | `gen_ai.request.model` / `gen_ai.response.model` = `hydrafusion` / `hydrafusion-max` (retired) | any | `[Fusion]` plus `[HydraFusion (legacy)]` / `[HydraFusion Max (legacy)]`, historical exports only |
 | Other `auto` requests (e.g. non-zero duration) | any | not tagged |
 | Model handoffs within an invocation, several models in a session, `model_resolution` timing, prompt text, metrics | any | not evidence; never tag |
