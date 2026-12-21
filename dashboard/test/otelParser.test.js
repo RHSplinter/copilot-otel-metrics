@@ -677,6 +677,36 @@ const autoSpan = (id, parent, at, turn, trace = 't1', res = CLI) => otelSpan({ t
 const invoke = (id, at, conv, trace = 't1', attrs = {}) => otelSpan({ trace, id, name: 'invoke_agent copilot', at, ms: 60000,
   attrs: Object.assign({ 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.conversation.id': conv, 'gen_ai.usage.input_tokens': 999 }, attrs) });
 
+test('session details link recorded calls without double-counting event/span pairs or including other sessions', () => {
+  const parent = invoke('root', 0, 'details', 't1', { 'github.copilot.nano_aiu': 4e9 });
+  const context = (at, tokens) => ({ name: 'github.copilot.session.usage_info', time: [1791969000 + at, 0],
+    attributes: { 'github.copilot.current_tokens': tokens, 'github.copilot.token_limit': 100000 } });
+  parent.events = [context(0, 0), context(3, 250)];
+  const nested = { ...invoke('nested', 2, 'details'), parentSpanId: 'root', events: [context(2, 1000)] };
+  const call = chat('matched', 'root', 1, 'recorded', { 'github.copilot.initiator': 'user',
+    'gen_ai.response.model': 'served', 'github.copilot.nano_aiu': 9e9, 'gen_ai.response.time_to_first_chunk': 0.4 });
+  const event = (id, model, time, attrs = {}) => ({ ...sdkLog('gen_ai.client.inference.operation.details',
+    { 'gen_ai.request.model': model, 'gen_ai.response.model': model, ...attrs }, 1791969000 + time),
+  resource: { attributes: CLI }, spanContext: { traceId: 't1', spanId: id } });
+  const records = P.parseJsonl([
+    call, { ...call }, autoSpan('marker', 'root', 1, '0'), parent, nested,
+    event('matched', 'recorded', 2, { 'gen_ai.response.model': 'served', 'github.copilot.nano_aiu': 0 }),
+    event('nested', 'nested-model', 3),
+    event('missing', 'unlinked-model', 4),
+    { ...chat('foreign-call', 'root', 0, 'foreign'), traceId: 't2' }, invoke('root', 0, 'other', 't2'),
+  ].map(r => JSON.stringify(r)).join('\n')).records;
+  const detail = P.analyzeSessionDetails(records, 'details');
+  assert.deepEqual(detail.turns.map(t => [t.calls.length, t.cost]), [[1, 4e9], [1, undefined]]);
+  assert.deepEqual(detail.unlinked.map(c => [c.model, c.start]), [['unlinked-model', undefined]]);
+  assert.deepEqual(detail.turns.map(t => t.calls.map(c => c.start)), [[1791969001000], [undefined]]);
+  assert.deepEqual(detail.models.map(m => [m.model, m.nanoAiu]), [['served', 0], ['nested-model', undefined], ['unlinked-model', undefined]]);
+  assert.equal(detail.models[0].medianFirstChunkMs, 400);
+  assert.deepEqual(detail.context.points.map(p => p.tokens), [0, 250]);
+  assert.deepEqual(detail.context.modelRuns.map(r => r.model), ['served']);
+  assert.deepEqual(detail.changes.map(c => [c.requested, c.served]), [['recorded', 'served']]);
+  assert.equal(P.analyzeSessionDetails(records, P.NO_SESSION_ID), undefined);
+});
+
 test('identifies each client per session, including VS Code Agent Host, GitHub Copilot App, and CLI', () => {
   const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
   const custom = Object.assign({}, CLI, { 'service.namespace': 'terminal' });

@@ -235,11 +235,13 @@ test('session controls appear with data and downloads contain only the selected 
   assert.match(ui.get('source').textContent, /^sessions\.jsonl · /);
   assert.doesNotMatch(ui.get('source').textContent, /\(local file\)/);
   assert.equal(ui.get('sessionControls').hidden, false);
+  assert.equal(ui.get('sessionDetails').hidden, true);
   assert.equal(ui.get('downloadSession').hidden, true);
   ui.get('sessionFilter').value = 'one';
   await ui.get('sessionFilter').change();
   assert.equal(ui.get('downloadSession').hidden, false);
-  assert.equal(ui.get('sessionInfo').hidden, false, 'sessions without model calls can still be downloaded');
+  assert.equal(ui.get('sessionDetails').hidden, false, 'sessions without model calls can still be downloaded');
+  assert.equal(ui.get('sessionDetailsEmpty').hidden, false);
   await ui.get('downloadSession').click();
   assert.equal(ui.get('downloadSession').disabled, false);
   assert.equal(ui.downloads.length, 1);
@@ -250,6 +252,7 @@ test('session controls appear with data and downloads contain only the selected 
   assert.equal(exported.records[0].resource['session.id'], 'one');
   ui.get('sessionFilter').value = parser.NO_SESSION_ID;
   await ui.get('sessionFilter').change();
+  assert.equal(ui.get('sessionDetails').hidden, true);
   assert.equal(ui.get('downloadSession').hidden, true);
   ui.get('sessionFilter').value = '';
   await ui.get('sessionFilter').change();
@@ -1331,6 +1334,8 @@ test('Next Edit Suggestions models are shown in their own card, not in the model
 });
 
 test('Fusion is only a session indicator and costs follow the session filter', async () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  assert.match(html, /<h2>Session details <span[^>]*id="fusionBadge"[^>]*>Copilot Fusion<\/span><\/h2>/);
   const res = { attributes: { 'service.name': 'github-copilot' } };
   const span = (id, parent, sec, attrs, ms = 1000, trace = 't1') => JSON.stringify({ type: 'span', traceId: trace, spanId: id, parentSpanId: parent,
     name: `chat ${attrs['gen_ai.request.model']}`, startTime: [1791969000 + sec, 0], endTime: [1791969000 + sec + ms / 1000, 0], attributes: attrs, resource: res });
@@ -1362,6 +1367,59 @@ test('Fusion is only a session indicator and costs follow the session filter', a
   await sel.change();
   assert.equal(ui.get('fusionBadge').hidden, true);
   assert.match(ui.get('kpis').innerHTML, /Session est\. cost<\/div><div class="value">-<\/div>/);
+});
+
+test('restores OTel session details and clears charts on session changes', async () => {
+  const resource = { attributes: { 'service.name': 'github-copilot' } };
+  const span = (id, parentSpanId, traceId, name, start, end, attributes, events) => ({
+    type: 'span', spanId: id, parentSpanId, traceId, name, resource, attributes, events,
+    startTime: [1791969000 + start, 0], endTime: [1791969000 + end, 0],
+  });
+  const calls = [
+    span('second-call', 'second', 't', 'chat', 8, 9, { 'gen_ai.operation.name': 'chat',
+      'gen_ai.request.model': 'model <two>', 'gen_ai.response.model': 'model <two>' }),
+    span('second', undefined, 't', 'invoke_agent', 7, 10, { 'gen_ai.operation.name': 'invoke_agent' }),
+    span('first-call', 'first', 't', 'chat', 1, 2, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'model-one',
+      'gen_ai.response.model': 'model-one', 'github.copilot.initiator': 'user', 'gen_ai.usage.input_tokens': 180,
+      'gen_ai.usage.output_tokens': 11, 'github.copilot.nano_aiu': 0, 'gen_ai.response.time_to_first_chunk': 0.47 }),
+    span('first', undefined, 't', 'invoke_agent', 0, 3, { 'gen_ai.operation.name': 'invoke_agent',
+      'gen_ai.conversation.id': 'plain', 'github.copilot.nano_aiu': 3e9 }, [
+      { name: 'github.copilot.session.usage_info', time: [1791969001, 0],
+        attributes: { 'github.copilot.current_tokens': 180, 'github.copilot.token_limit': 900000 } },
+    ]),
+    span('sparse', undefined, 't2', 'session.first_turn', 0, 1, { 'gen_ai.conversation.id': 'sparse' }),
+  ];
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('details.jsonl', calls.map(r => JSON.stringify(r)).join('\n')));
+  const sel = ui.get('sessionFilter');
+  sel.value = 'plain';
+  await sel.change();
+  assert.equal(ui.get('sessionDetails').hidden, false);
+  assert.equal(ui.get('fusionBadge').hidden, true);
+  assert.equal(ui.get('sessionIdValue').textContent, 'plain');
+  assert.equal(ui.get('sessionUsageTitle').textContent, 'Tokens and AI credits per model');
+  assert.match(ui.get('sessionModelUsage').innerHTML, /180 in.*11 out.*0 credits/);
+  assert.match(ui.get('sessionContext').innerHTML, /Context window of the main agent.*ctx-limit/);
+  assert.match(ui.get('sessionModelActivity').innerHTML, /Model switches.*model &lt;two&gt;.*How each model was used.*Median time to first token.*470 ms/);
+  assert.match(ui.get('sessionTurnTimeline').innerHTML, /aria-controls="session-turn-1".*\$0\.03.*aria-controls="session-turn-2"/);
+  assert.match(ui.get('sessionTurnDetails').innerHTML, /id="session-turn-1".*model-one.*id="session-turn-2".*model &lt;two&gt;/);
+  assert.doesNotMatch(ui.get('sessionTurnDetails').innerHTML, /<two>/);
+
+  const summary = { focus() { this.focused = true; }, scrollIntoView() { this.scrolled = true; } };
+  const firstTurn = ui.get('session-turn-1');
+  firstTurn.querySelector = () => summary;
+  ui.get('sessionTurnTimeline').click({ target: { closest: () => ({ getAttribute: () => 'session-turn-1' }) } });
+  assert.equal(firstTurn.open, true);
+  assert.equal(summary.focused, true);
+
+  sel.value = 'sparse';
+  await sel.change();
+  assert.equal(ui.get('sessionDetails').hidden, false);
+  assert.equal(ui.get('downloadSession').hidden, false);
+  assert.equal(ui.get('sessionDetailsEmpty').hidden, false);
+  for (const id of ['sessionModelUsage', 'sessionContext', 'sessionModelActivity', 'sessionTurnTimeline', 'sessionTurnDetails']) {
+    assert.equal(ui.get(id).innerHTML, '');
+  }
 });
 
 test('shows tool calls per turn for sessions with and without turn boundaries', async () => {

@@ -68,10 +68,13 @@ fit in memory.
   details. See the [data schema](../docs/otel-data-schema.md) for what is available and how records are interpreted.
 - Startup-only sessions are omitted from the selector, the **Sessions** counter, and **Sessions by client**. Their
   telemetry is still included in the **All sessions** analysis.
-- **Sessions by client** shows the selected session ID. The **Copilot Fusion** badge and `[Fusion]` tag indicate
+- **Session details** shows the selected session ID, recorded tokens and credits by model, main-agent context,
+  model usage and timing, and a timeline with expandable chat turns. Sections depend on the OTel fields present;
+  the card works for sessions with or without a Fusion tag.
+- The **Copilot Fusion** badge in **Session details** and `[Fusion]` dropdown tag are heuristics indicating
   that the export contains the CLI/app Fusion signature or a retired `hydrafusion` or `hydrafusion-max` model name.
   They do not identify routing decisions or which model's answer was accepted.
-- Select a specific session and choose **Download session** to save its OTel events, spans and metric points as JSONL.
+- Select a specific session and choose **Download session** in **Session details** to save its OTel events, spans and metric points as JSONL.
   The download uses the already-loaded snapshot, so changes to the source file do not affect it, and can be reopened in
   the dashboard. It contains SDK-style records with the fields retained by the dashboard, not original exporter envelopes,
   histogram buckets, exemplars or earlier snapshots of cumulative metrics. Unassigned telemetry, including CLI metrics aggregated across sessions, is excluded
