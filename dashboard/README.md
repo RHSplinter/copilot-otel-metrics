@@ -77,10 +77,10 @@ fit in memory.
   The context and chat-turn charts compress idle gaps of at least one hour behind a `//` marker. Only gaps that
   continue into a later local date get time labels on their edges. Every active period uses the same time scale, so
   bar lengths are comparable across breaks, and the model band shows only recorded call intervals. Time labels share
-  one row and show the local date and time (`hh:mm`) at the session start and end and on both edges of each break
-  (an end time on the same date as its period's start shows only `hh:mm`);
-  a label that would overlap another is omitted, and every break is listed below the chart with its duration in days,
-  hours, and minutes. For sessions spanning multiple local dates, both charts and the model activity tables
+  one row: the session start and end, plus both edges of breaks into a later date, show the local date and time
+  (`hh:mm`); an end time on the same date as its period's start shows only `hh:mm`. Same-day breaks show only the
+  `//` marker, a label that would overlap another is omitted, and every break is listed below the chart with its
+  duration in days, hours, and minutes. For sessions spanning multiple local dates, both charts and the model activity tables
   include dates with their local times.
 - The **Copilot Fusion** badge in **Session details** and `[Fusion]` dropdown tag are heuristics indicating
   that the export contains the CLI/app Fusion signature or a retired `hydrafusion` or `hydrafusion-max` model name.
