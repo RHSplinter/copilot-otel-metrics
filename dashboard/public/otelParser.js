@@ -1913,8 +1913,7 @@
       t.value = mergeValue(t.value, a.value, a.type);
     }
 
-    // --- LLM usage (prefer per-call events, then spans, then aggregate metrics). Services that emit events also emit
-    // spans for the same calls, so spans are only used for services without events (e.g. Copilot CLI next to VS Code).
+    // --- LLM usage (prefer per-call events, then spans, then aggregate metrics, per service).
     const serviceOf = r => serviceKey(r.resource);
     const { callRecords } = opts;
     const includeCall = r => !callRecords || callRecords.has(r);
@@ -1957,11 +1956,11 @@
       if (Array.isArray(fr)) for (const r of fr) inc(finishReasons, r);
     }
     const metricTokenAmount = value => num(isObject(value) ? value.sum : value);
-    if (llmSource === 'metrics') {
+    if (!callRecords || llmSource === 'metrics') {
       const legacyTokens = new Set();
       const countedModels = new Set();
       for (const a of aggregated) {
-        if (a.name !== 'gen_ai.client.token.usage') continue;
+        if (a.name !== 'gen_ai.client.token.usage' || llmRecordServices.has(a.service)) continue;
         const model = llmModel(a.attributes) || 'unknown';
         const m = modelEntry(model);
         const sum = metricTokenAmount(a.value);
@@ -1977,6 +1976,7 @@
         }
       }
       for (const a of aggregated) {
+        if (llmRecordServices.has(a.service)) continue;
         const model = llmModel(a.attributes) || 'unknown';
         if (a.name === INFERENCE_INPUT || a.name === INFERENCE_OUTPUT) {
           const output = a.name === INFERENCE_OUTPUT;
@@ -2011,9 +2011,11 @@
         metricCacheReadTokens.set(key, (metricCacheReadTokens.get(key) || 0) + metricTokenAmount(a.value));
       }
     }
+    let hasAggregateCacheUsage = false;
     for (const [key, tokens] of metricCacheReadTokens) {
       const input = metricInputTokens.get(key);
       if (input > 0) {
+        hasAggregateCacheUsage = true;
         cacheReadTokens += tokens;
         cacheableInputTokens += input;
       }
@@ -2073,7 +2075,7 @@
       };
     }).sort((a, b) => b.calls - a.calls);
 
-    const usageCalls = llmItems.length || Object.values(byModel).reduce((s, m) => s + m.calls, 0);
+    const usageCalls = Object.values(byModel).reduce((s, m) => s + m.calls, 0);
     const llmCalls = usageCalls + latency.reduce((s, l) => s + (l.fallbackCalls ?? 0), 0);
 
     // --- timeline
@@ -2295,6 +2297,7 @@
         cacheReadTokens,
         cacheableInputTokens,
         cacheReadCalls,
+        hasAggregateCacheUsage,
         finishReasons,
         errors: llmErrors,
         latency,

@@ -795,8 +795,8 @@ test('keeps CLI chat-span latency next to VS Code duration/TTFT metrics (fallbac
 });
 
 test('aggregates cached input and first-response coverage across call and metric sources', () => {
-  const metric = (name, value, attributes, unit = 'tokens') => ({
-    type: 'metric', name, unit, resource: { attributes: CLI },
+  const metric = (name, value, attributes, unit = 'tokens', res = CLI) => ({
+    type: 'metric', name, unit, resource: { attributes: res },
     dataPoints: [{ attributes, startTime: [1791969000, 0], endTime: [1791969100, 0], value }],
   });
   const attributes = { 'gen_ai.request.model': 'gpt-4o' };
@@ -814,11 +814,19 @@ test('aggregates cached input and first-response coverage across call and metric
     metric('gen_ai.client.inference.usage.cache_read.input_tokens', 25, { 'gen_ai.request.model': 'gpt-4.1' }),
     metric('gen_ai.client.token.usage', { count: 1, sum: 50, max: 50 },
       { 'gen_ai.request.model': 'gpt-4.1', 'gen_ai.token.type': 'input' }),
+    metric('gen_ai.client.inference.usage.output_tokens', 30, attributes),
+    metric('gen_ai.client.inference.usage.input_tokens', 100, { 'gen_ai.request.model': 'claude' }, 'tokens', VSCODE),
+    metric('gen_ai.client.inference.operation.input_tokens', { count: 1, sum: 100 },
+      { 'gen_ai.request.model': 'claude' }, 'tokens', VSCODE),
   ];
   const a = P.analyzeJsonl(lines.map(JSON.stringify).join('\n'));
+  assert.deepEqual([a.summary.inputTokens, a.summary.outputTokens, a.summary.llmCalls], [450, 30, 4]);
+  assert.deepEqual(a.llm.byModel.map(m => [m.model, m.calls, m.inputTokens]),
+    [['gpt-4o', 2, 300], ['claude', 1, 100], ['gpt-4.1', 1, 50]]);
   assert.equal(a.llm.cacheReadTokens, 315);
   assert.equal(a.llm.cacheableInputTokens, 450);
   assert.equal(a.llm.cacheReadCalls, 1, 'aggregate metrics do not claim per-call coverage');
+  assert.equal(a.llm.hasAggregateCacheUsage, true);
   const gpt4oLatency = a.llm.latency.find(l => l.model === 'gpt-4o');
   assert.equal(gpt4oLatency.ttftCount, 2);
   assert.equal(gpt4oLatency.avgTtftS, 2);

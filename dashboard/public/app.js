@@ -447,7 +447,8 @@
     const cacheReadRate = cacheableInputTokens > 0 ? Math.min(1, cacheReadTokens / cacheableInputTokens) : undefined;
     const cacheDetail = cacheReadRate === undefined ? '' :
       `${fmt(cacheReadTokens)} / ${fmt(cacheableInputTokens)} input tokens` +
-      (a.llm.cacheReadCalls ? ` · ${fmt(a.llm.cacheReadCalls)} calls reported` : ' · aggregate metrics');
+      (a.llm.cacheReadCalls ? ` · ${fmt(a.llm.cacheReadCalls)} calls reported` : '') +
+      (a.llm.hasAggregateCacheUsage ? ' · aggregate metrics' : '');
     const cost = s.cost;
     const costValue = cost === undefined ? '-' : estimatedCost(cost);
     const costDetail = cost === undefined ? '' : `${credits(cost)} AI credits`;
