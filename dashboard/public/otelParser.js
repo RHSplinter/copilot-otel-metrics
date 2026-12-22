@@ -716,6 +716,8 @@
   const IN_TOK = 'gen_ai.usage.input_tokens';
   const OUT_TOK = 'gen_ai.usage.output_tokens';
   const CACHE_READ = 'gen_ai.usage.cache_read.input_tokens';
+  const INFERENCE_INPUT = 'gen_ai.client.inference.usage.input_tokens';
+  const INFERENCE_OUTPUT = 'gen_ai.client.inference.usage.output_tokens';
   const TOOL = 'gen_ai.tool.name';
 
   function inc(map, key, by) {
@@ -1954,33 +1956,55 @@
       if (typeof fr === 'string') { try { fr = JSON.parse(fr); } catch (_) { fr = [fr]; } }
       if (Array.isArray(fr)) for (const r of fr) inc(finishReasons, r);
     }
+    const metricTokenAmount = value => num(isObject(value) ? value.sum : value);
     if (llmSource === 'metrics') {
+      const legacyTokens = new Set();
+      const countedModels = new Set();
       for (const a of aggregated) {
         if (a.name !== 'gen_ai.client.token.usage') continue;
-        const m = modelEntry(llmModel(a.attributes) || 'unknown');
-        const sum = num(a.value && a.value.sum);
-        if (a.attributes['gen_ai.token.type'] === 'output') { m.outputTokens += sum; outTok += sum; }
+        const model = llmModel(a.attributes) || 'unknown';
+        const m = modelEntry(model);
+        const sum = metricTokenAmount(a.value);
+        const output = a.attributes['gen_ai.token.type'] === 'output';
+        legacyTokens.add(`${a.service}\0${model}\0${output}`);
+        if (output) { m.outputTokens += sum; outTok += sum; }
         else {
           m.inputTokens += sum; inTok += sum;
-          if (!callRecords) {
-            const calls = num(a.value && a.value.count);
-            m.calls += calls;
-            if (m.nes && calls > 0) markCountedNesModels(a.attributes);
-          }
+          const calls = callRecords ? 0 : num(a.value?.count);
+          m.calls += calls;
+          if (calls > 0) countedModels.add(`${a.service}\0${model}`);
+          if (m.nes && calls > 0) markCountedNesModels(a.attributes);
+        }
+      }
+      for (const a of aggregated) {
+        const model = llmModel(a.attributes) || 'unknown';
+        if (a.name === INFERENCE_INPUT || a.name === INFERENCE_OUTPUT) {
+          const output = a.name === INFERENCE_OUTPUT;
+          if (legacyTokens.has(`${a.service}\0${model}\0${output}`)) continue;
+          const m = modelEntry(model);
+          const sum = metricTokenAmount(a.value);
+          if (output) { m.outputTokens += sum; outTok += sum; }
+          else { m.inputTokens += sum; inTok += sum; }
+        } else if (!callRecords && a.name === 'gen_ai.client.inference.operation.input_tokens' &&
+          !countedModels.has(`${a.service}\0${model}`)) {
+          const calls = num(a.value?.count);
+          if (!calls) continue;
+          const m = modelEntry(model);
+          m.calls += calls;
+          if (m.nes) markCountedNesModels(a.attributes);
         }
       }
     }
-    const metricTokenAmount = value => num(isObject(value) ? value.sum : value);
     const metricInputTokens = new Map();
     const metricCacheReadTokens = new Map();
     const metricKey = a => `${a.service || ''}\0${llmModel(a.attributes) || 'unknown'}`;
     const hasInferenceInputMetrics = new Set(aggregated
-      .filter(a => a.name === 'gen_ai.client.inference.usage.input_tokens')
+      .filter(a => a.name === INFERENCE_INPUT)
       .map(metricKey));
     for (const a of aggregated) {
       if (llmRecordServices.has(a.service)) continue;
       const key = metricKey(a);
-      if (a.name === 'gen_ai.client.inference.usage.input_tokens' ||
+      if (a.name === INFERENCE_INPUT ||
         (a.name === 'gen_ai.client.token.usage' && a.attributes['gen_ai.token.type'] !== 'output' && !hasInferenceInputMetrics.has(key))) {
         metricInputTokens.set(key, (metricInputTokens.get(key) || 0) + metricTokenAmount(a.value));
       } else if (a.name === 'gen_ai.client.inference.usage.cache_read.input_tokens') {

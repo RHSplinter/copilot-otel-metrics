@@ -454,7 +454,7 @@
     $('kpis').innerHTML = [
       kpi(!$('sessionFilter').value ? 'Overall est. cost' : $('sessionFilter').value === window.CopilotOtel.NO_SESSION_ID
         ? 'Unattributed est. cost' : 'Session est. cost', costValue, costDetail),
-      kpi('LLM calls', fmt(s.llmCalls), modelCountLabel(a.llm)),
+      kpi('LLM calls', !s.llmCalls && (s.inputTokens || s.outputTokens) ? '–' : fmt(s.llmCalls), modelCountLabel(a.llm)),
       kpi('Input / output tokens', `${fmt(s.inputTokens)} / ${fmt(s.outputTokens)}`,
         usageCalls ? `${fmt(s.inputTokens / usageCalls, 0)} / ${fmt(s.outputTokens / usageCalls, 0)} per call` : ''),
       kpi('Cached input', pct(cacheReadRate), cacheDetail),

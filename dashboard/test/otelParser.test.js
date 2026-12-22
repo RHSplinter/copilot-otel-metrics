@@ -824,6 +824,33 @@ test('aggregates cached input and first-response coverage across call and metric
   assert.equal(gpt4oLatency.avgTtftS, 2);
 });
 
+test('uses inference counters for metrics-only token totals and histograms for call counts without duplicating legacy usage', () => {
+  const metric = (name, value, model, attributes = {}) => ({
+    type: 'metric', name, resource: { attributes: CLI },
+    dataPoints: [{ attributes: { 'gen_ai.request.model': model, ...attributes },
+      startTime: [1791969000, 0], endTime: [1791969100, 0], value }],
+  });
+  const counters = [
+    metric('gen_ai.client.inference.usage.input_tokens', 300, 'new'),
+    metric('gen_ai.client.inference.usage.output_tokens', 42, 'new'),
+    metric('gen_ai.client.inference.usage.cache_read.input_tokens', 250, 'new'),
+  ];
+  const analyze = lines => P.analyzeJsonl(lines.map(JSON.stringify).join('\n'));
+  const only = analyze(counters);
+  assert.deepEqual([only.summary.inputTokens, only.summary.outputTokens, only.summary.llmCalls], [300, 42, 0]);
+  assert.deepEqual([only.llm.cacheReadTokens, only.llm.cacheableInputTokens], [250, 300]);
+
+  const mixed = analyze([
+    ...counters,
+    metric('gen_ai.client.inference.operation.input_tokens', { count: 2, sum: 300 }, 'new'),
+    metric('gen_ai.client.inference.usage.input_tokens', 100, 'legacy'),
+    metric('gen_ai.client.inference.usage.output_tokens', 10, 'legacy'),
+    metric('gen_ai.client.inference.operation.input_tokens', { count: 1, sum: 100 }, 'legacy'),
+    metric('gen_ai.client.token.usage', { count: 1, sum: 100 }, 'legacy', { 'gen_ai.token.type': 'input' }),
+  ]);
+  assert.deepEqual([mixed.summary.inputTokens, mixed.summary.outputTokens, mixed.summary.llmCalls], [400, 52, 3]);
+});
+
 test('keeps CLI invoke_agent spans when the VS Code agent host (same service.name) exports invocation metrics', () => {
   const host = Object.assign({}, CLI, { 'service.namespace': 'vscode.agent-host' });
   const lines = [
