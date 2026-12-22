@@ -39,9 +39,9 @@ unknown, not zero.
 | Data | Session data | OTel | Dashboard behavior |
 |---|---|---|---|
 | **Session title** | Session name/summary in the session's `workspace.yaml` | No title attribute | Labels sessions with repo @ branch, then the most-edited file, then the shortened ID plus the most-used skill (see [sessions](./otel-data-schema.md#line-types)) |
-| **Lines added/removed per session** | Can be recorded in `session.shutdown.codeChanges`; successful edit calls can support reconstruction when no snapshot exists | CLI and agent-host line counters have provider/model dimensions, not session or language. A session-linked shutdown span event can carry line totals when exported. | The line counters appear in **All sessions** and **Unassigned telemetry (across sessions)** under `(not reported: Copilot CLI)`; the **Lines added / removed** KPI is hidden for a selected CLI session |
+| **Lines added/removed per session** | Can be recorded in `session.shutdown.codeChanges`; successful edit calls can support reconstruction when no snapshot exists | CLI and agent-host line counters have provider/model dimensions, not session or language. A session-linked shutdown span event can carry line totals when exported. | Aggregate counters remain in the detailed **Edits** view, but are not presented as an overview KPI because they cannot be attributed to individual CLI sessions |
 | **Lines per tool or file** | Tool calls with their file arguments | No tool or file attribute on CLI line counters; VS Code's `copilot_chat.lines_of_code.count` has only `type` and `copilot_chat.language_id` | Not shown |
-| **Accepted lines/edits** (GitHub Copilot CLI, GitHub Copilot App, VS Code Agent Host) | Edits are applied by tool calls; there is no accept/reject step to record | Only VS Code reports edit acceptance (`copilot_chat.edit.*`, `copilot_chat.chat_edit.outcome.count`) | **Edit acceptance** KPI is hidden for a selected CLI session; **All sessions** reflects VS Code only |
+| **Accepted lines/edits** (GitHub Copilot CLI, GitHub Copilot App, VS Code Agent Host) | Edits are applied by tool calls; there is no accept/reject step to record | Only VS Code reports edit acceptance (`copilot_chat.edit.*`, `copilot_chat.chat_edit.outcome.count`) | VS Code outcomes remain in the detailed **Edits** view, but are not presented as an overview KPI |
 | **Copilot Fusion routing and execution patterns** | `session.fusion_resolved` (pattern `single` / `cascade` / `critique`), `assistant.fusion_phase_completed` (phase, role, verdict), `session.fusion_handoff`, `session.fusion_completed` (`finalSourceModel`) in `events.jsonl` | No Fusion flag, pattern, participant role, verdict, winner, final source model or routing score | The dashboard tags sessions `[Fusion]` when it sees the CLI/app Fusion signature or a retired `hydrafusion` or `hydrafusion-max` model name (see [Copilot Fusion](./otel-data-schema.md#copilot-fusion)) |
 | **Client** (CLI vs. GitHub Copilot App) | The session belongs to the client that created it | Both report `service.name=github-copilot` with no client attribute | Inferred: SDK-host spans (for example `session.provisioning` or `external_tool <name>`) from an un-namespaced process identify the GitHub Copilot App; the same `service.instance.id` evidence applies to its other conversations. Without either signal, the client defaults to GitHub Copilot CLI. VS Code Agent Host SDK spans don't count, and a custom `service.namespace` overrides this (see [client detection](./otel-data-schema.md#client-detection)) |
 | **Prompts and responses** | Stored in the session's events | Not captured by default; opt-in content capture only | Never used for labels or metrics |
@@ -64,9 +64,14 @@ unknown, not zero.
 - **Auto tier is not in OTel.** The selected Auto tier (`balance`, or a Fusion tier) is only in the local
   `session.model_change` / `session.auto_mode_resolved` events. A VS Code agent-host session can resolve to plain Auto
   `balance`, so Fusion does not run even if it was expected; OTel then shows only the concrete model's `chat` spans.
-- **Session counts.** The **Sessions** KPI counts each identified, non-empty VS Code window or CLI, app, or agent-host
-  session once, even if it spans multiple clients. **Sessions by client** counts it once for each client.
-  A VS Code window can contain multiple chats. Unassigned telemetry is not counted as a session.
+- **Session counts.** The session selector includes each identified, non-empty VS Code window or CLI, app, or agent-host
+  session once, even if it spans multiple clients. **Sessions by client** counts it once for each client. A VS Code
+  window can contain multiple chats. Unassigned telemetry is not counted as a session.
+- **Overview latency and cache cards.** Time to first response is averaged from the available first-token/first-chunk
+  metrics or chat-span attributes and shows how many calls reported it. Cached input is the reported cache-read token
+  share of input tokens for calls or aggregate metric series with both values; it is not a cost-savings estimate.
+- **Agent time.** The overview shows average and longest invocation duration, not a summed total: nested agent
+  invocations can overlap, so adding their durations would overstate elapsed work.
 - **Repository and branch.** These come only from OTel attributes (`github.copilot.git.*` on CLI 1.0.115+, and
   `copilot_chat.repo.*` on VS Code edit events). Older CLI sessions have neither. Branch renames are inferred from the
   order of branch sightings, and are never read from the session's workspace metadata.
