@@ -107,6 +107,7 @@ from the source code. `recordMetric` → histogram, `incrementCounter` → count
 |---|---|---|
 | `gen_ai.client.operation.duration` | histogram, s | `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.response.model`, `error.type` |
 | `gen_ai.client.token.usage` | histogram, tokens | `gen_ai.token.type` (input/output), model, provider |
+| `gen_ai.client.inference.usage.input_tokens` / `.cache_read.input_tokens` | counter, tokens | model |
 | `copilot_chat.time_to_first_token` | histogram, s | `gen_ai.request.model` |
 | `copilot_chat.tool.call.count` / `.duration` | counter / histogram ms | `gen_ai.tool.name`, `success` |
 | `copilot_chat.agent.invocation.duration` | histogram, s | `gen_ai.agent.name` |

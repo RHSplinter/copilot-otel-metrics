@@ -537,7 +537,7 @@ test('session filtering and model tags still work with telemetry-only labels', a
   assert.equal(ui.window.__analysis.summary.sessions, 1);
 });
 
-test('session KPI counts windows and sessions across clients, and token totals share a card', async () => {
+test('session totals remain available in analysis while token totals share a card', async () => {
   const vscode = { attributes: { 'service.name': 'copilot-chat', 'session.id': 'window' } };
   const event = () => ({ hrTime: [1750000000, 0], resource: vscode,
     attributes: { 'event.name': 'copilot_chat.session.start' } });
@@ -555,17 +555,59 @@ test('session KPI counts windows and sessions across clients, and token totals s
   ].map(JSON.stringify).join('\n');
   const ui = dashboard({ charts: realCharts() });
   await select(ui, localFile('clients.jsonl', data));
-  assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">4<\/div>/);
+  assert.equal(ui.window.__analysis.summary.sessions, 4);
+  assert.doesNotMatch(ui.get('kpis').innerHTML, /Sessions<\/div>/);
   assert.match(ui.get('kpis').innerHTML, /Input \/ output tokens<\/div><div class="value">0 \/ 0<\/div>/);
   assert.equal((ui.get('kpis').innerHTML.match(/class="kpi"/g) || []).length, 8);
 
   ui.get('sessionFilter').value = 'cli';
   await ui.get('sessionFilter').change();
-  assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
+  assert.equal(ui.window.__analysis.summary.sessions, 1);
+  assert.doesNotMatch(ui.get('kpis').innerHTML, /Sessions<\/div>/);
   assert.match(ui.get('kpis').innerHTML, /Input \/ output tokens/);
 });
 
-test('Sessions by client charts a resumed session at its first activity on each client but counts it once in the KPI', async () => {
+test('overview replaces session and edit KPIs with response, cache, and agent timing', async () => {
+  const resource = { attributes: { 'service.name': 'github-copilot' } };
+  const span = (id, name, start, end, attributes) => JSON.stringify({
+    type: 'span', traceId: 'trace', spanId: id, name, resource,
+    attributes: { 'gen_ai.conversation.id': 'session', ...attributes },
+    startTime: [1791969000 + start, 0], endTime: [1791969000 + end, 0],
+  });
+  const data = [
+    span('invoke-1', 'invoke_agent copilot', 0, 4, { 'gen_ai.operation.name': 'invoke_agent' }),
+    span('invoke-2', 'invoke_agent copilot', 10, 18, { 'gen_ai.operation.name': 'invoke_agent' }),
+    span('chat-1', 'chat gpt-4o', 1, 2, {
+      'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o',
+      'gen_ai.usage.input_tokens': 100, 'gen_ai.usage.output_tokens': 20,
+      'gen_ai.usage.cache_read.input_tokens': 50, 'gen_ai.response.time_to_first_chunk': 1,
+    }),
+    span('chat-2', 'chat gpt-4o', 12, 14, {
+      'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'gpt-4o',
+      'gen_ai.usage.input_tokens': 200, 'gen_ai.usage.output_tokens': 40,
+      'gen_ai.usage.cache_read.input_tokens': 80, 'gen_ai.response.time_to_first_chunk': 3,
+    }),
+    span('tool-1', 'execute_tool view', 3, 3.1, {
+      'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': 'view',
+    }),
+  ].join('\n');
+  const ui = dashboard({ charts: realCharts() });
+  await select(ui, localFile('overview-kpis.jsonl', data));
+
+  const kpis = ui.get('kpis').innerHTML;
+  const labels = [...kpis.matchAll(/<div class="label">([^<]+)<\/div>/g)].map(match => match[1]);
+  assert.deepEqual(labels, [
+    'Overall est. cost', 'LLM calls', 'Input / output tokens', 'Cached input',
+    'Time to first response', 'Agent invocations', 'Agent time', 'Tool calls',
+  ]);
+  assert.match(kpis, /Cached input<\/div><div class="value">43\.3%<\/div><div class="sub">130 \/ 300 input tokens · 2 calls reported/);
+  assert.match(kpis, /Time to first response<\/div><div class="value">2\.00 s<\/div><div class="sub">2 calls reported/);
+  assert.match(kpis, /Agent invocations<\/div><div class="value">2<\/div>/);
+  assert.match(kpis, /Agent time<\/div><div class="value">6\.00 s<\/div><div class="sub">avg per invocation · longest 8\.00 s/);
+  assert.doesNotMatch(kpis, /Sessions|Lines added \/ removed|Edit acceptance/);
+});
+
+test('Sessions by client charts a resumed session at its first activity on each client and counts it once in analysis', async () => {
   const date = day => new Date(2026, 11, day, 12);
   const clock = class extends Date {
     constructor(...args) { super(...(args.length ? args : [new Date(2027, 0, 2, 12).getTime()])); }
@@ -594,7 +636,8 @@ test('Sessions by client charts a resumed session at its first activity on each 
   assert.equal(labels.length, 3);
   assert.ok(labels[0].startsWith(day(2) + ', ') && labels[0].includes('VS Code (Agent Host): 1'));
   assert.ok(labels[2].startsWith(day(4) + ', ') && labels[2].includes('GitHub Copilot CLI: 1'));
-  assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
+  assert.equal(ui.window.__analysis.summary.sessions, 1);
+  assert.doesNotMatch(ui.get('kpis').innerHTML, /Sessions<\/div>/);
   assert.equal(ui.get('clientChartDescription').hidden, false);
 
   const period = ui.get('periodFilter');
@@ -673,7 +716,8 @@ test('empty sessions do not affect the picker, KPI, or client chart, but their t
   const sel = ui.get('sessionFilter');
   assert.doesNotMatch(sel.innerHTML, /value="(?:probe|non-copilot)"/);
   assert.match(sel.innerHTML, /All sessions \(1\)[\s\S]*value="real"/);
-  assert.match(ui.get('kpis').innerHTML, /Sessions<\/div><div class="value">1<\/div>/);
+  assert.equal(ui.window.__analysis.summary.sessions, 1);
+  assert.doesNotMatch(ui.get('kpis').innerHTML, /Sessions<\/div>/);
   assert.match(ui.get('clientSide').innerHTML, /GitHub Copilot App \(1\)/);
   assert.doesNotMatch(ui.get('clientSide').innerHTML, /VS Code \(Copilot Chat\)/);
   const { sessions, summary } = ui.window.__analysis;

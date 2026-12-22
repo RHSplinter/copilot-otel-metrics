@@ -715,6 +715,7 @@
   const llmModel = a => isNesModel(a[MODEL_REQ]) ? a[MODEL_REQ] : a[MODEL_RES] || a[MODEL_REQ];
   const IN_TOK = 'gen_ai.usage.input_tokens';
   const OUT_TOK = 'gen_ai.usage.output_tokens';
+  const CACHE_READ = 'gen_ai.usage.cache_read.input_tokens';
   const TOOL = 'gen_ai.tool.name';
 
   function inc(map, key, by) {
@@ -1919,8 +1920,9 @@
     const llmEventServices = new Set(inferenceEvents.map(serviceOf));
     const chatSpans = spans.filter(s => s.attributes[OP] === 'chat' && includeCall(s) && !llmEventServices.has(serviceOf(s)));
     const llmSource = sourceLabel(inferenceEvents.length, chatSpans.length);
-    const llmItems = inferenceEvents.map(e => ({ t: e.time, a: e.attributes }))
-      .concat(chatSpans.map(s => ({ t: s.start, a: s.attributes })));
+    const llmItems = inferenceEvents.map(e => ({ t: e.time, a: e.attributes, record: e }))
+      .concat(chatSpans.map(s => ({ t: s.start, a: s.attributes, record: s })));
+    const llmRecordServices = new Set(llmItems.map(it => serviceOf(it.record)));
     const byModel = {};
     const modelEntry = model => byModel[model] || (byModel[model] = { model, nes: isNesModel(model), calls: 0, inputTokens: 0, outputTokens: 0, errors: 0 });
     const countedNesModels = new Set();
@@ -1931,14 +1933,22 @@
     const finishReasons = {};
     const llmErrors = {};
     let inTok = 0, outTok = 0;
+    let cacheReadTokens = 0, cacheableInputTokens = 0, cacheReadCalls = 0;
     for (const it of llmItems) {
       const m = modelEntry(llmModel(it.a) || 'unknown');
       m.calls++;
       if (m.nes) markCountedNesModels(it.a);
-      m.inputTokens += num(it.a[IN_TOK]);
+      const inputTokens = num(it.a[IN_TOK]);
+      m.inputTokens += inputTokens;
       m.outputTokens += num(it.a[OUT_TOK]);
-      inTok += num(it.a[IN_TOK]);
+      inTok += inputTokens;
       outTok += num(it.a[OUT_TOK]);
+      const cacheRead = optNum(it.a[CACHE_READ]);
+      if (inputTokens > 0 && cacheRead !== undefined) {
+        cacheReadTokens += cacheRead;
+        cacheableInputTokens += inputTokens;
+        cacheReadCalls++;
+      }
       if (it.a['error.type']) { m.errors++; inc(llmErrors, it.a['error.type']); }
       let fr = it.a['gen_ai.response.finish_reasons'];
       if (typeof fr === 'string') { try { fr = JSON.parse(fr); } catch (_) { fr = [fr]; } }
@@ -1958,6 +1968,30 @@
             if (m.nes && calls > 0) markCountedNesModels(a.attributes);
           }
         }
+      }
+    }
+    const metricTokenAmount = value => num(isObject(value) ? value.sum : value);
+    const metricInputTokens = new Map();
+    const metricCacheReadTokens = new Map();
+    const metricKey = a => `${a.service || ''}\0${llmModel(a.attributes) || 'unknown'}`;
+    const hasInferenceInputMetrics = new Set(aggregated
+      .filter(a => a.name === 'gen_ai.client.inference.usage.input_tokens')
+      .map(metricKey));
+    for (const a of aggregated) {
+      if (llmRecordServices.has(a.service)) continue;
+      const key = metricKey(a);
+      if (a.name === 'gen_ai.client.inference.usage.input_tokens' ||
+        (a.name === 'gen_ai.client.token.usage' && a.attributes['gen_ai.token.type'] !== 'output' && !hasInferenceInputMetrics.has(key))) {
+        metricInputTokens.set(key, (metricInputTokens.get(key) || 0) + metricTokenAmount(a.value));
+      } else if (a.name === 'gen_ai.client.inference.usage.cache_read.input_tokens') {
+        metricCacheReadTokens.set(key, (metricCacheReadTokens.get(key) || 0) + metricTokenAmount(a.value));
+      }
+    }
+    for (const [key, tokens] of metricCacheReadTokens) {
+      const input = metricInputTokens.get(key);
+      if (input > 0) {
+        cacheReadTokens += tokens;
+        cacheableInputTokens += input;
       }
     }
 
@@ -2006,6 +2040,7 @@
         model: l.model,
         nes,
         calls: l.durationCount,
+        ttftCount: l.ttftCount,
         fallbackCalls,
         avgDurationS: l.durationCount ? l.durationSum / l.durationCount : undefined,
         maxDurationS: l.durationMax || undefined,
@@ -2230,7 +2265,16 @@
       },
       sources: { llm: llmSource, tools: toolSource },
       sessions,
-      llm: { byModel: Object.values(byModel).sort((a, b) => b.calls - a.calls), usageCalls, finishReasons, errors: llmErrors, latency },
+      llm: {
+        byModel: Object.values(byModel).sort((a, b) => b.calls - a.calls),
+        usageCalls,
+        cacheReadTokens,
+        cacheableInputTokens,
+        cacheReadCalls,
+        finishReasons,
+        errors: llmErrors,
+        latency,
+      },
       timeline: { bucketMs, buckets: timeline },
       tools: { list: toolList, errors: toolErrors },
       agent,

@@ -274,6 +274,7 @@
   }) : '–');
   const pct = v => (v === undefined ? '–' : (v * 100).toFixed(1) + '%');
   const secs = v => (v === undefined ? '–' : v < 1 ? Math.round(v * 1000) + ' ms' : v.toFixed(2) + ' s');
+  const elapsedSecs = v => (v === undefined ? '–' : v >= 3600 ? (v / 3600).toFixed(1) + ' h' : v >= 60 ? (v / 60).toFixed(1) + ' min' : secs(v));
   const ms = v => (v === undefined ? '–' : v >= 1000 ? (v / 1000).toFixed(2) + ' s' : Math.round(v) + ' ms');
   const perBucket = (count, unit) => count === 1 ? `Per ${unit}` : `Per ${count} ${unit}s`;
   const HOUR_MS = 3600e3;
@@ -437,25 +438,31 @@
   function renderKpis(a) {
     const s = a.summary;
     const { usageCalls } = a.llm;
-    const editsAcc = a.edits.bySource.reduce((t, x) => t + x.accepted, 0);
-    const editsRej = a.edits.bySource.reduce((t, x) => t + x.rejected, 0);
-    // Copilot CLI / agent host sessions emit no edit outcomes or per-session line counts.
-    const selected = (state.sessions || []).find(x => x.id === $('sessionFilter').value);
-    const cliSession = !!(selected && selected.cli);
+    const ttftCount = a.llm.latency.reduce((total, l) => total + (l.ttftCount || 0), 0);
+    const avgTtftS = ttftCount
+      ? a.llm.latency.reduce((total, l) => total + (l.avgTtftS || 0) * (l.ttftCount || 0), 0) / ttftCount
+      : undefined;
+    const cacheableInputTokens = a.llm.cacheableInputTokens;
+    const cacheReadTokens = a.llm.cacheReadTokens;
+    const cacheReadRate = cacheableInputTokens > 0 ? Math.min(1, cacheReadTokens / cacheableInputTokens) : undefined;
+    const cacheDetail = cacheReadRate === undefined ? '' :
+      `${fmt(cacheReadTokens)} / ${fmt(cacheableInputTokens)} input tokens` +
+      (a.llm.cacheReadCalls ? ` · ${fmt(a.llm.cacheReadCalls)} calls reported` : ' · aggregate metrics');
     const cost = s.cost;
     const costValue = cost === undefined ? '-' : estimatedCost(cost);
     const costDetail = cost === undefined ? '' : `${credits(cost)} AI credits`;
     $('kpis').innerHTML = [
-      kpi('Sessions', fmt(s.sessions)),
       kpi(!$('sessionFilter').value ? 'Overall est. cost' : $('sessionFilter').value === window.CopilotOtel.NO_SESSION_ID
         ? 'Unattributed est. cost' : 'Session est. cost', costValue, costDetail),
-      kpi('Agent invocations', fmt(a.agent.invocations), a.agent.avgTurnsPerInvocation ? `${a.agent.avgTurnsPerInvocation.toFixed(1)} turns avg` : ''),
       kpi('LLM calls', fmt(s.llmCalls), modelCountLabel(a.llm)),
       kpi('Input / output tokens', `${fmt(s.inputTokens)} / ${fmt(s.outputTokens)}`,
         usageCalls ? `${fmt(s.inputTokens / usageCalls, 0)} / ${fmt(s.outputTokens / usageCalls, 0)} per call` : ''),
+      kpi('Cached input', pct(cacheReadRate), cacheDetail),
+      kpi('Time to first response', secs(avgTtftS), ttftCount ? `${fmt(ttftCount)} calls reported` : ''),
+      kpi('Agent invocations', fmt(a.agent.invocations), a.agent.avgTurnsPerInvocation ? `${a.agent.avgTurnsPerInvocation.toFixed(1)} turns avg` : ''),
+      kpi('Agent time', elapsedSecs(a.agent.avgInvocationS),
+        a.agent.avgInvocationS === undefined ? '' : `avg per invocation · longest ${elapsedSecs(a.agent.maxInvocationS)}`),
       kpi('Tool calls', fmt(s.toolCalls), s.toolCalls ? `${pct((s.toolCalls - s.toolFailures) / s.toolCalls)} success` : ''),
-      cliSession ? '' : kpi('Lines added / removed', `+${fmt(s.linesAdded)} / −${fmt(s.linesRemoved)}`, 'accepted agent edits'),
-      cliSession ? '' : kpi('Edit acceptance', editsAcc + editsRej ? pct(editsAcc / (editsAcc + editsRej)) : '–', `${fmt(editsAcc)} accepted · ${fmt(editsRej)} rejected`),
     ].join('');
   }
 
